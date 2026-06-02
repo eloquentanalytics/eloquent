@@ -1,0 +1,162 @@
+/**
+ * Minimal typed client for Eloquent Poll (https://www.eloquentpolls.com).
+ *
+ * Server-only (reads the API key from the environment / repo-root .env.local).
+ * Covers the endpoints the workbench needs:
+ *   - getHealth()  GET  /api/health           (no auth, reachability)
+ *   - getBalance() GET  /api/balance          (auth, free)
+ *   - estimate()   GET  /api/poll/estimate     (auth, free, no LLM calls)
+ *   - poll()       POST /api/poll             (auth, COSTS MONEY)
+ *   - getResult()  GET  /api/results/:id       (no auth)
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+const BASE_URL = process.env.ELOQUENT_API_BASE ?? "https://www.eloquentpolls.com";
+
+export interface Health {
+  status: string;
+  db: string;
+  version: string;
+  git_commit: string;
+  timestamp: string;
+}
+
+export interface Balance {
+  balance_cents: number;
+  balance: string;
+  usage_cents: number;
+}
+
+export interface Estimate {
+  preset: string;
+  total_models_in_roster: number;
+  estimated_models_invoked: number | null;
+  max_models_invoked: number;
+  estimated_cost_usd: number | null;
+  max_cost_usd: number;
+  estimated_latency_ms: number;
+  max_latency_ms: number;
+  service_fee_rate: number;
+  note: string;
+}
+
+export type Preset = "broad" | "fast" | "strong";
+
+export interface PollRequest {
+  question: string;
+  options: string[];
+  preset?: Preset;
+  confidence_threshold?: number;
+  max_cost_usd?: number;
+}
+
+export interface PollResult {
+  poll_id?: string;
+  status: string;
+  winning_option?: string;
+  is_tie?: boolean;
+  early_terminated?: boolean;
+  termination_reason?: string;
+  tally?: Record<string, number>;
+  models_skipped?: number;
+}
+
+/** Resolve the API key from the env, falling back to the repo-root .env.local. */
+export function resolveApiKey(): string | null {
+  if (process.env.ELOQUENT_API_KEY) return process.env.ELOQUENT_API_KEY;
+  // Next runs with cwd = workbench/, so the registry's .env.local is one level up.
+  for (const candidate of [
+    path.join(process.cwd(), ".env.local"),
+    path.join(process.cwd(), "..", ".env.local"),
+  ]) {
+    try {
+      const text = fs.readFileSync(candidate, "utf8");
+      const m = text.match(/^ELOQUENT_API_KEY=(.*)$/m);
+      if (m) return m[1].trim().replace(/^["']|["']$/g, "");
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+export function isConfigured(): boolean {
+  return resolveApiKey() !== null;
+}
+
+class EloquentPollError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = "EloquentPollError";
+  }
+}
+
+async function request<T>(
+  pathname: string,
+  init: RequestInit & { auth?: boolean } = {},
+  timeoutMs = 8000,
+): Promise<T> {
+  const { auth = true, headers, ...rest } = init;
+  const finalHeaders = new Headers(headers);
+  if (auth) {
+    const key = resolveApiKey();
+    if (!key) throw new EloquentPollError("ELOQUENT_API_KEY not configured");
+    finalHeaders.set("Authorization", `Bearer ${key}`);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${BASE_URL}${pathname}`, {
+      ...rest,
+      headers: finalHeaders,
+      signal: controller.signal,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const detail =
+        typeof body === "object" && body && "error" in body
+          ? String((body as { error: unknown }).error)
+          : res.statusText;
+      throw new EloquentPollError(`Eloquent Poll ${pathname} failed: ${detail}`, res.status);
+    }
+    return body as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function getHealth(): Promise<Health> {
+  return request<Health>("/api/health", { auth: false });
+}
+
+export function getBalance(): Promise<Balance> {
+  return request<Balance>("/api/balance");
+}
+
+export function estimate(req: PollRequest): Promise<Estimate> {
+  const params = new URLSearchParams();
+  params.set("question", req.question);
+  for (const opt of req.options) params.append("options", opt);
+  if (req.preset) params.set("preset", req.preset);
+  return request<Estimate>(`/api/poll/estimate?${params.toString()}`);
+}
+
+/** Run a real poll. NOTE: this invokes models and costs money. */
+export function poll(req: PollRequest): Promise<PollResult> {
+  return request<PollResult>("/api/poll", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+}
+
+export function getResult(resultId: string): Promise<PollResult> {
+  return request<PollResult>(`/api/results/${encodeURIComponent(resultId)}`, { auth: false });
+}
+
+export { EloquentPollError, BASE_URL };

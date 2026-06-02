@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard - Eloquent Poll</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/js/tailwind-config.js"></script>
+</head>
+<body class="bg-slate-50 dark:bg-slate-900 font-sans text-slate-900 dark:text-slate-100 min-h-screen antialiased flex flex-col transition-colors duration-300">
+  <div id="ep-site-header-mount"></div>
+  <script src="/static/js/site-header.js"></script>
+  <script src="/static/js/site-header-boot.js"></script>
+
+  <div class="bg-slate-100 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-700">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 text-sm">
+      <div class="text-slate-600 dark:text-slate-300">
+        Balance: <span id="balance" class="text-slate-900 dark:text-slate-100 ml-1 font-semibold">--</span>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="user-email" class="text-sm font-medium text-slate-700 dark:text-slate-200 hidden sm:inline max-w-[200px] truncate"></span>
+        <a href="/pricing" class="inline-flex items-center px-4 py-2 border border-slate-200 dark:border-slate-600 text-sm font-medium rounded-full text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 shadow-sm transition-all">Add Funds</a>
+      </div>
+    </div>
+  </div>
+
+  <main class="flex-grow w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-16">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+      
+      <!-- Left: Poll form -->
+      <div class="lg:col-span-7">
+        <div class="bg-white rounded-[32px] p-8 lg:p-10 shadow-xl shadow-slate-200/50 border border-slate-100">
+          <div class="mb-8">
+            <h2 class="text-3xl font-serif text-slate-900 mb-2">New Poll</h2>
+            <p class="text-slate-500">Deploy AI models to uncover insights and aggregate opinions instantly.</p>
+          </div>
+
+          <form id="poll-form" class="space-y-6">
+            <div>
+              <label for="prompt" class="block text-sm font-semibold text-slate-800 mb-2">Your question</label>
+              <textarea id="prompt" rows="3" class="w-full bg-slate-50 border border-slate-200 text-slate-900 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-shadow resize-y" placeholder="Ask any question (min 10 characters)..."></textarea>
+              <div class="text-right mt-1">
+                <span id="char-count" class="text-xs font-medium text-slate-500">0</span><span class="text-xs font-medium text-slate-400"> chars</span>
+              </div>
+            </div>
+
+            <div class="p-6 bg-slate-50 rounded-2xl border border-slate-100">
+              <label class="block text-sm font-semibold text-slate-800 mb-4">Options (2-10)</label>
+              <div id="options-list" class="space-y-3">
+                <div class="option-row flex items-center space-x-3">
+                  <input type="text" class="option-input flex-1 bg-white border border-slate-200 text-slate-900 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary transition-shadow" placeholder="Option 1" maxlength="200">
+                  <button type="button" class="btn-remove-option flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+                    <svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
+                  </button>
+                </div>
+                <div class="option-row flex items-center space-x-3">
+                  <input type="text" class="option-input flex-1 bg-white border border-slate-200 text-slate-900 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary transition-shadow" placeholder="Option 2" maxlength="200">
+                  <button type="button" class="btn-remove-option flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+                    <svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="mt-4 flex items-center gap-4">
+                <button type="button" id="add-option-btn" class="inline-flex items-center text-sm font-medium text-primary hover:text-primary-hover transition-colors">
+                  <svg class="h-4 w-4 mr-1" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z" clip-rule="evenodd" /></svg>
+                  Add option
+                </button>
+                <button type="button" id="generate-options-btn" class="inline-flex items-center text-sm font-medium text-purple-600 hover:text-purple-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+                  <svg class="h-4 w-4 mr-1" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clip-rule="evenodd" /></svg>
+                  <span id="generate-options-text">Generate with AI</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label for="poll-type" class="block text-sm font-semibold text-slate-800 mb-2">Poll type</label>
+                <div class="relative">
+                  <select id="poll-type" class="appearance-none w-full bg-slate-50 border border-slate-200 text-slate-900 rounded-xl pl-4 pr-10 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-shadow">
+                    <option value="fptp">First Past the Post</option>
+                  </select>
+                  <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-4 text-slate-500">
+                    <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label for="preset" class="block text-sm font-semibold text-slate-800 mb-2">Model preset</label>
+                <div class="relative">
+                  <select id="preset" class="appearance-none w-full bg-slate-50 border border-slate-200 text-slate-900 rounded-xl pl-4 pr-10 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-shadow">
+                    <optgroup label="Compound groups">
+                      <option value="fast_and_cheap" selected>Fast &amp; cheap</option>
+                      <option value="frontier_generalist">Frontier generalist</option>
+                      <option value="efficient_generalist">Efficient generalist</option>
+                      <option value="open_code">Open-weight code</option>
+                      <option value="long_context_generalist">Long-context generalist</option>
+                      <option value="multimodal_frontier">Multimodal frontier</option>
+                      <option value="budget">Budget / free</option>
+                    </optgroup>
+                    <optgroup label="Single tag">
+                      <option value="generalist">Generalist</option>
+                      <option value="frontier">Frontier</option>
+                      <option value="efficient">Efficient</option>
+                      <option value="code">Code</option>
+                      <option value="multimodal">Multimodal</option>
+                      <option value="open_weight">Open weight</option>
+                    </optgroup>
+                  </select>
+                  <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-4 text-slate-500">
+                    <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label for="confidence-threshold" class="block text-sm font-semibold text-slate-800 mb-2">Confidence threshold</label>
+                <input type="number" id="confidence-threshold" min="0" max="1" step="0.05" value="0.95" class="w-full bg-slate-50 border border-slate-200 text-slate-900 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-shadow">
+                <p class="text-xs text-slate-400 mt-1">How confident before early termination (0-1)</p>
+              </div>
+              <div>
+                <label for="max-cost" class="block text-sm font-semibold text-slate-800 mb-2">Max cost (USD)</label>
+                <input type="number" id="max-cost" min="0.01" step="0.01" value="1.00" class="w-full bg-slate-50 border border-slate-200 text-slate-900 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-shadow">
+                <p class="text-xs text-slate-400 mt-1">Budget cap per poll</p>
+              </div>
+            </div>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-2">
+              <div class="md:col-span-2">
+                <label for="visibility" class="block text-sm font-semibold text-slate-800 mb-2">Visibility</label>
+                <div class="relative">
+                  <select id="visibility" class="appearance-none w-full bg-slate-50 border border-slate-200 text-slate-900 rounded-xl pl-4 pr-10 py-3 focus:outline-none focus:ring-2 focus:ring-primary transition-shadow">
+                    <option value="private">Private (Default - Dashboard only)</option>
+                    <option value="public">Public (Shows on Landing Page feed)</option>
+                  </select>
+                  <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-4 text-slate-500">
+                    <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="pt-6 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between sm:space-y-0 space-y-4">
+              <span id="form-status" class="text-sm font-medium text-slate-500 animate-pulse"></span>
+              <button type="submit" id="submit-btn" class="w-full sm:w-auto inline-flex items-center justify-center px-8 py-3.5 border border-transparent text-base font-semibold rounded-full text-white bg-primary hover:bg-primary-hover shadow-lg shadow-emerald-500/30 transition-all disabled:opacity-50 disabled:shadow-none disabled:cursor-not-allowed" disabled>
+                Run Poll
+                <svg class="ml-2 -mr-1 w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Inline result -->
+        <div id="poll-result" style="display:none;" class="mt-8"></div>
+      </div>
+
+      <!-- Right: History -->
+      <div class="lg:col-span-5">
+        <div class="sticky top-8">
+          <div class="bg-slate-100 rounded-[32px] p-6 lg:p-8">
+            <h2 class="text-xl font-serif text-slate-900 mb-6 px-2">History</h2>
+            <div id="history-list" class="space-y-3">
+              <div class="flex justify-center p-8">
+                <div class="w-8 h-8 rounded-full border-4 border-slate-200 border-t-primary animate-spin"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <div id="ep-site-footer-mount"></div>
+  <script src="/static/js/site-footer.js"></script>
+
+  <script src="/static/js/app.js?v=1.0.46"></script>
+</body>
+</html>

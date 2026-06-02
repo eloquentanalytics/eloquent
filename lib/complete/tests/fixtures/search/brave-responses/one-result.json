@@ -1,0 +1,12 @@
+{
+  "web": {
+    "results": [
+      {
+        "title": "Single result title",
+        "url": "https://single.example.com/page",
+        "description": "A lone result with a straightforward description.",
+        "age": "2026-01-02"
+      }
+    ]
+  }
+}

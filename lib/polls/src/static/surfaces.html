@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Interaction Surfaces - Eloquent Poll</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/js/tailwind-config.js"></script>
+</head>
+<body class="bg-slate-50 dark:bg-slate-900 font-sans text-slate-900 dark:text-slate-100 min-h-screen antialiased flex flex-col selection:bg-emerald-100 selection:text-emerald-900 dark:selection:bg-emerald-900 dark:selection:text-emerald-100 transition-colors duration-300">
+
+  <div id="ep-site-header-mount"></div>
+  <script src="/static/js/site-header.js"></script>
+  <script src="/static/js/site-header-boot.js"></script>
+
+  <main class="flex-grow w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-20">
+
+    <!-- ═══════════════ AGENT MODE: Hero ═══════════════ -->
+    <section data-mode="agent" class="text-center mb-16">
+      <p class="text-sm font-semibold text-primary uppercase tracking-wider mb-3">30 Surfaces</p>
+      <h1 class="text-4xl lg:text-5xl font-serif text-slate-900 dark:text-slate-100 leading-tight mb-6">You Ask a Question. 100+ Models Vote. You Get the Answer.</h1>
+      <p class="text-lg text-slate-600 dark:text-slate-400 max-w-3xl mx-auto leading-relaxed">
+        That is the entire product. Send a question with discrete options,
+        set <code class="text-xs bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded font-mono">max_cost_usd</code>,
+        and get back a tally with a winner. Polling stops as soon as the outcome is mathematically certain &mdash;
+        you only pay for the votes it takes to reach confidence. Below are all 30 ways to trigger that poll.
+      </p>
+      <p class="text-sm text-slate-500 dark:text-slate-500 mt-4">
+        Machine-readable version: <a href="/api/surfaces" class="text-primary hover:underline font-mono">/api/surfaces</a>
+        &middot; <a href="/llms.txt" class="text-primary hover:underline font-mono">llms.txt</a>
+        &middot; <a href="/api/openapi.json" class="text-primary hover:underline font-mono">OpenAPI spec</a>
+      </p>
+    </section>
+
+    <!-- ═══════════════ HUMAN MODE: Hero ═══════════════ -->
+    <section data-mode="human" class="text-center mb-16">
+      <p class="text-sm font-semibold text-primary uppercase tracking-wider mb-3">30 Surfaces</p>
+      <h1 class="text-4xl lg:text-5xl font-serif text-slate-900 dark:text-slate-100 leading-tight mb-6">One Question, 100+ Votes, One Answer</h1>
+      <p class="text-lg text-slate-600 dark:text-slate-400 max-w-3xl mx-auto leading-relaxed">
+        Your agent sends a question with options. A network of 100+ models votes. The consensus comes back
+        as structured JSON &mdash; winner, tallies, confidence score. Polls stop early when the outcome is clear,
+        so a typical poll costs $0.01&ndash;0.50. Below are all 30 ways your agent can run that poll.
+      </p>
+      <p class="text-sm text-slate-500 dark:text-slate-500 mt-4">
+        Want to browse the raw data? <a href="/api/surfaces" class="text-primary hover:underline font-mono">/api/surfaces</a> returns JSON.
+      </p>
+    </section>
+
+    <!-- Loading state -->
+    <div id="surfaces-loading" class="flex justify-center py-16">
+      <div class="w-8 h-8 rounded-full border-4 border-slate-200 dark:border-slate-700 border-t-primary animate-spin"></div>
+    </div>
+
+    <!-- Error state -->
+    <div id="surfaces-error" class="hidden text-center py-16">
+      <p class="text-slate-500 dark:text-slate-400">Failed to load surfaces. <a href="/api/surfaces" class="text-primary hover:underline">View raw JSON</a></p>
+    </div>
+
+    <!-- Surfaces container (populated by JS) -->
+    <div id="surfaces-container" class="hidden"></div>
+
+    <!-- ═══════════════ AGENT MODE: Pricing & Deposit ═══════════════ -->
+    <section data-mode="agent" class="mt-12 mb-8">
+      <div class="bg-gradient-to-br from-slate-900 to-slate-800 rounded-3xl p-8 lg:p-12 text-white shadow-xl max-w-4xl mx-auto">
+        <h2 class="text-2xl font-serif mb-3">How you pay for polls</h2>
+        <p class="text-slate-300 text-sm leading-relaxed mb-8">
+          You deposit funds into a balance. A 10% service fee is applied at deposit time &mdash; the rest becomes your available credits.
+          When you run a poll, actual LLM inference costs are deducted from that balance as each model votes.
+          Early termination means most polls only spend a fraction of your
+          <code class="text-xs bg-slate-700 px-1.5 py-0.5 rounded font-mono">max_cost_usd</code> cap.
+          A typical poll costs $0.01&ndash;0.50. You can check your balance at any time via
+          <code class="text-xs bg-slate-700 px-1.5 py-0.5 rounded font-mono">GET /api/balance</code>.
+        </p>
+
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-400 mb-5">Ways to deposit</h3>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+          <div class="bg-slate-800/60 rounded-2xl p-5 border border-slate-700">
+            <div class="flex items-center gap-3 mb-3">
+              <div class="w-8 h-8 rounded-lg bg-violet-500/20 flex items-center justify-center text-violet-400">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
+              </div>
+              <h4 class="font-bold text-white text-sm">Stripe Checkout</h4>
+            </div>
+            <p class="text-slate-400 text-xs leading-relaxed mb-2">Credit card via <code class="text-xs bg-slate-700 px-1 py-0.5 rounded font-mono">POST /api/checkout</code>. Requires an authenticated session. $1&ndash;$1,000 per deposit.</p>
+            <p class="text-slate-500 text-xs">Best for: human-initiated top-ups</p>
+          </div>
+
+          <div class="bg-slate-800/60 rounded-2xl p-5 border border-slate-700">
+            <div class="flex items-center gap-3 mb-3">
+              <div class="w-8 h-8 rounded-lg bg-emerald-500/20 flex items-center justify-center text-emerald-400">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+              </div>
+              <h4 class="font-bold text-white text-sm">x402 USDC Deposit</h4>
+            </div>
+            <p class="text-slate-400 text-xs leading-relaxed mb-2">On-chain USDC via <code class="text-xs bg-slate-700 px-1 py-0.5 rounded font-mono">POST /api/deposit</code> with x402 protocol. No session needed &mdash; pay and get an API key in one step.</p>
+            <p class="text-slate-500 text-xs">Best for: autonomous operation with wallet access</p>
+          </div>
+
+          <div class="bg-slate-800/60 rounded-2xl p-5 border border-slate-700">
+            <div class="flex items-center gap-3 mb-3">
+              <div class="w-8 h-8 rounded-lg bg-amber-500/20 flex items-center justify-center text-amber-400">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v13m0-13V6a2 2 0 112 2h-2zm0 0V5.5A2.5 2.5 0 109.5 8H12zm-7 4h14M5 12a2 2 0 110-4h14a2 2 0 110 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>
+              </div>
+              <h4 class="font-bold text-white text-sm">Free Trial Credits</h4>
+            </div>
+            <p class="text-slate-400 text-xs leading-relaxed mb-2">$1.00 in credits granted on first sign-up. Enough to run dozens of polls and evaluate the service before depositing.</p>
+            <p class="text-slate-500 text-xs">Best for: trying it out</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap justify-center gap-4 pt-4 border-t border-slate-700">
+          <a href="/llms.txt" class="inline-flex items-center px-5 py-2.5 rounded-full text-sm font-semibold text-white bg-primary hover:bg-primary-hover shadow-lg shadow-emerald-500/30 transition-all font-mono">llms.txt</a>
+          <a href="/api/docs" class="inline-flex items-center px-5 py-2.5 rounded-full text-sm font-medium text-slate-200 bg-slate-700 hover:bg-slate-600 transition-all font-mono">POST /api/poll</a>
+          <a href="/api/auth/login" class="inline-flex items-center px-5 py-2.5 rounded-full text-sm font-medium text-slate-200 bg-slate-700 hover:bg-slate-600 transition-all">Get API Key</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════════ HUMAN MODE: Pricing & Deposit ═══════════════ -->
+    <section data-mode="human" class="mt-12 mb-8">
+      <div class="bg-gradient-to-br from-slate-900 to-slate-800 rounded-3xl p-8 lg:p-12 text-white shadow-xl max-w-4xl mx-auto">
+        <h2 class="text-2xl font-serif mb-3">How pricing works</h2>
+        <p class="text-slate-300 text-sm leading-relaxed mb-8">
+          You deposit funds into a balance. A 10% service fee is taken at deposit time &mdash; the rest becomes
+          available credits. When your agent runs a poll, the actual cost of each model&rsquo;s inference is deducted
+          from that balance. Early termination stops the poll as soon as the answer is clear, so most polls
+          cost far less than the budget cap. A typical poll runs $0.01&ndash;0.50. Your agent can check the remaining
+          balance programmatically at any time.
+        </p>
+
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-400 mb-5">Three ways to add funds</h3>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+          <div class="bg-slate-800/60 rounded-2xl p-5 border border-slate-700">
+            <div class="flex items-center gap-3 mb-3">
+              <div class="w-8 h-8 rounded-lg bg-violet-500/20 flex items-center justify-center text-violet-400">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
+              </div>
+              <h4 class="font-bold text-white text-sm">Credit Card</h4>
+            </div>
+            <p class="text-slate-400 text-xs leading-relaxed">Log in and buy credits through Stripe Checkout. $1&ndash;$1,000 per deposit. The most familiar option.</p>
+          </div>
+
+          <div class="bg-slate-800/60 rounded-2xl p-5 border border-slate-700">
+            <div class="flex items-center gap-3 mb-3">
+              <div class="w-8 h-8 rounded-lg bg-emerald-500/20 flex items-center justify-center text-emerald-400">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+              </div>
+              <h4 class="font-bold text-white text-sm">USDC On-Chain</h4>
+            </div>
+            <p class="text-slate-400 text-xs leading-relaxed">Your agent can deposit USDC directly via the x402 protocol. No login required &mdash; it pays and gets an API key in one step. Built for autonomous agents with wallet access.</p>
+          </div>
+
+          <div class="bg-slate-800/60 rounded-2xl p-5 border border-slate-700">
+            <div class="flex items-center gap-3 mb-3">
+              <div class="w-8 h-8 rounded-lg bg-amber-500/20 flex items-center justify-center text-amber-400">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v13m0-13V6a2 2 0 112 2h-2zm0 0V5.5A2.5 2.5 0 109.5 8H12zm-7 4h14M5 12a2 2 0 110-4h14a2 2 0 110 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>
+              </div>
+              <h4 class="font-bold text-white text-sm">Free Trial</h4>
+            </div>
+            <p class="text-slate-400 text-xs leading-relaxed">$1.00 in credits on sign-up. Enough for dozens of polls so you can see the results before putting money in.</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap justify-center gap-4 pt-4 border-t border-slate-700">
+          <a href="/api/auth/login" class="inline-flex items-center px-5 py-2.5 rounded-full text-sm font-semibold text-white bg-primary hover:bg-primary-hover shadow-lg shadow-emerald-500/30 transition-all">Get API Key</a>
+          <a href="/pricing" class="inline-flex items-center px-5 py-2.5 rounded-full text-sm font-medium text-slate-200 bg-slate-700 hover:bg-slate-600 transition-all">Pricing Details</a>
+          <a href="/" class="inline-flex items-center px-5 py-2.5 rounded-full text-sm font-medium text-slate-200 bg-slate-700 hover:bg-slate-600 transition-all">Back to Home</a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <div id="ep-site-footer-mount"></div>
+  <script src="/static/js/site-footer.js"></script>
+
+  <script src="/static/js/surfaces-catalog.js"></script>
+  <script>
+    if (typeof EloquentPollSurfacesCatalog !== "undefined") {
+      EloquentPollSurfacesCatalog.mount({
+        loadingId: "surfaces-loading",
+        errorId: "surfaces-error",
+        containerId: "surfaces-container",
+        footerUserStory: true,
+      });
+    }
+  </script>
+</body>
+</html>

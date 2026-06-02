@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Poll Run Record - Eloquent Poll</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/js/tailwind-config.js"></script>
+</head>
+<body class="bg-slate-50 dark:bg-slate-900 font-sans text-slate-900 dark:text-slate-100 min-h-screen antialiased flex flex-col transition-colors duration-300">
+  <div id="ep-site-header-mount"></div>
+  <script src="/static/js/site-header.js"></script>
+  <script src="/static/js/site-header-boot.js"></script>
+
+  <main class="flex-grow w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-10">
+    <div id="result-loading" class="flex flex-col items-center justify-center p-20 text-slate-500">
+      <div class="w-10 h-10 rounded-full border-4 border-slate-200 border-t-primary animate-spin mb-4"></div>
+      <p class="text-lg">Loading poll record...</p>
+    </div>
+
+    <div id="result-content" style="display:none;" class="space-y-6 animate-fade-in">
+
+      <!-- 1. Header: question + metadata -->
+      <section id="section-header">
+        <!-- populated by js -->
+      </section>
+
+      <!-- 2. Metrics Ribbon -->
+      <section id="section-metrics" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+        <!-- populated by js -->
+      </section>
+
+      <!-- 3. Result + Tally (2 col) -->
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div id="section-tally" class="lg:col-span-5">
+          <!-- populated by js -->
+        </div>
+        <div id="section-provider-breakdown" class="lg:col-span-7">
+          <!-- populated by js -->
+        </div>
+      </section>
+
+      <!-- 4. Model Response Table -->
+      <section id="section-models" class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold text-slate-900">Model Responses</h2>
+          <div class="flex items-center gap-2">
+            <div id="models-filters" class="flex gap-1 text-xs">
+              <!-- filter buttons injected by js -->
+            </div>
+            <button id="btn-add-models" class="hidden inline-flex items-center px-3 py-1.5 border border-slate-200 text-xs font-semibold rounded-full text-slate-600 bg-white hover:bg-slate-50 hover:text-primary hover:border-slate-300 transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary">
+               <svg class="w-3.5 h-3.5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" /></svg>
+               Add Models
+            </button>
+          </div>
+        </div>
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-slate-200 text-xs">
+              <thead class="bg-slate-50">
+                <tr>
+                  <th scope="col" class="px-3 py-2.5 font-semibold text-slate-700 text-left whitespace-nowrap cursor-pointer hover:text-primary" data-sort="model">Model</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold text-slate-700 text-left whitespace-nowrap cursor-pointer hover:text-primary" data-sort="provider">Provider</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold text-slate-700 text-left whitespace-nowrap">Status</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold text-slate-700 text-left whitespace-nowrap cursor-pointer hover:text-primary" data-sort="vote">Vote</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold text-slate-700 text-right whitespace-nowrap cursor-pointer hover:text-primary" data-sort="latency">Latency</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold text-slate-700 text-right whitespace-nowrap cursor-pointer hover:text-primary" data-sort="cost">Cost</th>
+                </tr>
+              </thead>
+              <tbody id="models-table-body" class="divide-y divide-slate-100 bg-white">
+                <!-- populated by js -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Methodology & Configuration -->
+      <section id="section-methodology" class="space-y-3">
+        <h2 class="text-lg font-semibold text-slate-900">Methodology</h2>
+        <div id="methodology-content" class="bg-white rounded-xl border border-slate-200 p-5 text-sm text-slate-700 space-y-3">
+          <!-- populated by js -->
+        </div>
+      </section>
+
+      <!-- 6. Audit Metadata -->
+      <section id="section-audit" class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold text-slate-900">Audit Trail</h2>
+          <button id="btn-export-csv" class="inline-flex items-center px-3 py-1.5 border border-slate-200 text-xs font-semibold rounded-full text-slate-600 bg-white hover:bg-slate-50 transition-all">
+            <svg class="w-3.5 h-3.5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+            Export CSV
+          </button>
+        </div>
+        <div class="bg-slate-50 rounded-xl p-4 border border-slate-200 font-mono text-[11px] text-slate-600 space-y-2" id="audit-log">
+          <!-- populated by js -->
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- Add Models Drawer/Modal -->
+  <div id="add-models-modal" class="hidden fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
+    <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
+      <div id="modal-backdrop" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" aria-hidden="true"></div>
+      <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
+      <div class="inline-block align-bottom bg-white rounded-2xl text-left overflow-hidden shadow-2xl transform transition-all sm:my-8 sm:align-middle sm:max-w-3xl w-full">
+        <div class="bg-white px-6 pt-6 pb-4 border-b border-slate-100 flex justify-between items-center">
+          <div>
+            <h3 class="text-xl font-semibold text-slate-900" id="modal-title">Add Models</h3>
+            <p class="text-xs text-slate-500 mt-1">Select models that have not yet voted.</p>
+          </div>
+          <button type="button" class="close-modal bg-slate-50 rounded-full p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors focus:outline-none">
+            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+        </div>
+        <div class="px-6 py-4 bg-slate-50/50">
+           <div id="modal-models-loading" class="flex justify-center py-10 hidden">
+             <div class="w-8 h-8 rounded-full border-4 border-slate-200 border-t-primary animate-spin"></div>
+           </div>
+           <div class="mb-4 hidden" id="modal-models-none">
+             <p class="text-slate-500 text-center py-4 text-sm">All available models have already voted.</p>
+           </div>
+           <div id="modal-models-list" class="space-y-6 max-h-[50vh] overflow-y-auto pr-2">
+             <!-- grouped by provider, populated by JS -->
+           </div>
+        </div>
+        <div class="bg-white px-6 py-4 sm:flex sm:flex-row-reverse border-t border-slate-100">
+          <button type="button" id="confirm-add-models" class="w-full inline-flex justify-center rounded-full border border-transparent px-6 py-2.5 bg-primary text-sm font-medium text-white hover:bg-primary-hover focus:outline-none sm:ml-3 sm:w-auto transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+            Query Models
+          </button>
+          <button type="button" class="close-modal mt-3 w-full inline-flex justify-center rounded-full border border-slate-300 px-6 py-2.5 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none sm:mt-0 sm:w-auto transition-all">
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Audit Detail Modal -->
+  <div id="audit-modal" class="fixed z-[60] inset-0 overflow-y-auto hidden" aria-labelledby="audit-modal-title" role="dialog" aria-modal="true">
+    <div class="flex items-end justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
+      <div class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity close-audit-modal" aria-hidden="true"></div>
+      <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
+      <div class="inline-block align-bottom bg-white rounded-2xl text-left overflow-hidden shadow-2xl transform transition-all sm:my-8 sm:align-middle sm:max-w-4xl sm:w-full">
+        <div class="bg-slate-50 px-6 py-4 border-b border-slate-200 flex justify-between items-center">
+            <div>
+                <h3 class="text-lg font-semibold text-slate-800" id="audit-modal-title">Model Audit Record</h3>
+                <p id="audit-modal-model-id" class="text-xs font-mono text-slate-500 mt-0.5"></p>
+            </div>
+            <button class="close-audit-modal p-2 rounded-full hover:bg-slate-200 transition-colors text-slate-400 hover:text-slate-600">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+            </button>
+        </div>
+        <div class="bg-white px-6 pt-6 pb-8">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div>
+                    <h4 class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Model Input (Prompt)</h4>
+                    <pre id="audit-modal-prompt" class="p-4 bg-slate-50 rounded-xl border border-slate-200 text-[12px] font-mono text-slate-700 whitespace-pre-wrap max-h-[350px] overflow-y-auto"></pre>
+                </div>
+                <div>
+                    <h4 class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Model Output</h4>
+                    <pre id="audit-modal-response" class="p-4 bg-slate-900 rounded-xl border border-slate-800 text-[12px] font-mono text-sky-400 whitespace-pre-wrap max-h-[350px] overflow-y-auto"></pre>
+                </div>
+                <div id="audit-modal-error-section" class="hidden md:col-span-2">
+                    <h4 class="text-[10px] font-bold uppercase tracking-wider text-rose-400 mb-2">Error Details</h4>
+                    <pre id="audit-modal-error" class="p-4 bg-rose-50 rounded-xl border border-rose-200 text-[12px] font-mono text-rose-700 whitespace-pre-wrap max-h-[200px] overflow-y-auto"></pre>
+                </div>
+            </div>
+            <div class="mt-6 pt-4 border-t border-slate-100 grid grid-cols-4 gap-4">
+                <div>
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">Status</p>
+                    <div id="audit-modal-status"></div>
+                </div>
+                <div>
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">Latency</p>
+                    <p id="audit-modal-latency" class="font-mono text-sm text-slate-800"></p>
+                </div>
+                <div>
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">Tokens (In/Out)</p>
+                    <p id="audit-modal-tokens" class="font-mono text-sm text-slate-800">- / -</p>
+                </div>
+                <div>
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">Cost (USD)</p>
+                    <p id="audit-modal-cost" class="font-mono text-sm text-emerald-600">$0.00000</p>
+                </div>
+            </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ep-site-footer-mount"></div>
+  <script src="/static/js/site-footer.js"></script>
+
+  <script src="/static/js/result.js?v=1.0.52"></script>
+</body>
+</html>

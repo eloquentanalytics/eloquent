@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: eloquentcomplete
+    runtime: node
+    region: oregon
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: node --import tsx src/main.ts
+    envVars:
+      - key: LITELLM_BASE_URL
+        sync: false
+      - key: LITELLM_MASTER_KEY
+        sync: false
+      - key: BRAVE_API_KEY
+        sync: false
+      - key: ELOQUENT_API_KEY
+        sync: false
+      # External connection string for the dedicated least-privilege role
+      # `eloquentcomplete` on the shared litellm-db (provisioned via
+      # db/eloquentcomplete-bootstrap.sql). Set manually because the database
+      # lives in another Blueprint and a different region, so the external
+      # (SSL) connection string is required rather than fromDatabase.
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: eloquentcomplete-kv
+          property: connectionString
+
+  - type: keyvalue
+    name: eloquentcomplete-kv
+    region: oregon
+    plan: starter
+    maxmemoryPolicy: allkeys-lru

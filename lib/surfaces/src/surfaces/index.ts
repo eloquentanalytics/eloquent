@@ -1,0 +1,44 @@
+/**
+ * Library-shipped, backend-agnostic surfaces. Exposed as an EXPLICIT array (NOT
+ * import-for-side-effect) so mount order is deterministic and the `enable`
+ * allowlist can filter them. A host spreads these alongside its own surfaces and
+ * registers each via registerSurface().
+ */
+
+import { a2aAgentCardSurface } from "./a2a_agent_card.js";
+import { agentHomepageSurface } from "./agent_homepage.js";
+import { apiCatalogSurface } from "./api_catalog.js";
+import { humanHomepageSurface } from "./human_homepage.js";
+import { linkHeadersSurface } from "./link_headers.js";
+import { llmsTxtSurface } from "./llms_txt.js";
+import { mcpServerCardSurface } from "./mcp_server_card.js";
+import { oauthDiscoverySurface } from "./oauth_discovery.js";
+import { robotsTxtSurface } from "./robots_txt.js";
+import { sitemapXmlSurface } from "./sitemap_xml.js";
+import type { SurfaceRegistration } from "../types.js";
+
+export {
+  a2aAgentCardSurface,
+  agentHomepageSurface,
+  apiCatalogSurface,
+  humanHomepageSurface,
+  linkHeadersSurface,
+  llmsTxtSurface,
+  mcpServerCardSurface,
+  oauthDiscoverySurface,
+  robotsTxtSurface,
+  sitemapXmlSurface,
+};
+
+export const builtinSurfaces: SurfaceRegistration[] = [
+  robotsTxtSurface,
+  sitemapXmlSurface,
+  oauthDiscoverySurface,
+  apiCatalogSurface,
+  mcpServerCardSurface,
+  a2aAgentCardSurface,
+  llmsTxtSurface,
+  linkHeadersSurface,
+  agentHomepageSurface,
+  humanHomepageSurface,
+];

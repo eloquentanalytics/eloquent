@@ -1,0 +1,23 @@
+# ── Global ignores ───────────────────────────────────────────────
+**/node_modules/
+**/dist/
+**/test-results/
+**/traces/
+**/*.tsbuildinfo
+**/dump.rdb
+.DS_Store
+*.log
+
+# Secrets: never commit real env files (the *.example templates are kept)
+**/.env
+**/.env.local
+**/.env.production
+**/.env.staging
+!**/.env.example
+
+# ── Scope guard (managed by scripts/scope.sh — do not edit by hand) ─
+# When a scope is active, every other lib/* service is ignored so you
+# cannot accidentally commit across service boundaries.
+# >>> SCOPE:BEGIN >>>
+# (no scope active — all services writable)
+# <<< SCOPE:END <<<

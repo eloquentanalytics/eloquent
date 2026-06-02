@@ -1,0 +1,4528 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaBothRequiredTool × profile bare-model matches the locked snapshot > allViaBothRequiredTool__bare-model 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "execute",
+    "description": "Execute command",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "cmd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cmd"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Full combo with required tool Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaBothRequiredTool × profile full-model matches the locked snapshot > allViaBothRequiredTool__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Full combo with required tool",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "search_context_size": "medium",
+      "type": "web_search",
+    },
+    {
+      "function": {
+        "description": "Execute command",
+        "name": "execute",
+        "parameters": {
+          "properties": {
+            "cmd": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "cmd",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "medium",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaBothRequiredTool × profile reasoning-required matches the locked snapshot > allViaBothRequiredTool__reasoning-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Full combo with required tool",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Execute command",
+        "name": "execute",
+        "parameters": {
+          "properties": {
+            "cmd": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "cmd",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaBothRequiredTool × profile reasoning-tools matches the locked snapshot > allViaBothRequiredTool__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Full combo with required tool",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Execute command",
+        "name": "execute",
+        "parameters": {
+          "properties": {
+            "cmd": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "cmd",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaBothRequiredTool × profile search-always matches the locked snapshot > allViaBothRequiredTool__search-always 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "execute",
+    "description": "Execute command",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "cmd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cmd"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Full combo with required tool Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "tools": [
+    {
+      "search_context_size": "medium",
+      "type": "web_search",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "medium",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaBothRequiredTool × profile tools-only matches the locked snapshot > allViaBothRequiredTool__tools-only 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Full combo with required tool Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Execute command",
+        "name": "execute",
+        "parameters": {
+          "properties": {
+            "cmd": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "cmd",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaBothRequiredTool × profile tools-required matches the locked snapshot > allViaBothRequiredTool__tools-required 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Full combo with required tool Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Execute command",
+        "name": "execute",
+        "parameters": {
+          "properties": {
+            "cmd": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "cmd",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaOptionsMultipleFunctions × profile bare-model matches the locked snapshot > allViaOptionsMultipleFunctions__bare-model 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "fetch_data",
+    "description": "Fetch data from source",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "transform",
+    "description": "Transform data",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        }
+      }
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Search, reason, multiple tools Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaOptionsMultipleFunctions × profile full-model matches the locked snapshot > allViaOptionsMultipleFunctions__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search, reason, multiple tools",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Fetch data from source",
+        "name": "fetch_data",
+        "parameters": {
+          "properties": {
+            "url": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Transform data",
+        "name": "transform",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "low",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaOptionsMultipleFunctions × profile reasoning-required matches the locked snapshot > allViaOptionsMultipleFunctions__reasoning-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search, reason, multiple tools",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Fetch data from source",
+        "name": "fetch_data",
+        "parameters": {
+          "properties": {
+            "url": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Transform data",
+        "name": "transform",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaOptionsMultipleFunctions × profile reasoning-tools matches the locked snapshot > allViaOptionsMultipleFunctions__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search, reason, multiple tools",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Fetch data from source",
+        "name": "fetch_data",
+        "parameters": {
+          "properties": {
+            "url": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Transform data",
+        "name": "transform",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaOptionsMultipleFunctions × profile search-always matches the locked snapshot > allViaOptionsMultipleFunctions__search-always 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "fetch_data",
+    "description": "Fetch data from source",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "transform",
+    "description": "Transform data",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        }
+      }
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Search, reason, multiple tools Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "web_search_options": {
+    "search_context_size": "low",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaOptionsMultipleFunctions × profile tools-only matches the locked snapshot > allViaOptionsMultipleFunctions__tools-only 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Search, reason, multiple tools Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Fetch data from source",
+        "name": "fetch_data",
+        "parameters": {
+          "properties": {
+            "url": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Transform data",
+        "name": "transform",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaOptionsMultipleFunctions × profile tools-required matches the locked snapshot > allViaOptionsMultipleFunctions__tools-required 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Search, reason, multiple tools Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Fetch data from source",
+        "name": "fetch_data",
+        "parameters": {
+          "properties": {
+            "url": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Transform data",
+        "name": "transform",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaToolsArraySingleFunction × profile bare-model matches the locked snapshot > allViaToolsArraySingleFunction__bare-model 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "process",
+    "description": "Process data",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "input"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Search, think, and call a function Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaToolsArraySingleFunction × profile full-model matches the locked snapshot > allViaToolsArraySingleFunction__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search, think, and call a function",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+    {
+      "function": {
+        "description": "Process data",
+        "name": "process",
+        "parameters": {
+          "properties": {
+            "input": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "input",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaToolsArraySingleFunction × profile reasoning-required matches the locked snapshot > allViaToolsArraySingleFunction__reasoning-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search, think, and call a function",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Process data",
+        "name": "process",
+        "parameters": {
+          "properties": {
+            "input": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "input",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaToolsArraySingleFunction × profile reasoning-tools matches the locked snapshot > allViaToolsArraySingleFunction__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search, think, and call a function",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Process data",
+        "name": "process",
+        "parameters": {
+          "properties": {
+            "input": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "input",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaToolsArraySingleFunction × profile search-always matches the locked snapshot > allViaToolsArraySingleFunction__search-always 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "process",
+    "description": "Process data",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "input"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Search, think, and call a function Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaToolsArraySingleFunction × profile tools-only matches the locked snapshot > allViaToolsArraySingleFunction__tools-only 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Search, think, and call a function Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Process data",
+        "name": "process",
+        "parameters": {
+          "properties": {
+            "input": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "input",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture allViaToolsArraySingleFunction × profile tools-required matches the locked snapshot > allViaToolsArraySingleFunction__tools-required 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Search, think, and call a function Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Process data",
+        "name": "process",
+        "parameters": {
+          "properties": {
+            "input": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "input",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture none × profile bare-model matches the locked snapshot > none__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Hello, world!",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture none × profile full-model matches the locked snapshot > none__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Hello, world!",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture none × profile reasoning-must-be-off matches the locked snapshot > none__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Hello, world!",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture none × profile reasoning-tools matches the locked snapshot > none__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Hello, world!",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture none × profile search-must-be-off matches the locked snapshot > none__search-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Hello, world!",
+      "role": "user",
+    },
+  ],
+  "model": "search-must-be-off",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture none × profile tools-only matches the locked snapshot > none__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "Hello, world!",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoning × profile bare-model matches the locked snapshot > reasoning__bare-model 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Solve this math problem step by step Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoning × profile full-model matches the locked snapshot > reasoning__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Solve this math problem step by step",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoning × profile reasoning-required matches the locked snapshot > reasoning__reasoning-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Solve this math problem step by step",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoning × profile reasoning-required-search-off matches the locked snapshot > reasoning__reasoning-required-search-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Solve this math problem step by step",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required-search-off",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoning × profile reasoning-tools matches the locked snapshot > reasoning__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Solve this math problem step by step",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoning × profile search-must-be-off matches the locked snapshot > reasoning__search-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Solve this math problem step by step",
+      "role": "user",
+    },
+  ],
+  "model": "search-must-be-off",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoning × profile tools-only matches the locked snapshot > reasoning__tools-only 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Solve this math problem step by step Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithMultipleTools × profile bare-model matches the locked snapshot > reasoningWithMultipleTools__bare-model 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "search_db",
+    "description": "Search database",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "format_output",
+    "description": "Format the output",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        }
+      }
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Reason and use tools Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithMultipleTools × profile full-model matches the locked snapshot > reasoningWithMultipleTools__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Reason and use tools",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Search database",
+        "name": "search_db",
+        "parameters": {
+          "properties": {
+            "query": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Format the output",
+        "name": "format_output",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithMultipleTools × profile reasoning-required matches the locked snapshot > reasoningWithMultipleTools__reasoning-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Reason and use tools",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Search database",
+        "name": "search_db",
+        "parameters": {
+          "properties": {
+            "query": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Format the output",
+        "name": "format_output",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithMultipleTools × profile reasoning-required-search-off matches the locked snapshot > reasoningWithMultipleTools__reasoning-required-search-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Reason and use tools",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required-search-off",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Search database",
+        "name": "search_db",
+        "parameters": {
+          "properties": {
+            "query": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Format the output",
+        "name": "format_output",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithMultipleTools × profile reasoning-tools matches the locked snapshot > reasoningWithMultipleTools__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Reason and use tools",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Search database",
+        "name": "search_db",
+        "parameters": {
+          "properties": {
+            "query": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Format the output",
+        "name": "format_output",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithMultipleTools × profile search-must-be-off matches the locked snapshot > reasoningWithMultipleTools__search-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Reason and use tools",
+      "role": "user",
+    },
+  ],
+  "model": "search-must-be-off",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Search database",
+        "name": "search_db",
+        "parameters": {
+          "properties": {
+            "query": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Format the output",
+        "name": "format_output",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithMultipleTools × profile tools-only matches the locked snapshot > reasoningWithMultipleTools__tools-only 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Reason and use tools Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Search database",
+        "name": "search_db",
+        "parameters": {
+          "properties": {
+            "query": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Format the output",
+        "name": "format_output",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithMultipleTools × profile tools-required matches the locked snapshot > reasoningWithMultipleTools__tools-required 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Reason and use tools Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Search database",
+        "name": "search_db",
+        "parameters": {
+          "properties": {
+            "query": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Format the output",
+        "name": "format_output",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+            "format": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithRequiredTool × profile bare-model matches the locked snapshot > reasoningWithRequiredTool__bare-model 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "get_time",
+    "description": "Get current time",
+    "parameters": {
+      "type": "object",
+      "properties": {}
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Think and use required tool Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithRequiredTool × profile full-model matches the locked snapshot > reasoningWithRequiredTool__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Think and use required tool",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Get current time",
+        "name": "get_time",
+        "parameters": {
+          "properties": {},
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithRequiredTool × profile reasoning-required matches the locked snapshot > reasoningWithRequiredTool__reasoning-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Think and use required tool",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Get current time",
+        "name": "get_time",
+        "parameters": {
+          "properties": {},
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithRequiredTool × profile reasoning-required-search-off matches the locked snapshot > reasoningWithRequiredTool__reasoning-required-search-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Think and use required tool",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required-search-off",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Get current time",
+        "name": "get_time",
+        "parameters": {
+          "properties": {},
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithRequiredTool × profile reasoning-tools matches the locked snapshot > reasoningWithRequiredTool__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Think and use required tool",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Get current time",
+        "name": "get_time",
+        "parameters": {
+          "properties": {},
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithRequiredTool × profile search-must-be-off matches the locked snapshot > reasoningWithRequiredTool__search-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Think and use required tool",
+      "role": "user",
+    },
+  ],
+  "model": "search-must-be-off",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Get current time",
+        "name": "get_time",
+        "parameters": {
+          "properties": {},
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithRequiredTool × profile tools-only matches the locked snapshot > reasoningWithRequiredTool__tools-only 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Think and use required tool Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Get current time",
+        "name": "get_time",
+        "parameters": {
+          "properties": {},
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithRequiredTool × profile tools-required matches the locked snapshot > reasoningWithRequiredTool__tools-required 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Think and use required tool Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Get current time",
+        "name": "get_time",
+        "parameters": {
+          "properties": {},
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithSingleTool × profile bare-model matches the locked snapshot > reasoningWithSingleTool__bare-model 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "calculate",
+    "description": "Perform a calculation",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "expression": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expression"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Think hard and call a tool Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithSingleTool × profile full-model matches the locked snapshot > reasoningWithSingleTool__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Think hard and call a tool",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Perform a calculation",
+        "name": "calculate",
+        "parameters": {
+          "properties": {
+            "expression": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "expression",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithSingleTool × profile reasoning-required matches the locked snapshot > reasoningWithSingleTool__reasoning-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Think hard and call a tool",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Perform a calculation",
+        "name": "calculate",
+        "parameters": {
+          "properties": {
+            "expression": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "expression",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithSingleTool × profile reasoning-required-search-off matches the locked snapshot > reasoningWithSingleTool__reasoning-required-search-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Think hard and call a tool",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required-search-off",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Perform a calculation",
+        "name": "calculate",
+        "parameters": {
+          "properties": {
+            "expression": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "expression",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithSingleTool × profile reasoning-tools matches the locked snapshot > reasoningWithSingleTool__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Think hard and call a tool",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Perform a calculation",
+        "name": "calculate",
+        "parameters": {
+          "properties": {
+            "expression": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "expression",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithSingleTool × profile search-must-be-off matches the locked snapshot > reasoningWithSingleTool__search-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Think hard and call a tool",
+      "role": "user",
+    },
+  ],
+  "model": "search-must-be-off",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "function": {
+        "description": "Perform a calculation",
+        "name": "calculate",
+        "parameters": {
+          "properties": {
+            "expression": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "expression",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithSingleTool × profile tools-only matches the locked snapshot > reasoningWithSingleTool__tools-only 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Think hard and call a tool Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Perform a calculation",
+        "name": "calculate",
+        "parameters": {
+          "properties": {
+            "expression": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "expression",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture reasoningWithSingleTool × profile tools-required matches the locked snapshot > reasoningWithSingleTool__tools-required 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Think hard and call a tool Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Perform a calculation",
+        "name": "calculate",
+        "parameters": {
+          "properties": {
+            "expression": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "expression",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithMultipleFunctions × profile bare-model matches the locked snapshot > searchBothWithMultipleFunctions__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "analyze",
+    "description": "Analyze data",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "store",
+    "description": "Store results",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Full search + tools",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithMultipleFunctions × profile full-model matches the locked snapshot > searchBothWithMultipleFunctions__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Full search + tools",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+    {
+      "function": {
+        "description": "Analyze data",
+        "name": "analyze",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Store results",
+        "name": "store",
+        "parameters": {
+          "properties": {
+            "key": {
+              "type": "string",
+            },
+            "value": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "medium",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithMultipleFunctions × profile reasoning-must-be-off matches the locked snapshot > searchBothWithMultipleFunctions__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Full search + tools",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+    {
+      "function": {
+        "description": "Analyze data",
+        "name": "analyze",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Store results",
+        "name": "store",
+        "parameters": {
+          "properties": {
+            "key": {
+              "type": "string",
+            },
+            "value": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "medium",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithMultipleFunctions × profile reasoning-tools matches the locked snapshot > searchBothWithMultipleFunctions__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Full search + tools",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "tools": [
+    {
+      "function": {
+        "description": "Analyze data",
+        "name": "analyze",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Store results",
+        "name": "store",
+        "parameters": {
+          "properties": {
+            "key": {
+              "type": "string",
+            },
+            "value": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithMultipleFunctions × profile search-always matches the locked snapshot > searchBothWithMultipleFunctions__search-always 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "analyze",
+    "description": "Analyze data",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "store",
+    "description": "Store results",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Full search + tools",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "medium",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithMultipleFunctions × profile tools-only matches the locked snapshot > searchBothWithMultipleFunctions__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "Full search + tools",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Analyze data",
+        "name": "analyze",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Store results",
+        "name": "store",
+        "parameters": {
+          "properties": {
+            "key": {
+              "type": "string",
+            },
+            "value": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithMultipleFunctions × profile tools-required matches the locked snapshot > searchBothWithMultipleFunctions__tools-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Full search + tools",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Analyze data",
+        "name": "analyze",
+        "parameters": {
+          "properties": {
+            "data": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Store results",
+        "name": "store",
+        "parameters": {
+          "properties": {
+            "key": {
+              "type": "string",
+            },
+            "value": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithReasoning × profile bare-model matches the locked snapshot > searchBothWithReasoning__bare-model 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Quick search and think Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithReasoning × profile full-model matches the locked snapshot > searchBothWithReasoning__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Quick search and think",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "low",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithReasoning × profile reasoning-required matches the locked snapshot > searchBothWithReasoning__reasoning-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Quick search and think",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithReasoning × profile reasoning-tools matches the locked snapshot > searchBothWithReasoning__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Quick search and think",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithReasoning × profile search-always matches the locked snapshot > searchBothWithReasoning__search-always 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Quick search and think Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "low",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchBothWithReasoning × profile tools-only matches the locked snapshot > searchBothWithReasoning__tools-only 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Quick search and think Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithFunction × profile bare-model matches the locked snapshot > searchOptionsWithFunction__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "extract_entities",
+    "description": "Extract named entities from text",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Search and process",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithFunction × profile full-model matches the locked snapshot > searchOptionsWithFunction__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search and process",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "tools": [
+    {
+      "function": {
+        "description": "Extract named entities from text",
+        "name": "extract_entities",
+        "parameters": {
+          "properties": {
+            "text": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "text",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "high",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithFunction × profile reasoning-must-be-off matches the locked snapshot > searchOptionsWithFunction__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search and process",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Extract named entities from text",
+        "name": "extract_entities",
+        "parameters": {
+          "properties": {
+            "text": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "text",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "high",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithFunction × profile reasoning-tools matches the locked snapshot > searchOptionsWithFunction__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search and process",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "tools": [
+    {
+      "function": {
+        "description": "Extract named entities from text",
+        "name": "extract_entities",
+        "parameters": {
+          "properties": {
+            "text": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "text",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithFunction × profile search-always matches the locked snapshot > searchOptionsWithFunction__search-always 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "extract_entities",
+    "description": "Extract named entities from text",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Search and process",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "web_search_options": {
+    "search_context_size": "high",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithFunction × profile tools-only matches the locked snapshot > searchOptionsWithFunction__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search and process",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Extract named entities from text",
+        "name": "extract_entities",
+        "parameters": {
+          "properties": {
+            "text": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "text",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithFunction × profile tools-required matches the locked snapshot > searchOptionsWithFunction__tools-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search and process",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Extract named entities from text",
+        "name": "extract_entities",
+        "parameters": {
+          "properties": {
+            "text": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "text",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithReasoning × profile bare-model matches the locked snapshot > searchOptionsWithReasoning__bare-model 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Analyze recent market trends Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithReasoning × profile full-model matches the locked snapshot > searchOptionsWithReasoning__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Analyze recent market trends",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "reasoning_effort": "high",
+  "web_search_options": {
+    "search_context_size": "medium",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithReasoning × profile reasoning-required matches the locked snapshot > searchOptionsWithReasoning__reasoning-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Analyze recent market trends",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithReasoning × profile reasoning-tools matches the locked snapshot > searchOptionsWithReasoning__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Analyze recent market trends",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithReasoning × profile search-always matches the locked snapshot > searchOptionsWithReasoning__search-always 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Analyze recent market trends Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "web_search_options": {
+    "search_context_size": "medium",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchOptionsWithReasoning × profile tools-only matches the locked snapshot > searchOptionsWithReasoning__tools-only 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Analyze recent market trends Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithFunction × profile bare-model matches the locked snapshot > searchToolsArrayWithFunction__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "summarize",
+    "description": "Summarize text",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Search the web and call a function",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithFunction × profile full-model matches the locked snapshot > searchToolsArrayWithFunction__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web and call a function",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+    {
+      "function": {
+        "description": "Summarize text",
+        "name": "summarize",
+        "parameters": {
+          "properties": {
+            "text": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "text",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithFunction × profile reasoning-must-be-off matches the locked snapshot > searchToolsArrayWithFunction__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web and call a function",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+    {
+      "function": {
+        "description": "Summarize text",
+        "name": "summarize",
+        "parameters": {
+          "properties": {
+            "text": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "text",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithFunction × profile reasoning-tools matches the locked snapshot > searchToolsArrayWithFunction__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web and call a function",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "tools": [
+    {
+      "function": {
+        "description": "Summarize text",
+        "name": "summarize",
+        "parameters": {
+          "properties": {
+            "text": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "text",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithFunction × profile search-always matches the locked snapshot > searchToolsArrayWithFunction__search-always 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "summarize",
+    "description": "Summarize text",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Search the web and call a function",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithFunction × profile tools-only matches the locked snapshot > searchToolsArrayWithFunction__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web and call a function",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Summarize text",
+        "name": "summarize",
+        "parameters": {
+          "properties": {
+            "text": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "text",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithFunction × profile tools-required matches the locked snapshot > searchToolsArrayWithFunction__tools-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web and call a function",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Summarize text",
+        "name": "summarize",
+        "parameters": {
+          "properties": {
+            "text": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "text",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithReasoning × profile bare-model matches the locked snapshot > searchToolsArrayWithReasoning__bare-model 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Research and reason about climate change Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithReasoning × profile full-model matches the locked snapshot > searchToolsArrayWithReasoning__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Research and reason about climate change",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "reasoning_effort": "high",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithReasoning × profile reasoning-required matches the locked snapshot > searchToolsArrayWithReasoning__reasoning-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Research and reason about climate change",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-required",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithReasoning × profile reasoning-tools matches the locked snapshot > searchToolsArrayWithReasoning__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Research and reason about climate change",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "reasoning_effort": "high",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithReasoning × profile search-always matches the locked snapshot > searchToolsArrayWithReasoning__search-always 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Research and reason about climate change Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchToolsArrayWithReasoning × profile tools-only matches the locked snapshot > searchToolsArrayWithReasoning__tools-only 1`] = `
+{
+  "max_tokens": 16384,
+  "messages": [
+    {
+      "content": "Research and reason about climate change Let's think step by step. Put your reasoning inside <thinking>...</thinking> tags, then give your final answer.",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaBoth × profile bare-model matches the locked snapshot > searchViaBoth__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web for recent events",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaBoth × profile full-model matches the locked snapshot > searchViaBoth__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web for recent events",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "tools": [
+    {
+      "search_context_size": "high",
+      "type": "web_search",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "high",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaBoth × profile reasoning-must-be-off matches the locked snapshot > searchViaBoth__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web for recent events",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "tools": [
+    {
+      "search_context_size": "high",
+      "type": "web_search",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "high",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaBoth × profile reasoning-tools matches the locked snapshot > searchViaBoth__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web for recent events",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaBoth × profile search-always matches the locked snapshot > searchViaBoth__search-always 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web for recent events",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "tools": [
+    {
+      "search_context_size": "high",
+      "type": "web_search",
+    },
+  ],
+  "web_search_options": {
+    "search_context_size": "high",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaBoth × profile tools-only matches the locked snapshot > searchViaBoth__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "Search the web for recent events",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaToolsArray × profile bare-model matches the locked snapshot > searchViaToolsArray__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "What happened today?",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaToolsArray × profile full-model matches the locked snapshot > searchViaToolsArray__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "What happened today?",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaToolsArray × profile reasoning-must-be-off matches the locked snapshot > searchViaToolsArray__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "What happened today?",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaToolsArray × profile reasoning-tools matches the locked snapshot > searchViaToolsArray__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "What happened today?",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaToolsArray × profile search-always matches the locked snapshot > searchViaToolsArray__search-always 1`] = `
+{
+  "messages": [
+    {
+      "content": "What happened today?",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "tools": [
+    {
+      "type": "web_search",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaToolsArray × profile tools-only matches the locked snapshot > searchViaToolsArray__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "What happened today?",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaWebSearchOptions × profile bare-model matches the locked snapshot > searchViaWebSearchOptions__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Latest news on AI",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaWebSearchOptions × profile full-model matches the locked snapshot > searchViaWebSearchOptions__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Latest news on AI",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "web_search_options": {
+    "search_context_size": "medium",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaWebSearchOptions × profile reasoning-must-be-off matches the locked snapshot > searchViaWebSearchOptions__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Latest news on AI",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "web_search_options": {
+    "search_context_size": "medium",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaWebSearchOptions × profile reasoning-tools matches the locked snapshot > searchViaWebSearchOptions__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Latest news on AI",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaWebSearchOptions × profile search-always matches the locked snapshot > searchViaWebSearchOptions__search-always 1`] = `
+{
+  "messages": [
+    {
+      "content": "Latest news on AI",
+      "role": "user",
+    },
+  ],
+  "model": "search-always",
+  "web_search_options": {
+    "search_context_size": "medium",
+  },
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture searchViaWebSearchOptions × profile tools-only matches the locked snapshot > searchViaWebSearchOptions__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "Latest news on AI",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsMultipleFunctions × profile bare-model matches the locked snapshot > toolsMultipleFunctions__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "search_flights",
+    "description": "Search for available flights",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "date"
+      ]
+    }
+  },
+  {
+    "name": "search_hotels",
+    "description": "Search for available hotels",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "city": {
+          "type": "string"
+        },
+        "checkin": {
+          "type": "string"
+        },
+        "checkout": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "city"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Book a flight and hotel",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsMultipleFunctions × profile full-model matches the locked snapshot > toolsMultipleFunctions__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Book a flight and hotel",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "tools": [
+    {
+      "function": {
+        "description": "Search for available flights",
+        "name": "search_flights",
+        "parameters": {
+          "properties": {
+            "date": {
+              "type": "string",
+            },
+            "from": {
+              "type": "string",
+            },
+            "to": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "from",
+            "to",
+            "date",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Search for available hotels",
+        "name": "search_hotels",
+        "parameters": {
+          "properties": {
+            "checkin": {
+              "type": "string",
+            },
+            "checkout": {
+              "type": "string",
+            },
+            "city": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "city",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsMultipleFunctions × profile reasoning-must-be-off matches the locked snapshot > toolsMultipleFunctions__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Book a flight and hotel",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Search for available flights",
+        "name": "search_flights",
+        "parameters": {
+          "properties": {
+            "date": {
+              "type": "string",
+            },
+            "from": {
+              "type": "string",
+            },
+            "to": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "from",
+            "to",
+            "date",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Search for available hotels",
+        "name": "search_hotels",
+        "parameters": {
+          "properties": {
+            "checkin": {
+              "type": "string",
+            },
+            "checkout": {
+              "type": "string",
+            },
+            "city": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "city",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsMultipleFunctions × profile reasoning-tools matches the locked snapshot > toolsMultipleFunctions__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Book a flight and hotel",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "tools": [
+    {
+      "function": {
+        "description": "Search for available flights",
+        "name": "search_flights",
+        "parameters": {
+          "properties": {
+            "date": {
+              "type": "string",
+            },
+            "from": {
+              "type": "string",
+            },
+            "to": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "from",
+            "to",
+            "date",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Search for available hotels",
+        "name": "search_hotels",
+        "parameters": {
+          "properties": {
+            "checkin": {
+              "type": "string",
+            },
+            "checkout": {
+              "type": "string",
+            },
+            "city": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "city",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsMultipleFunctions × profile search-must-be-off matches the locked snapshot > toolsMultipleFunctions__search-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Book a flight and hotel",
+      "role": "user",
+    },
+  ],
+  "model": "search-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Search for available flights",
+        "name": "search_flights",
+        "parameters": {
+          "properties": {
+            "date": {
+              "type": "string",
+            },
+            "from": {
+              "type": "string",
+            },
+            "to": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "from",
+            "to",
+            "date",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Search for available hotels",
+        "name": "search_hotels",
+        "parameters": {
+          "properties": {
+            "checkin": {
+              "type": "string",
+            },
+            "checkout": {
+              "type": "string",
+            },
+            "city": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "city",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsMultipleFunctions × profile tools-only matches the locked snapshot > toolsMultipleFunctions__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "Book a flight and hotel",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Search for available flights",
+        "name": "search_flights",
+        "parameters": {
+          "properties": {
+            "date": {
+              "type": "string",
+            },
+            "from": {
+              "type": "string",
+            },
+            "to": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "from",
+            "to",
+            "date",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Search for available hotels",
+        "name": "search_hotels",
+        "parameters": {
+          "properties": {
+            "checkin": {
+              "type": "string",
+            },
+            "checkout": {
+              "type": "string",
+            },
+            "city": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "city",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsMultipleFunctions × profile tools-required matches the locked snapshot > toolsMultipleFunctions__tools-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Book a flight and hotel",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Search for available flights",
+        "name": "search_flights",
+        "parameters": {
+          "properties": {
+            "date": {
+              "type": "string",
+            },
+            "from": {
+              "type": "string",
+            },
+            "to": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "from",
+            "to",
+            "date",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+    {
+      "function": {
+        "description": "Search for available hotels",
+        "name": "search_hotels",
+        "parameters": {
+          "properties": {
+            "checkin": {
+              "type": "string",
+            },
+            "checkout": {
+              "type": "string",
+            },
+            "city": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "city",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsSingleFunction × profile bare-model matches the locked snapshot > toolsSingleFunction__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "get_weather",
+    "description": "Get the current weather for a location",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "location": {
+          "type": "string",
+          "description": "City name"
+        }
+      },
+      "required": [
+        "location"
+      ]
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "What is the weather in London?",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsSingleFunction × profile full-model matches the locked snapshot > toolsSingleFunction__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "What is the weather in London?",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "tools": [
+    {
+      "function": {
+        "description": "Get the current weather for a location",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "description": "City name",
+              "type": "string",
+            },
+          },
+          "required": [
+            "location",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsSingleFunction × profile reasoning-must-be-off matches the locked snapshot > toolsSingleFunction__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "What is the weather in London?",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Get the current weather for a location",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "description": "City name",
+              "type": "string",
+            },
+          },
+          "required": [
+            "location",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsSingleFunction × profile reasoning-tools matches the locked snapshot > toolsSingleFunction__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "What is the weather in London?",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "tools": [
+    {
+      "function": {
+        "description": "Get the current weather for a location",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "description": "City name",
+              "type": "string",
+            },
+          },
+          "required": [
+            "location",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsSingleFunction × profile search-must-be-off matches the locked snapshot > toolsSingleFunction__search-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "What is the weather in London?",
+      "role": "user",
+    },
+  ],
+  "model": "search-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Get the current weather for a location",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "description": "City name",
+              "type": "string",
+            },
+          },
+          "required": [
+            "location",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsSingleFunction × profile tools-only matches the locked snapshot > toolsSingleFunction__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "What is the weather in London?",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Get the current weather for a location",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "description": "City name",
+              "type": "string",
+            },
+          },
+          "required": [
+            "location",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsSingleFunction × profile tools-required matches the locked snapshot > toolsSingleFunction__tools-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "What is the weather in London?",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Get the current weather for a location",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "description": "City name",
+              "type": "string",
+            },
+          },
+          "required": [
+            "location",
+          ],
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceAuto × profile bare-model matches the locked snapshot > toolsWithChoiceAuto__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "get_weather",
+    "description": "Get weather",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "location": {
+          "type": "string"
+        }
+      }
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Maybe check the weather",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceAuto × profile full-model matches the locked snapshot > toolsWithChoiceAuto__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Maybe check the weather",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceAuto × profile reasoning-must-be-off matches the locked snapshot > toolsWithChoiceAuto__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Maybe check the weather",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceAuto × profile reasoning-tools matches the locked snapshot > toolsWithChoiceAuto__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Maybe check the weather",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceAuto × profile search-must-be-off matches the locked snapshot > toolsWithChoiceAuto__search-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Maybe check the weather",
+      "role": "user",
+    },
+  ],
+  "model": "search-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceAuto × profile tools-only matches the locked snapshot > toolsWithChoiceAuto__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "Maybe check the weather",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceAuto × profile tools-required matches the locked snapshot > toolsWithChoiceAuto__tools-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Maybe check the weather",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceNamed × profile bare-model matches the locked snapshot > toolsWithChoiceNamed__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "get_weather",
+    "description": "Get weather",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "location": {
+          "type": "string"
+        }
+      }
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "Call get_weather specifically",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceNamed × profile full-model matches the locked snapshot > toolsWithChoiceNamed__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "Call get_weather specifically",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceNamed × profile reasoning-must-be-off matches the locked snapshot > toolsWithChoiceNamed__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Call get_weather specifically",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceNamed × profile reasoning-tools matches the locked snapshot > toolsWithChoiceNamed__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "Call get_weather specifically",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceNamed × profile search-must-be-off matches the locked snapshot > toolsWithChoiceNamed__search-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "Call get_weather specifically",
+      "role": "user",
+    },
+  ],
+  "model": "search-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceNamed × profile tools-only matches the locked snapshot > toolsWithChoiceNamed__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "Call get_weather specifically",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceNamed × profile tools-required matches the locked snapshot > toolsWithChoiceNamed__tools-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "Call get_weather specifically",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceRequired × profile bare-model matches the locked snapshot > toolsWithChoiceRequired__bare-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "You have access to the following functions. To call a function, respond with a <function_call>{"name": "function_name", "arguments": {...}}</function_call> block.
+
+Available functions:
+[
+  {
+    "name": "get_weather",
+    "description": "Get weather",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "location": {
+          "type": "string"
+        }
+      }
+    }
+  }
+]",
+      "role": "system",
+    },
+    {
+      "content": "You must call a function",
+      "role": "user",
+    },
+  ],
+  "model": "bare-model",
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceRequired × profile full-model matches the locked snapshot > toolsWithChoiceRequired__full-model 1`] = `
+{
+  "messages": [
+    {
+      "content": "You must call a function",
+      "role": "user",
+    },
+  ],
+  "model": "full-model",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceRequired × profile reasoning-must-be-off matches the locked snapshot > toolsWithChoiceRequired__reasoning-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "You must call a function",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceRequired × profile reasoning-tools matches the locked snapshot > toolsWithChoiceRequired__reasoning-tools 1`] = `
+{
+  "messages": [
+    {
+      "content": "You must call a function",
+      "role": "user",
+    },
+  ],
+  "model": "reasoning-tools",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceRequired × profile search-must-be-off matches the locked snapshot > toolsWithChoiceRequired__search-must-be-off 1`] = `
+{
+  "messages": [
+    {
+      "content": "You must call a function",
+      "role": "user",
+    },
+  ],
+  "model": "search-must-be-off",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceRequired × profile tools-only matches the locked snapshot > toolsWithChoiceRequired__tools-only 1`] = `
+{
+  "messages": [
+    {
+      "content": "You must call a function",
+      "role": "user",
+    },
+  ],
+  "model": "tools-only",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;
+
+exports[`snapshot — transformed request payloads (compatible fixture × profile) > fixture toolsWithChoiceRequired × profile tools-required matches the locked snapshot > toolsWithChoiceRequired__tools-required 1`] = `
+{
+  "messages": [
+    {
+      "content": "You must call a function",
+      "role": "user",
+    },
+  ],
+  "model": "tools-required",
+  "tools": [
+    {
+      "function": {
+        "description": "Get weather",
+        "name": "get_weather",
+        "parameters": {
+          "properties": {
+            "location": {
+              "type": "string",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "function",
+    },
+  ],
+}
+`;

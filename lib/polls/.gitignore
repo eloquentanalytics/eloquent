@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.production
+*.tsbuildinfo
+dev/STAGING_COMPLETE_SUCCESS_CRITERIA.md
+dev/PRODUCTION_COMPLETE_SUCCESS_CRITERIA.md
+dev/dns-backup-*
+harness/artifacts/
+dev/production-wallet.txt
+dev/api-keys-registry.json
+tests/e2e/.auth/
+test-results/

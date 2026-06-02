@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Add Funds - Eloquent Poll</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/js/tailwind-config.js"></script>
+</head>
+<body class="bg-slate-50 dark:bg-slate-900 font-sans text-slate-900 dark:text-slate-100 min-h-screen antialiased flex flex-col transition-colors duration-300">
+  <div id="ep-site-header-mount"></div>
+  <script src="/static/js/site-header.js"></script>
+  <script src="/static/js/site-header-boot.js"></script>
+
+  <main class="flex-grow w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-16">
+    <div id="status-msg"></div>
+    
+    <div class="max-w-md mx-auto relative mt-10">
+      <div class="text-center mb-10">
+        <h2 class="text-4xl font-serif text-slate-900 mb-4">Add Funds</h2>
+        <p class="text-slate-500">Securely top-up your account balance.</p>
+      </div>
+
+      <div class="bg-white rounded-[32px] p-8 shadow-2xl shadow-slate-200/50 border border-slate-100 relative z-10">
+        <!-- Trust Indicators -->
+        <div class="flex justify-center space-x-6 mb-8 text-sm font-medium text-slate-500">
+          <div class="flex items-center">
+            <svg class="w-5 h-5 mr-1.5 text-emerald-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+            Secure Payment
+          </div>
+          <div class="flex items-center">
+            <svg class="w-5 h-5 mr-1.5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+            Instant Processing
+          </div>
+        </div>
+
+        <div class="mb-6">
+          <label for="amount" class="block text-sm font-semibold text-slate-800 mb-2">Credit amount (USD)</label>
+          <div class="relative">
+            <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+              <span class="text-slate-500 font-semibold text-lg">$</span>
+            </div>
+            <input type="number" id="amount" min="1" max="1000" step="1" value="10" placeholder="10.00" class="w-full bg-slate-50 border border-slate-200 text-slate-900 rounded-2xl pl-10 pr-4 py-4 text-lg font-semibold focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-shadow">
+          </div>
+        </div>
+
+        <div class="bg-slate-50 rounded-2xl p-5 border border-slate-100 mb-8" id="breakdown">
+          <div class="flex justify-between items-center py-2 text-sm text-slate-600">
+            <span>Credit amount</span>
+            <span id="credit-amount" class="font-medium text-slate-800">$10.00</span>
+          </div>
+          <div class="flex justify-between items-center py-2 text-sm text-slate-600">
+            <span class="flex items-center group relative">
+              Service fee (10%)
+              <svg class="w-4 h-4 ml-1.5 text-slate-400 cursor-help" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+              <!-- Tooltip -->
+              <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-slate-800 text-white text-xs rounded-lg p-2 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all pointer-events-none z-20 text-center">
+                Covers processing and platform fees.
+              </div>
+            </span>
+            <span id="fee-amount" class="font-medium text-slate-800">$1.00</span>
+          </div>
+          <div class="flex justify-between items-center mt-3 pt-3 border-t border-slate-200 text-base font-semibold text-slate-900">
+            <span>Total charge</span>
+            <span id="total-amount" class="text-primary text-xl">$11.00</span>
+          </div>
+        </div>
+
+        <button id="checkout-btn" class="w-full inline-flex items-center justify-center px-8 py-4 border border-transparent text-lg font-semibold rounded-full text-white bg-primary hover:bg-primary-hover shadow-lg shadow-emerald-500/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+          Proceed to Payment
+          <svg class="w-5 h-5 ml-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+        </button>
+      </div>
+      
+      <!-- Decorative background blur -->
+      <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full h-full bg-emerald-100 mix-blend-multiply filter blur-3xl opacity-50 rounded-full z-0 pointer-events-none"></div>
+    </div>
+  </main>
+
+  <script>
+    // Show success/cancel message
+    var params = new URLSearchParams(window.location.search);
+    if (params.get("success") === "true") {
+      document.getElementById("status-msg").innerHTML = '<div class="max-w-md mx-auto mb-6 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center"><svg class="w-5 h-5 mr-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg> Funds added successfully! Your balance has been updated.</div>';
+    } else if (params.get("canceled") === "true") {
+      document.getElementById("status-msg").innerHTML = '<div class="max-w-md mx-auto mb-6 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 flex items-center"><svg class="w-5 h-5 mr-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg> Payment canceled. No funds were added.</div>';
+    }
+
+    var amountInput = document.getElementById("amount");
+    var creditEl = document.getElementById("credit-amount");
+    var feeEl = document.getElementById("fee-amount");
+    var totalEl = document.getElementById("total-amount");
+    var feeRate = 0.10;
+
+    function updateBreakdown() {
+      var val = parseFloat(amountInput.value) || 0;
+      var fee = val * feeRate;
+      var total = val + fee;
+      creditEl.textContent = "$" + val.toFixed(2);
+      feeEl.textContent = "$" + fee.toFixed(2);
+      totalEl.textContent = "$" + total.toFixed(2);
+    }
+    amountInput.addEventListener("input", updateBreakdown);
+
+    document.getElementById("checkout-btn").addEventListener("click", async function () {
+      var val = parseFloat(amountInput.value);
+      if (!val || val < 1 || val > 1000) {
+        alert("Please enter an amount between $1 and $1,000.");
+        return;
+      }
+      var amountCents = Math.round(val * 100);
+
+      this.disabled = true;
+      this.innerHTML = '<div class="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin mr-2"></div> Redirecting...';
+
+      try {
+        var res = await fetch("/api/checkout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ amount_cents: amountCents }),
+        });
+        var data = await res.json();
+        if (data.url) {
+          window.location.href = data.url;
+        } else {
+          alert(data.error || "Failed to start checkout.");
+          this.disabled = false;
+          this.innerHTML = 'Proceed to Payment <svg class="w-5 h-5 ml-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>';
+        }
+      } catch {
+        alert("Network error. Please try again.");
+        this.disabled = false;
+        this.innerHTML = 'Proceed to Payment <svg class="w-5 h-5 ml-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>';
+      }
+    });
+  </script>
+
+  <div id="ep-site-footer-mount"></div>
+  <script src="/static/js/site-footer.js"></script>
+</body>
+</html>

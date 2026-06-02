@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "base_url": "https://polls.eloquentanalytics.com",
+  "keys": [
+    {
+      "name": "eloquent-registry",
+      "display_name": "The Eloquent Registry Key",
+      "aliases": ["registry key", "registry analysis key", "eloquent registry", "key for the eloquent registry", "registry maintenance key"],
+      "description": "Maintains registry preset values and runs registry model analysis polls.",
+      "label": "eloquent-registry",
+      "user_id": "",
+      "email": "registry@eloquentanalytics.com",
+      "env_var": "EP_REGISTRY_API_KEY",
+      "created_at": "",
+      "last_topup_at": "",
+      "last_topup_cents": 0,
+      "notes": "Copy this file to dev/api-keys-registry.json and fill in user_id after provisioning."
+    }
+  ]
+}
