@@ -1,9 +1,0 @@
-{
-  "type": "ErrorResponse",
-  "error": {
-    "id": "xyz",
-    "status": 500,
-    "code": "SERVER_ERROR",
-    "detail": "Unexpected server error"
-  }
-}

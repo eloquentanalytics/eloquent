@@ -94,7 +94,7 @@ curl -s "$BASE/api/balance" -H "Authorization: Bearer $API_KEY"
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| 401 Unauthorized | Bad `ADMIN_SECRET` | Check `.env.local` / Render |
+| 401 Unauthorized | Bad `ADMIN_SECRET` | Check `.env.local` / `/opt/eloquent/.env` on the Droplet |
 | 404 User not found | Wrong `user_id` or never provisioned | Run **provision-api-key** first |
 | 400 credit_cents must be positive | Zero or negative amount | Use a positive integer |
 | Balance unchanged after 200 | Stripe lag | Wait a few seconds and re-check `/api/balance` |

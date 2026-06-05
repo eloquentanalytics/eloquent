@@ -2,11 +2,11 @@ import { Hono } from "hono";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { db, users, epResults, epInputs } from "../db.js";
+import { db, epResults, epInputs } from "../db.js";
 import { eq } from "drizzle-orm";
-import { lookupApiKey } from "../lib/api-keys.js";
+import { lookupApiKeyFromAccount, getSpecialistById } from "../lib/account-reads.js";
+import { accountGetBalance } from "../lib/account-client.js";
 import { executePoll, InsufficientBalanceError } from "../lib/poll-service.js";
-import { getEffectiveBalance } from "../lib/stripe.js";
 
 const mcp = new Hono();
 
@@ -39,16 +39,13 @@ function createMcpServer(): McpServer {
       return { content: [{ type: "text" as const, text: "Authentication required." }], isError: true };
     }
 
-    // Look up user email for PollService
-    const [user] = await db
-      .select({ email: users.email })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
+    // Look up specialist email from account schema
+    const specialist = await getSpecialistById(userId);
 
-    if (!user) {
+    if (!specialist) {
       return { content: [{ type: "text" as const, text: "User not found." }], isError: true };
     }
+    const user = { email: specialist.email };
 
     try {
       const result = await executePoll({
@@ -176,17 +173,7 @@ function createMcpServer(): McpServer {
       return { content: [{ type: "text" as const, text: "Authentication required." }], isError: true };
     }
 
-    const [user] = await db
-      .select({ stripeCustomerId: users.stripeCustomerId })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-
-    if (!user?.stripeCustomerId) {
-      return { content: [{ type: "text" as const, text: JSON.stringify({ balance_cents: 0, balance: "$0.00", usage_cents: 0 }) }] };
-    }
-
-    const { balance_cents, usage_cents } = await getEffectiveBalance(user.stripeCustomerId);
+    const { balance_cents, usage_cents } = await accountGetBalance(userId);
     return {
       content: [{
         type: "text" as const,
@@ -205,7 +192,7 @@ function createMcpServer(): McpServer {
 // MCP endpoint using streamable HTTP transport
 mcp.post("/api/mcp", async (c) => {
   const authHeader = c.req.header("Authorization");
-  const user = await lookupApiKey(authHeader);
+  const user = await lookupApiKeyFromAccount(authHeader);
 
   if (!user) {
     return c.json({ error: "Authentication required" }, 401);

@@ -120,7 +120,7 @@ curl -s "$BASE/api/balance" -H "Authorization: Bearer $API_KEY"
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| 401 Unauthorized | Bad or missing `ADMIN_SECRET` | Check `.env.local` and Render env |
+| 401 Unauthorized | Bad or missing `ADMIN_SECRET` | Check `.env.local` and `/opt/eloquent/.env` on the Droplet |
 | 400 label/email required | Missing body fields | Include both |
 | Key works but 402 later | Balance spent | Use **topup-api-key** skill |
 

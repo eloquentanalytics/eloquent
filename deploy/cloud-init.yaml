@@ -1,0 +1,8 @@
+#cloud-config
+# Installs Docker Engine + Compose plugin on the Droplet at first boot.
+package_update: true
+package_upgrade: false
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - systemctl enable --now docker
+  - mkdir -p /opt/eloquent

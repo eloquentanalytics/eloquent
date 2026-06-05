@@ -9,10 +9,8 @@ import { health } from "./routes/health.js";
 import { auth } from "./routes/auth.js";
 import { poll } from "./routes/poll.js";
 import { results } from "./routes/results.js";
-import { webhooks } from "./routes/webhooks.js";
 import { internal } from "./routes/internal.js";
 import { mcp } from "./routes/mcp.js";
-import { keys } from "./routes/keys.js";
 import { openapi } from "./routes/openapi.js";
 import { llms } from "./routes/llms.js";
 import { models } from "./routes/models.js";
@@ -21,7 +19,7 @@ import { subscriptions } from "./routes/subscriptions.js";
 import { log } from "./routes/log.js";
 import { getAuthenticatedUser } from "./lib/auth.js";
 import { bodyLimit } from "hono/body-limit";
-import { globalRateLimit, authRateLimit, webhookRateLimit, mcpRateLimit } from "./middleware/rate-limit.js";
+import { globalRateLimit, authRateLimit, mcpRateLimit } from "./middleware/rate-limit.js";
 import { axiomLogger } from "./middleware/axiom.js";
 import { generateRequestId } from "./lib/surface-events.js";
 import "./surfaces/index.js";
@@ -127,7 +125,6 @@ app.onError((err, c) => {
 // Rate limiting
 app.use("/api/*", globalRateLimit);
 app.use("/api/auth/login", authRateLimit);
-app.use("/api/webhooks/*", webhookRateLimit);
 app.use("/api/mcp", mcpRateLimit);
 
 // Mount all registered interaction surfaces (before API routes so middleware applies)
@@ -138,10 +135,8 @@ app.route("/", health);
 app.route("/", auth);
 app.route("/", poll);
 app.route("/", results);
-app.route("/", webhooks);
 app.route("/", internal);
 app.route("/", mcp);
-app.route("/", keys);
 app.route("/", openapi);
 app.route("/", llms);
 app.route("/", models);

@@ -275,9 +275,9 @@ export async function fetchModelRegistry(
     return cache.models;
   }
 
-  const url = `${config.PROXY_BASE_URL}/v1/models`;
+  const url = `${config.COMPLETE_BASE_URL}/v1/models`;
   const headers = {
-    Authorization: `Bearer ${config.PROXY_API_KEY}`,
+    Authorization: `Bearer ${config.ELOQUENT_API_KEY}`,
     Accept: "application/json",
   };
 

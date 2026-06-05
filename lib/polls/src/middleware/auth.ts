@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import { getAuthenticatedUser } from "../lib/auth.js";
 import type { SessionData } from "../lib/auth.js";
-import { lookupApiKey } from "../lib/api-keys.js";
+import { lookupApiKeyFromAccount } from "../lib/account-reads.js";
 
 // Type augmentation for Hono context
 declare module "hono" {
@@ -24,7 +24,7 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
 
   // Strategy 2: Bearer API key
   const authHeader = c.req.header("Authorization");
-  const apiKeyUser = await lookupApiKey(authHeader);
+  const apiKeyUser = await lookupApiKeyFromAccount(authHeader);
   if (apiKeyUser) {
     const sessionData: SessionData = {
       userId: apiKeyUser.userId,
@@ -51,7 +51,7 @@ export const optionalAuth: MiddlewareHandler = async (c, next) => {
   }
 
   const authHeader = c.req.header("Authorization");
-  const apiKeyUser = await lookupApiKey(authHeader);
+  const apiKeyUser = await lookupApiKeyFromAccount(authHeader);
   if (apiKeyUser) {
     const sessionData: SessionData = {
       userId: apiKeyUser.userId,

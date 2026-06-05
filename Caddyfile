@@ -1,0 +1,21 @@
+# Host-based routing with automatic Let's Encrypt TLS.
+# Each subdomain proxies to the matching service container on the compose network.
+{
+	email philip@eloquentanalytics.com
+}
+
+surfaces.eloquentanalytics.com {
+	reverse_proxy surfaces:3000
+}
+
+complete.eloquentanalytics.com {
+	reverse_proxy complete:3000
+}
+
+polls.eloquentanalytics.com, poll.eloquentanalytics.com {
+	reverse_proxy polls:3000
+}
+
+account.eloquentanalytics.com {
+	reverse_proxy account:3000
+}

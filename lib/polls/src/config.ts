@@ -35,11 +35,20 @@ export const config = {
   /** Comma-separated additional origins that may serve the site (e.g. "https://polls.eloquentanalytics.com"). */
   ADDITIONAL_ORIGINS: optional("ADDITIONAL_ORIGINS"),
 
-  // AI Inference (EloquentProxy)
-  /** EloquentProxy base URL for queue-based LLM inference */
-  PROXY_BASE_URL: required("PROXY_BASE_URL"),
-  /** EloquentProxy API key (bearer token) */
-  PROXY_API_KEY: required("PROXY_API_KEY"),
+  // AI Inference (complete service)
+  /** Base URL for the complete service (queue-based LLM inference + model registry) */
+  COMPLETE_BASE_URL: required("COMPLETE_BASE_URL"),
+  /** API key this service presents when calling sibling services (e.g. complete).
+   *  Reads ELOQUENT_API_KEY — in the single-box deploy docker-compose injects this
+   *  from the per-service secret ELOQUENT_API_KEY__INJECT_FOR_USE_BY_POLLS_SERVICE.
+   *  For local dev you can set either name; ELOQUENT_API_KEY wins if both are present. */
+  ELOQUENT_API_KEY: process.env.ELOQUENT_API_KEY
+    || process.env.ELOQUENT_API_KEY__INJECT_FOR_USE_BY_POLLS_SERVICE
+    || (() => { throw new Error("Missing required environment variable: ELOQUENT_API_KEY (or ELOQUENT_API_KEY__INJECT_FOR_USE_BY_POLLS_SERVICE)"); })(),
+
+  // Account service
+  ACCOUNT_BASE_URL: required("ACCOUNT_BASE_URL"),
+  ACCOUNT_API_KEY: required("ACCOUNT_API_KEY"),
 
   // Stripe
   STRIPE_SECRET_KEY: required("STRIPE_SECRET_KEY"),
@@ -97,8 +106,9 @@ export const allowedOrigins: ReadonlySet<string> = new Set(
 
 /**
  * Returns the request's own origin if it is an allowed origin, otherwise APP_BASE_URL.
- * Behind a reverse proxy (Render), the URL scheme is http even though the external
- * origin is https, so we match on hostname alone and return the matching allowed origin.
+ * Behind a reverse proxy (e.g. Caddy on the Droplet), the URL scheme is http even though
+ * the external origin is https, so we match on hostname alone and return the matching
+ * allowed origin.
  */
 export function resolveOrigin(requestUrl: string | URL): string {
   try {

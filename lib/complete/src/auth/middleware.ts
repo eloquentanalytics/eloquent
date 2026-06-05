@@ -3,15 +3,21 @@ import type { MiddlewareHandler } from "hono";
 declare module "hono" {
   interface ContextVariableMap {
     eqAuthorized: boolean;
+    /** Caller specialist UUID for non-master keys, or the configured master-caller fallback. */
+    callerSpecialistId: string | null;
+    /** Whether the request authenticated with the master ELOQUENT_API_KEY. */
+    isMaster: boolean;
   }
 }
 import { errorEnvelope } from "../server.js";
-import { hashKey, isValidKey } from "./keys.js";
+import { hashKey, hasKeyPrefix } from "./keys.js";
 import type { KeyStore } from "./store.js";
 
 export interface ResolveAuthOptions {
   masterKey?: string;
   store?: KeyStore;
+  /** Specialist id to attribute master-key calls to. Required when master can post jobs. */
+  masterCallerSpecialistId?: string | null;
 }
 
 function extractBearerToken(authHeader: string | undefined): string | undefined {
@@ -21,22 +27,31 @@ function extractBearerToken(authHeader: string | undefined): string | undefined 
 }
 
 export function resolveAuth(opts: ResolveAuthOptions): MiddlewareHandler {
-  const { masterKey, store } = opts;
+  const { masterKey, store, masterCallerSpecialistId } = opts;
 
   return async (c, next) => {
     const token = extractBearerToken(c.req.header("authorization"));
-    if (token) {
-      const valid = await isValidKey(token, { masterKey, store });
-      if (valid) {
-        c.set("eqAuthorized", true);
-        // Best-effort lastUsedAt for issued keys (not master)
-        if (store && masterKey && token !== masterKey && token.startsWith("eqk-")) {
-          const hash = hashKey(token);
-          void store.touchLastUsed(hash).catch(() => {});
-        }
-      }
+    if (!token) return next();
+
+    if (masterKey && token === masterKey) {
+      c.set("eqAuthorized", true);
+      c.set("isMaster", true);
+      c.set("callerSpecialistId", masterCallerSpecialistId ?? null);
+      return next();
     }
-    await next();
+
+    if (!hasKeyPrefix(token) || !store) return next();
+
+    const hash = hashKey(token);
+    const meta = await store.getByHash(hash);
+    if (!meta || meta.revoked) return next();
+
+    c.set("eqAuthorized", true);
+    c.set("isMaster", false);
+    c.set("callerSpecialistId", meta.specialistId);
+    void store.touchLastUsed(hash).catch(() => {});
+
+    return next();
   };
 }
 

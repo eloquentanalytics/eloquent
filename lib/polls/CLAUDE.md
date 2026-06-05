@@ -4,7 +4,7 @@ You are operating within a constrained context window and strict system prompts.
 
 ## Operational skills (repo-specific)
 
-- **Deploy to Render staging** (branches `main`/`staging`, `pre-deploy.cjs` migrations 0002–0006, bump `package.json` version, poll `/api/health`): follow **`.claude/skills/deploy-staging.md`**. That skill embeds **staging-complete success criteria** from `dev/STAGING_COMPLETE_SUCCESS_CRITERIA.md` (browser verification, Auth0, Stripe test, polls, DB, screenshots). Cursor copy: `.cursor/skills/deploy-staging/SKILL.md` — keep both aligned if the workflow changes.
+- **Deploy to DigitalOcean** (push to `main`, then SSH to the Droplet and run `docker compose pull && docker compose up -d`, bump `package.json` version, poll `/api/health`): follow **`.claude/skills/deploy-production.md`**. That skill embeds the deploy success criteria from `dev/PRODUCTION_COMPLETE_SUCCESS_CRITERIA.md` (browser verification, Auth0, Stripe, polls, DB, screenshots). Cursor copy: `.cursor/skills/deploy-production/SKILL.md` — keep both aligned if the workflow changes.
 
 ## Pre-Work
 

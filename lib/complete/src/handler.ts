@@ -1,254 +1,108 @@
-import type {
-  ChatCompletionRequest,
-  ChatCompletionResponse,
-} from "./types.js";
-import type { ModelRegistry } from "./registry.js";
-import type { SearchBackend } from "./search/types.js";
-import type { RequestContext } from "./observability/context.js";
-import type { TraceBuffer } from "./observability/buffer.js";
-import { TraceCollector } from "./observability/trace.js";
-import {
-  detectCapabilities,
-  validateCompatibility,
-  resolveFlags,
-  resolveNeeded,
-  IncompatibleRequestError,
-} from "./capabilities.js";
-import { transformConversation } from "./transform/conversation.js";
-import { applySyntheticSearch } from "./search/executor.js";
-import { transformRequest } from "./transform/request.js";
-import { transformResponse } from "./transform/response.js";
-import { mapUpstreamError, UpstreamError } from "./upstream/errors.js";
+import type { Pool } from "pg";
 import type { Logger } from "pino";
-
-// Dynamic imports for Node fs/path to avoid top-level node: protocol issues in tsc
-async function writeTraceFile(
-  dir: string,
-  filename: string,
-  trace: unknown,
-): Promise<void> {
-  const { writeFile, mkdir } = await import("node:fs/promises");
-  const { join } = await import("node:path");
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, filename), JSON.stringify(trace, null, 2));
-}
+import type { ChatCompletionRequest, ChatCompletionResponse } from "./types.js";
+import type { RequestContext } from "./observability/context.js";
+import {
+  postJob,
+  waitForTerminal,
+  IdempotencyConflictError,
+  type JobRow,
+} from "./jobs.js";
 
 export interface HandlerDeps {
-  registry: ModelRegistry;
-  searchBackend: SearchBackend;
-  litellmBaseUrl: string;
-  litellmApiKey: string;
-  eloquentApiKey?: string;
-  fetchImpl?: typeof fetch;
+  pool: Pool;
+  /** Total time a poster is willing to hold the connection open. */
+  waitBudgetMs: number;
+  /** Polling interval while waiting. */
+  pollIntervalMs: number;
+  /** Max overall job lifetime before auto-expiry. */
+  jobDeadlineMs: number;
   logger?: Logger;
-  traceBuffer?: TraceBuffer;
-  traceDir?: string;
+  eloquentApiKey?: string;
 }
 
-export class UnknownModelError extends Error {
-  readonly modelId: string;
-  constructor(modelId: string) {
-    super(`Model not found: ${modelId}`);
-    this.name = "UnknownModelError";
-    this.modelId = modelId;
+export class JobExpiredError extends Error {
+  readonly job: JobRow;
+  constructor(job: JobRow) {
+    super("Job expired without delivery");
+    this.name = "JobExpiredError";
+    this.job = job;
   }
 }
 
-export class InvalidModelIdError extends Error {
-  readonly modelId: string;
-  constructor(modelId: string) {
-    super(
-      `Invalid model ID format: expected {access_technology}::{serving_provider}::{publisher}::{snapshot}, got "${modelId}"`,
-    );
-    this.name = "InvalidModelIdError";
-    this.modelId = modelId;
+export class JobCancelledError extends Error {
+  readonly job: JobRow;
+  constructor(job: JobRow) {
+    super("Job cancelled by requestor");
+    this.name = "JobCancelledError";
+    this.job = job;
   }
 }
 
-const MODEL_ID_RE = /^[^:]+::[^:]+::[^:]+::.+$/;
-
-export function validateModelIdFormat(modelId: string): void {
-  if (!MODEL_ID_RE.test(modelId)) {
-    throw new InvalidModelIdError(modelId);
+export class JobPendingError extends Error {
+  readonly job: JobRow;
+  constructor(job: JobRow) {
+    super("No claimer delivered within wait budget");
+    this.name = "JobPendingError";
+    this.job = job;
   }
+}
+
+export interface HandleArgs {
+  request: ChatCompletionRequest;
+  callerSpecialistId: string;
+  idempotencyKey: string | null;
 }
 
 /**
- * Validate a request against the model registry: resolve the model,
- * detect requested capabilities, and check compatibility.
- * Throws UnknownModelError or IncompatibleRequestError on failure.
+ * Post a job, block while DB-polling for delivery, return the delivered
+ * result. Complete does not know how the completion is produced; the job
+ * is fulfilled by an external claimer agent that calls
+ * /v1/internal/claim and /v1/internal/deliver.
  */
-export function validateRequest(
-  request: ChatCompletionRequest,
-  registry: ModelRegistry,
-): void {
-  validateModelIdFormat(request.model);
-  const profile = registry.resolve(request.model);
-  if (!profile) throw new UnknownModelError(request.model);
-  const requested = detectCapabilities(request);
-  validateCompatibility(requested, profile);
-}
-
 export async function handleChatCompletion(
-  request: ChatCompletionRequest,
+  args: HandleArgs,
   deps: HandlerDeps,
   ctx?: RequestContext,
 ): Promise<ChatCompletionResponse> {
   const log = ctx?.logger ?? deps.logger;
-  const correlationId = ctx?.correlationId;
-  const collector = correlationId
-    ? new TraceCollector(correlationId, request)
-    : undefined;
-
-  const startTime = Date.now();
+  const start = Date.now();
 
   log?.info({
-    event: "pipeline.start",
-    model: request.model,
-    messageCount: request.messages.length,
-    hasTools: !!request.tools?.length,
-    reasoningEffort: request.reasoning_effort,
+    event: "complete.post",
+    callerSpecialistId: args.callerSpecialistId,
+    hasIdempotencyKey: !!args.idempotencyKey,
   });
 
-  try {
-    // 1–3. Validate model + capabilities
-    validateRequest(request, deps.registry);
+  const job = await postJob(deps.pool, {
+    callerSpecialistId: args.callerSpecialistId,
+    idempotencyKey: args.idempotencyKey,
+    request: args.request,
+    deadlineMs: deps.jobDeadlineMs,
+  });
 
-    const profile = deps.registry.resolve(request.model)!;
-    const requested = detectCapabilities(request);
+  log?.info({ event: "complete.wait", jobId: job.id, status: job.status });
 
-    // 4. Resolve native flags
-    const native = resolveFlags(profile.native);
+  const final = await waitForTerminal(deps.pool, job.id, {
+    waitBudgetMs: deps.waitBudgetMs,
+    pollIntervalMs: deps.pollIntervalMs,
+  });
 
-    // 5. Resolve needed (synthetic) flags
-    const needed = resolveNeeded(requested, native);
+  if (!final) throw new JobPendingError(job);
 
+  if (final.status === "delivered" && final.result_json) {
     log?.info({
-      event: "pipeline.capabilities",
-      native,
-      requested,
-      needed,
+      event: "complete.delivered",
+      jobId: final.id,
+      latencyMs: Date.now() - start,
     });
-    collector?.setCapabilities({ native, requested, needed });
-
-    // 6. Multi-turn conversation rewriting
-    let current = transformConversation(request, native, requested);
-
-    // 7. Synthetic search (returns updated request + flags)
-    const searchStart = Date.now();
-    const searchResult = await applySyntheticSearch(
-      current,
-      native,
-      requested,
-      { backend: deps.searchBackend },
-    );
-    current = searchResult.request;
-    const flags = searchResult.flags;
-
-    if (needed.search) {
-      log?.info({
-        event: "pipeline.search",
-        durationMs: Date.now() - searchStart,
-      });
-    }
-
-    // 8. Transform request (uses flags from search step)
-    current = transformRequest(current, native, flags);
-    collector?.setTransformedRequest(current);
-
-    // 9. Dispatch to LiteLLM
-    const fetchFn = deps.fetchImpl ?? fetch;
-    const upstreamUrl =
-      deps.litellmBaseUrl.replace(/\/$/, "") + "/v1/chat/completions";
-
-    log?.info({ event: "pipeline.dispatch", upstreamUrl });
-
-    const dispatchStart = Date.now();
-    const upstreamRes = await fetchFn(upstreamUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${deps.litellmApiKey}`,
-      },
-      body: JSON.stringify(current),
-    });
-
-    if (!upstreamRes.ok) {
-      const body = await upstreamRes.text();
-      collector?.setUpstreamResponse(upstreamRes.status, body);
-      log?.error({
-        event: "pipeline.upstream.error",
-        status: upstreamRes.status,
-        durationMs: Date.now() - dispatchStart,
-        errorBody: body.slice(0, 2000),
-      });
-      const envelope = mapUpstreamError(upstreamRes.status, body);
-      throw new UpstreamError(upstreamRes.status, envelope);
-    }
-
-    const raw = (await upstreamRes.json()) as ChatCompletionResponse;
-    collector?.setUpstreamResponse(upstreamRes.status, raw);
-
-    // 9b. Validate upstream returned at least one choice.
-    if (!raw.choices || raw.choices.length === 0) {
-      log?.error({
-        event: "pipeline.upstream.error",
-        status: 200,
-        durationMs: Date.now() - dispatchStart,
-        errorBody: "empty choices array",
-      });
-      throw new UpstreamError(400, {
-        error: {
-          message: "Upstream returned no choices",
-          type: "invalid_request_error",
-          param: null,
-          code: "empty_choices",
-        },
-      });
-    }
-
-    log?.info({
-      event: "pipeline.upstream.ok",
-      status: upstreamRes.status,
-      durationMs: Date.now() - dispatchStart,
-      usage: raw.usage,
-    });
-
-    // 10. Transform response
-    const result = transformResponse(raw, needed);
-
-    log?.info({
-      event: "pipeline.complete",
-      totalDurationMs: Date.now() - startTime,
-      finishReason: result.choices?.[0]?.finish_reason,
-    });
-
-    return result;
-  } catch (err) {
-    log?.error({
-      event: "pipeline.error",
-      error: err instanceof Error ? err.message : String(err),
-      errorName: err instanceof Error ? err.name : "UnknownError",
-      totalDurationMs: Date.now() - startTime,
-    });
-
-    // Capture failure trace
-    if (collector) {
-      const trace = collector.toTrace(err);
-
-      // Push to in-memory buffer
-      if (deps.traceBuffer) {
-        deps.traceBuffer.push(trace);
-      }
-
-      // Write to local file (non-blocking, best-effort)
-      if (deps.traceDir) {
-        const filename = `${trace.timestamp.replace(/[:.]/g, "-")}_${trace.correlationId}.json`;
-        writeTraceFile(deps.traceDir, filename, trace).catch(() => {});
-      }
-    }
-
-    throw err;
+    return final.result_json;
   }
+
+  if (final.status === "expired") throw new JobExpiredError(final);
+  if (final.status === "cancelled_by_requestor") throw new JobCancelledError(final);
+
+  throw new JobPendingError(final);
 }
 
+export { IdempotencyConflictError };

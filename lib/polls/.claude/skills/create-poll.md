@@ -86,6 +86,6 @@ This is a public/shareable endpoint (no auth required). Returns the full poll re
 |-------|-------|-----|
 | 401 Unauthorized | Bad API key | Check key in `.env.local` |
 | 402 Insufficient balance | No credit | Use **topup-api-key** skill (or **provision-api-key** for new keys) |
-| 500 Poll execution failed | Check Render logs | `render logs -r srv-d73sg62dbo4c738ivfog -o json` |
+| 500 Poll execution failed | Check container logs on the Droplet | `ssh root@<droplet> 'docker logs --tail 200 eloquent-polls'` |
 | All models timeout | Proxy queue stalled | Check EloquentProxy health |
 | `tools[0].function.name` missing | Tool format bug (fixed in 1.0.28) | Ensure version >= 1.0.28 |

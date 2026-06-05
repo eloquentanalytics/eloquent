@@ -4,7 +4,7 @@ EloquentComplete sits in front of multiple AI providers and presents a single Op
 
 The service handles capability differences between providers so your application does not have to. You can request function calling, reasoning, or web search from any model, and the service will either pass the request through natively or synthesize the capability on your behalf. This is the key design point: your client code should not branch based on whether a model "supports" a given capability. The service takes care of it.
 
-The full OpenAPI spec is at `https://eloquentcomplete.onrender.com/openapi.json`.
+The full OpenAPI spec is at `https://complete.eloquentanalytics.com/openapi.json`.
 
 
 ## Authentication
@@ -15,7 +15,7 @@ All `/v1/*` endpoints require a bearer token passed as the API key. Eloquent Com
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="https://eloquentcomplete.onrender.com/v1/queue",
+    base_url="https://complete.eloquentanalytics.com/v1/queue",
     api_key="eqk-your-api-key",
 )
 ```
@@ -24,7 +24,7 @@ client = OpenAI(
 import OpenAI from "openai";
 
 const client = new OpenAI({
-  baseURL: "https://eloquentcomplete.onrender.com/v1/queue",
+  baseURL: "https://complete.eloquentanalytics.com/v1/queue",
   apiKey: "eqk-your-api-key",
 });
 ```
@@ -45,7 +45,7 @@ All admin routes require `Authorization: Bearer <master ELOQUENT_API_KEY>`. With
 
 Issued keys work like the master key for `/v1/*` (including rate-limit bypass). Revoked or unknown keys are rejected with 401.
 
-**Storage.** Keys are stored as SHA-256 hashes (never plaintext). In production the backing store is the shared litellm Postgres (`DATABASE_URL`, schema `eloquentcomplete`); without it the service falls back to Redis (`REDIS_URL`). Validation is served through a short in-memory cache (default 60s, `KEY_CACHE_TTL_MS`), so revoking a key takes effect immediately on the issuing instance and within the TTL elsewhere.
+**Storage.** Keys are stored as SHA-256 hashes (never plaintext). Production stores them in the shared `eloquent` Postgres database, in `account.api_keys`. Complete reads keys from there directly under a documented cross-schema exception and delegates writes to the account service over HTTP. Validation is served through a short in-memory cache (default 60s, `KEY_CACHE_TTL_MS`), so revoking a key takes effect immediately on the issuing instance and within the TTL elsewhere.
 
 
 ## Capabilities
@@ -186,7 +186,7 @@ Poll `GET /v1/queue/status/{job_id}` until the job resolves. A 200 means the job
 import time
 import requests
 
-base = "https://eloquentcomplete.onrender.com"
+base = "https://complete.eloquentanalytics.com"
 headers = {"Authorization": "Bearer eqk-your-api-key"}
 
 while True:
@@ -228,7 +228,7 @@ Status codes from the polling endpoint:
 import requests
 
 resp = requests.get(
-    "https://eloquentcomplete.onrender.com/v1/models",
+    "https://complete.eloquentanalytics.com/v1/models",
     headers={"Authorization": "Bearer eqk-your-api-key"},
 )
 models = resp.json()

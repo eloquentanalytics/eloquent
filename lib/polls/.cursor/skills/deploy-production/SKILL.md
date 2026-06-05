@@ -1,86 +1,91 @@
 ---
 name: deploy-production
 description: >-
-  Deploys Eloquent Poll to Render production from main (polls.eloquentanalytics.com),
-  version bump + health verification, migrations via pre-deploy. Render env changes MUST
-  use scripts/render-merge-env.py (GET is paginated; PUT replaces all). Use for production
-  releases, Render production service, or custom domain verification.
+  Deploys Eloquent Poll to the DigitalOcean production Droplet from main
+  (polls.eloquentanalytics.com). Bumps package.json, applies migrations inside
+  the polls container, rolls compose services, and verifies /api/health. Use for
+  production releases, Droplet redeploys, or custom domain verification.
 ---
 
 # Deploy to production (Eloquent Poll)
 
-Claude Code copy: `.claude/skills/deploy-production.md`. Keep both files aligned when the workflow changes.
+Canonical Claude copy: `.claude/skills/deploy-production.md` — keep both in sync.
 
-## Preconditions
+## Environment
 
-- Repo root: `eloquentpoll`.
-- Render **production** tracks **`main`** (`render.yaml`: `branch: main`, `preDeployCommand: node scripts/pre-deploy.cjs`).
-- **URLs:** `https://polls.eloquentanalytics.com` (custom domain), `https://eloquentpoll.onrender.com` (Render).
-- **Service IDs:** Web app `srv-d73sg62dbo4c738ivfog`; LiteLLM proxy (for copying `LITELLM_MASTER_KEY`) `srv-d6k8g59aae7s73cl3vjg`.
+- **Hosting:** DigitalOcean Droplet at `/opt/eloquent`, running Docker Compose. Caddy fronts the polls + complete containers.
+- **Branch:** `main` is the deploy branch.
+- **URL:** `https://polls.eloquentanalytics.com` (custom domain via Cloudflare → Droplet A record → Caddy).
+- **Resource registry:** Droplet ID, Neon branch, Auth0 client, Stripe webhook live in `dev/PRODUCTION_COMPLETE_SUCCESS_CRITERIA.md` → *Production Resources*.
 
-## Branch model
-
-Push to `main` → Render auto-deploys production. No separate production branch.
-
-## Verification and version bump
+## Deploy procedure
 
 ```bash
-npx tsc --noEmit
-npm run test   # vitest; ignore Playwright specs if picked up incorrectly
+# 1. Locally: bump version, push to main.
+git checkout main
+git pull --ff-only
+npm version patch --no-git-tag-version
+git add package.json package-lock.json
+git commit -m "release: vX.Y.Z"
+git push origin main
+
+# 2. SSH to the production Droplet.
+ssh root@<droplet-ip>
+cd /opt/eloquent
+
+# 3. Pull, migrate, roll, verify.
+docker compose pull polls complete
+docker compose run --rm polls npx drizzle-kit migrate
+docker compose up -d polls complete
+curl -fsS https://polls.eloquentanalytics.com/api/health
+docker compose logs --tail 100 polls
 ```
 
-Bump `package.json` `"version"`, commit, `git push origin main`.
+If the migration step fails, leave the previous container running and roll back the image tag in `docker-compose.yml` before `docker compose up -d`.
 
-## Poll production health
+## Health-check fields
 
-```bash
-BASE="https://polls.eloquentanalytics.com"
-WANT="X.Y.Z"   # package.json version you pushed
-# … same loop as deploy-staging skill (grep version in JSON) …
-```
+`GET /api/health` returns:
+- `version` — from `package.json`; bump before each deploy.
+- `git_commit` — short SHA from `GIT_COMMIT` / `COMMIT_REF` if set on the Droplet.
 
-Expect `status` and `db` = `ok`, `version` = `WANT`.
+## Environment variables on the Droplet
 
-## Render API: environment variables (production)
+Edit `/opt/eloquent/.env` and `docker compose up -d polls`. Back up before editing: `cp .env .env.bak.$(date +%s)`. There is no API-driven env edit flow.
 
-**Full table, recovery steps, deploy diagnostics:** `.claude/skills/deploy-production.md`.
+### LiteLLM / model catalog
+- `LITELLM_BASE_URL` — proxy origin **without** `/v1`.
+- `LITELLM_MASTER_KEY` — bearer token from the proxy when required.
 
-### Mandatory policy — never wipe env vars
+Confirm after restart: `curl -sS "$BASE/api/models" | head -c 120` shows `variants`, not `503`.
 
-**Failure mode:** `GET …/env-vars` returns **at most 20** rows by default. `PUT …/env-vars` **replaces the entire** env. One-page GET + merge + PUT **deletes** every other key. This has broken **staging and production** before.
+### Auth0
+Production client ID `9g56qmXz0xjPykiK2valotP9pjpXZxPw`. Do not paste dev/staging secrets into production `.env`. Recover via `auth0 apps show <prod-id> --reveal-secrets --json --no-input` or the Auth0 Dashboard.
 
-**Hard rules:**
+## Browser verification
 
-1. **`scripts/render-merge-env.py`** is the **default** for API env updates (paginated `limit=100` + `cursor`, full PUT). **Do not** “add one var” with raw `curl` without that loop.
-2. **Never** treat a single `GET` as the full env.
-3. **Sanity check:** key count should match Dashboard (~**35** on prod). Suspiciously small → **abort**.
-4. **Auth0 restore:** `scripts/restore-render-production-auth0.py` (after `auth0 login`); env vars `AUTH0_PRODUCTION_CLIENT_SECRET` / `EP_PRODUCTION_AUTH0_SECRET` if CLI hangs — see `.claude/skills/deploy-production.md` § *Auth0: CLI + Render*. **Do not** use `.env.local` dev/staging Auth0 for prod app `9g56qmXz0xjPykiK2valotP9pjpXZxPw`.
-5. After PUT, **trigger a deploy**.
-
-**Docs:** [Configure env vars](https://render.com/docs/configure-environment-variables) · [List env vars](https://api-docs.render.com/reference/get-env-vars-for-service) · [Update env vars](https://api-docs.render.com/reference/update-env-vars-for-service) · [CLI](https://docs.render.com/docs/cli) (CLI does not edit env vars).
-
-**Preferred:** `python3 scripts/render-merge-env.py --service-id srv-d73sg62dbo4c738ivfog --set KEY=VAL …` with `RENDER_API_KEY` set. `PUT` body = JSON **array** only.
-
-**LiteLLM model catalog:** `LITELLM_BASE_URL` = proxy origin **without** `/v1`; `LITELLM_MASTER_KEY` from `litellm-proxy` (`srv-d6k8g59aae7s73cl3vjg`) on Render. After env changes, **deploy**. Confirm: `curl -sS "$BASE/api/models" | head -c 120` shows `variants`, not `503`.
-
-**Deploy checklist:** any Render env edit → `render-merge-env.py` or full pagination — **never** single-page GET + PUT.
-
-## Browser login flow verification (MCP)
-
-After health confirms the new version, use Chrome DevTools MCP to verify the Auth0 login flow:
-
-1. Navigate to `https://polls.eloquentanalytics.com`, take snapshot, confirm landing loads.
-2. Click "Sign in" — browser should redirect to Auth0 Universal Login page.
+1. Navigate to `https://polls.eloquentanalytics.com`.
+2. Click **Sign in** — confirm redirect to `https://dev-ymbupn5ncfbvxu3j.us.auth0.com/authorize?...`.
 3. Take snapshot — confirm Auth0 login form rendered (not a redirect loop or error).
-4. **If the browser bounces between app and Auth0 without landing on a login form**, the login flow is broken. Check `src/routes/auth.ts` callback and `src/lib/auth.ts` — the most common cause is a missing `{ append: true }` on `c.header("Set-Cookie", ...)`. Hono replaces by default.
-5. Navigate to `/api/auth/me` — should return 401 JSON (auth middleware functional).
+4. **Do NOT** complete Google SSO (requires real credentials).
 
-**Do NOT** complete Google SSO (requires real credentials). Confirming Auth0 renders is sufficient.
+## Deploy checklist
 
-## Success criteria
+- [ ] `package.json` version bumped and pushed to `main`
+- [ ] `docker compose pull` ran without error
+- [ ] Migrations applied (`docker compose run --rm polls npx drizzle-kit migrate`)
+- [ ] `docker compose up -d polls complete` rolled the containers
+- [ ] `curl -fsS https://polls.eloquentanalytics.com/api/health` returns 200 with the new `version`
+- [ ] Browser login flow verified
+- [ ] No new errors in `docker compose logs polls`
 
-Source: `dev/PRODUCTION_COMPLETE_SUCCESS_CRITERIA.md`. After deploy: health OK, landing loads, Auth0 login flow (browser MCP), `/api/docs`.
+## Common pitfalls
 
-## Production URL
+- **`.env` typos kill the container** — check `docker compose logs polls` after `up -d`.
+- **APP_BASE_URL drift** — must match the custom domain; restart container after editing.
+- **Cloudflare proxy off for SSL** — A record `proxied: false` until Caddy provisions the cert.
 
-https://polls.eloquentanalytics.com
+## Pointers
+
+- Full success criteria: `dev/PRODUCTION_COMPLETE_SUCCESS_CRITERIA.md`
+- Browser verification recipes: `dev/BROWSER_TESTING.md`

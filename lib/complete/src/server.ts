@@ -1,15 +1,18 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import type { Logger } from "pino";
 import type { HandlerDeps } from "./handler.js";
 import { resolveAuth, requireAuth } from "./auth/middleware.js";
 import type { KeyStore } from "./auth/store.js";
-import { handleChatCompletion, UnknownModelError, InvalidModelIdError } from "./handler.js";
-import { IncompatibleRequestError } from "./capabilities.js";
-import { UpstreamError } from "./upstream/errors.js";
-import type { OpenAIErrorEnvelope } from "./upstream/errors.js";
+import {
+  handleChatCompletion,
+  IdempotencyConflictError,
+  JobExpiredError,
+  JobPendingError,
+  JobCancelledError,
+} from "./handler.js";
 import { rateLimiter } from "./rate-limit.js";
 import { generateCorrelationId } from "./observability/context.js";
 import type { RequestContext } from "./observability/context.js";
-import type { Logger } from "pino";
 
 // --- Zod Schemas ---
 
@@ -75,42 +78,62 @@ const chatCompletionRoute = createRoute({
       content: {
         "application/json": { schema: ChatCompletionResponseSchema },
       },
-      description: "Chat completion response",
+      description: "Completion delivered by a claimer agent",
     },
     400: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
       description: "Bad request",
     },
-    404: {
+    401: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
-      description: "Model not found",
+      description: "Unauthorized",
+    },
+    409: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "Idempotency-Key collision with a different request body",
+    },
+    410: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "Job cancelled by requestor",
     },
     500: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
       description: "Server error",
+    },
+    504: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "No claimer delivered within the wait budget or before deadline",
     },
   },
 });
 
 // --- App Factory ---
 
-export function errorEnvelope(
-  message: string,
-  type: string,
-): OpenAIErrorEnvelope {
+export interface OpenAIErrorEnvelope {
+  error: {
+    message: string;
+    type: string;
+    param: string | null;
+    code: string | null;
+  };
+}
+
+export function errorEnvelope(message: string, type: string): OpenAIErrorEnvelope {
   return { error: { message, type, param: null, code: null } };
 }
 
 export interface AppOptions {
   logger?: Logger;
   keyStore?: KeyStore;
+  /** Specialist id master-key callers are attributed to. */
+  masterCallerSpecialistId?: string | null;
 }
 
 export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
   const app = new OpenAPIHono();
   const rootLogger = opts?.logger ?? deps.logger;
 
-  // Correlation ID middleware on /v1/*
+  // Correlation ID
   app.use("/v1/*", async (c, next) => {
     const correlationId =
       c.req.header("x-request-id") ?? generateCorrelationId();
@@ -125,31 +148,28 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
     await next();
   });
 
-  // Resolve auth before rate limit so valid keys bypass IP limiting
   app.use(
     "/v1/*",
     resolveAuth({
       masterKey: deps.eloquentApiKey,
       store: opts?.keyStore,
+      masterCallerSpecialistId: opts?.masterCallerSpecialistId ?? null,
     }),
   );
 
-  // Rate limiting on /v1/* (authorized requests bypass)
   app.use("/v1/*", rateLimiter({ eloquentApiKey: deps.eloquentApiKey }));
 
-  // Require master or issued key when ELOQUENT_API_KEY is configured
   if (deps.eloquentApiKey) {
     app.use("/v1/*", requireAuth(deps.eloquentApiKey));
   }
 
-  // OpenAPI spec (no auth required)
   app.doc("/openapi.json", {
     openapi: "3.1.0",
     info: {
       title: "Eloquent Complete",
-      version: "1.0.0",
+      version: "2.0.0",
       description:
-        "OpenAI-compatible completion service that normalizes and synthesizes capabilities across AI providers. Requests can block for a response or be processed asynchronously via the queue.",
+        "Synchronous OpenAI-compatible completion service. Posts a job to the database and holds the connection open while polling for a claimer agent's delivery.",
     },
   });
 
@@ -157,6 +177,18 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
     const request = c.req.valid("json");
     const correlationId: string = (c as any).get("correlationId") ?? generateCorrelationId();
     const logger: Logger | undefined = (c as any).get("logger");
+    const callerSpecialistId = c.get("callerSpecialistId");
+    const idempotencyKey = c.req.header("idempotency-key") ?? null;
+
+    if (!callerSpecialistId) {
+      return c.json(
+        errorEnvelope(
+          "No caller specialist resolved for this key",
+          "authentication_error",
+        ),
+        401,
+      );
+    }
 
     const ctx: RequestContext = {
       correlationId,
@@ -164,32 +196,23 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
     };
 
     try {
-      const response = await handleChatCompletion(request as any, deps, ctx);
+      const response = await handleChatCompletion(
+        { request: request as any, callerSpecialistId, idempotencyKey },
+        deps,
+        ctx,
+      );
       return c.json(response, 200);
     } catch (err) {
-      if (err instanceof InvalidModelIdError) {
-        return c.json(
-          errorEnvelope(err.message, "invalid_request_error"),
-          400,
-        );
+      if (err instanceof IdempotencyConflictError) {
+        return c.json(errorEnvelope(err.message, "invalid_request_error"), 409);
       }
-      if (err instanceof UnknownModelError) {
-        return c.json(
-          errorEnvelope(err.message, "invalid_request_error"),
-          404,
-        );
+      if (err instanceof JobCancelledError) {
+        return c.json(errorEnvelope(err.message, "cancelled"), 410);
       }
-      if (err instanceof IncompatibleRequestError) {
-        return c.json(
-          errorEnvelope(err.message, "invalid_request_error"),
-          400,
-        );
+      if (err instanceof JobExpiredError || err instanceof JobPendingError) {
+        return c.json(errorEnvelope(err.message, "timeout"), 504);
       }
-      if (err instanceof UpstreamError) {
-        return c.json(err.envelope, err.status as any);
-      }
-      const msg =
-        err instanceof Error ? err.message : "Internal server error";
+      const msg = err instanceof Error ? err.message : "Internal server error";
       return c.json(errorEnvelope(msg, "server_error"), 500);
     }
   });

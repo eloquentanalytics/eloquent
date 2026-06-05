@@ -15,7 +15,7 @@ const account = privateKeyToAccount(privateKey);
 
 const output = `# Production USDC Wallet (Base mainnet)
 # Generated: ${new Date().toISOString()}
-# Set X402_PAY_TO_ADDRESS on Render to the address below.
+# Set X402_PAY_TO_ADDRESS in /opt/eloquent/.env on the Droplet to the address below.
 # Store the private key securely — it controls fund withdrawals.
 
 Address: ${account.address}

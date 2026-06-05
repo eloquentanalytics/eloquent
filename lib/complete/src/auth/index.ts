@@ -2,11 +2,10 @@ export { generateKey, hashKey, hasKeyPrefix, isValidKey } from "./keys.js";
 export type { IsValidKeyOptions } from "./keys.js";
 export type { KeyMetadata } from "./store.js";
 
-export { RedisKeyStore } from "./store.js";
-export type { KeyStore, KeyRedisLike } from "./store.js";
+export type { KeyStore } from "./store.js";
 
-export { PostgresKeyStore, KEY_SCHEMA, KEY_TABLE } from "./pg-store.js";
-export type { PgLike, PgQueryResult } from "./pg-store.js";
+export { AccountKeyStore } from "./account-store.js";
+export type { PgLike } from "./account-store.js";
 
 export { CachingKeyStore, DEFAULT_KEY_CACHE_TTL_MS } from "./cache.js";
 

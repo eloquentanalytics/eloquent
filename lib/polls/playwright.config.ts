@@ -1,6 +1,8 @@
 import { defineConfig } from "@playwright/test";
 
-const STAGING_URL = "https://eloquentpoll-staging.onrender.com";
+// TODO: set a staging URL once a staging subdomain is provisioned on DigitalOcean.
+// For now BASE_URL must be passed explicitly (e.g. BASE_URL=https://polls.eloquentanalytics.com).
+const STAGING_URL = "https://polls.eloquentanalytics.com";
 
 export default defineConfig({
   testDir: "tests/e2e",

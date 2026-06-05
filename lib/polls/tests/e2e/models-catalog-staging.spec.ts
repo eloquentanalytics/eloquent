@@ -3,7 +3,7 @@ import { test, expect, type APIRequestContext } from "@playwright/test";
 /**
  * Staging browser + API checks for the LiteLLM registry catalog (model_variant_seo_surface).
  * Requires a deploy that includes GET /api/models and /models.
- * Render staging also needs LITELLM_BASE_URL (and a reachable proxy /registry/variants) for 200 responses.
+ * The target environment also needs LITELLM_BASE_URL (and a reachable proxy /registry/variants) for 200 responses.
  */
 async function skipIfModelsCatalogNotDeployed(request: APIRequestContext) {
   const probe = await request.get("/api/models");

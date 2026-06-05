@@ -1,18 +1,17 @@
 # /deploy
 
-Deploy the current branch to production on Render and verify the new code is live.
+Deploy the current branch of `complete` to production on the DigitalOcean Droplet and verify the new code is live.
 
 ## Prerequisites
 
 - All changes committed to `main`
 - Build passes (`npm run build`)
 - Tests pass (`npm test`) — the pre-existing `extra_body` handler test failure is known and acceptable
+- SSH access to the production Droplet
 
 ## Workflow
 
 ### 1. Pre-flight checks
-
-Run build and tests to confirm the code is deployable:
 
 ```bash
 npm run build && npm test
@@ -26,38 +25,39 @@ If there are uncommitted changes, commit them first (ask the user for a commit m
 git push origin main
 ```
 
-Render deploys automatically on push to `main`.
+This pushes the new image source to GitHub. The Droplet does not auto-deploy — you must pull and restart manually.
 
-### 3. Wait for Render to build
+### 3. Deploy on the Droplet
 
-Render builds typically take 5-7 minutes. Sleep for 5 minutes before starting to poll. Do not poll earlier — the old code will still be serving and you will waste attempts.
+SSH to the Droplet, then:
 
 ```bash
-sleep 300
+cd /opt/eloquent
+docker compose pull complete
+docker compose up -d complete
 ```
+
+Pull takes ~30–90s for a typical build, depending on layer reuse. Restart is near-instant.
 
 ### 4. Poll until the new code is live
 
-You need a way to distinguish the new deploy from the old one. Choose a verification strategy based on what changed:
+Choose a verification strategy based on what changed:
 
 - **If the change affects `/v1/models` response shape**: check for new/changed fields in the response.
 - **If the change affects `/v1/chat/completions` behavior**: use a lightweight test request.
 - **If the change is internal-only**: check the `/v1/models` endpoint returns 200 (confirms the service restarted and is healthy).
 
-Poll with retries and 15-second intervals. Use up to 20 attempts (5 more minutes after the initial wait).
-
 ```bash
-# Example: verify /v1/models is healthy
-for i in $(seq 1 20); do
+for i in $(seq 1 12); do
   status=$(curl -s -o /dev/null -w "%{http_code}" \
     -H "Authorization: Bearer eqk-REPLACE_WITH_PRODUCTION_KEY" \
-    "https://eloquentcomplete.onrender.com/v1/models")
+    "https://complete.eloquentanalytics.com/v1/models")
   echo "Attempt $i: HTTP $status"
   if [ "$status" = "200" ]; then
     echo "Production is live."
     break
   fi
-  sleep 15
+  sleep 10
 done
 ```
 
@@ -68,11 +68,11 @@ When you need to verify specific response content, pipe the curl output to `pyth
 Once verified, report the result to the user:
 - What was deployed (commit hash or summary)
 - That production is confirmed live
-- Any relevant verification output (e.g. new fields present, endpoint responding)
+- Any relevant verification output (e.g., new fields present, endpoint responding)
 
 ## Key details
 
-- **Production URL**: `https://eloquentcomplete.onrender.com`
+- **Production URL**: `https://complete.eloquentanalytics.com`
 - **Production API key**: `eqk-REPLACE_WITH_PRODUCTION_KEY`
-- **Deploy trigger**: push to `main` branch
-- **Typical deploy time**: 5-7 minutes from push
+- **Deploy trigger**: manual `docker compose pull && docker compose up -d` on the Droplet after `git push`
+- **Typical pull+restart time**: 30–90 seconds

@@ -29,7 +29,6 @@ import "./mcp_server_card_surface.js";
 import "./agent_skills_index_surface.js";
 import "./model_variant_seo_surface.js";
 import "./static_anonymous_html.js";
-import "./oauth_discovery_surface.js";
 import "./ratelimit_quota_headers_surface.js";
 import "./idempotency_key_retry_safety_surface.js";
 import "./content_signal_http_header_surface.js";
@@ -51,10 +50,6 @@ import "./zero_context_invocation.js";
 import "./webmcp_surface.js";
 import "./web_bot_auth_surface.js";
 
-// Phase 4: Payment & Identity
+// Phase 4: Payment & Identity (surfaces moved to account service: x402_deposit,
+// siwe_wallet_auth, billing_balance, free_trial_credits, prepaid_api_key, oauth_discovery)
 import "./stripe_checkout_surface.js";
-import "./x402_deposit_surface.js";
-import "./siwe_wallet_auth_surface.js";
-import "./billing_balance_surface.js";
-import "./free_trial_credits_surface.js";
-import "./prepaid_api_key_surface.js";

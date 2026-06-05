@@ -2,10 +2,15 @@ import { Hono } from "hono";
 import { config } from "../config.js";
 import { db, epResults, users } from "../db.js";
 import { eq, isNull, and, gt, sql } from "drizzle-orm";
-import { sendMeterEvent, ensureStripeCustomer, createCreditGrant } from "../lib/stripe.js";
 import { cleanExpiredNonces } from "../lib/siwe.js";
-import { createApiKey } from "../lib/api-keys.js";
 import { sealSession, setSessionCookie } from "../lib/auth.js";
+import {
+  accountProvisionSpecialist,
+  accountEnsureStripeCustomer,
+  accountCreateCreditGrant,
+  accountSendMeterEvent,
+} from "../lib/account-client.js";
+import { getSpecialistById } from "../lib/account-reads.js";
 
 const internal = new Hono();
 
@@ -41,14 +46,10 @@ internal.post("/api/internal/reconcile-meter-events", async (c) => {
   let failed = 0;
 
   for (const result of orphanResults) {
-    // Look up user's stripe customer ID
-    const [user] = await db
-      .select({ stripeCustomerId: users.stripeCustomerId })
-      .from(users)
-      .where(eq(users.id, result.userId))
-      .limit(1);
+    // Look up specialist's stripe customer ID from account schema
+    const specialist = await getSpecialistById(result.userId);
 
-    if (!user?.stripeCustomerId) {
+    if (!specialist?.stripeCustomerId) {
       console.error(`No Stripe customer for user ${result.userId}, skipping result ${result.resultId}`);
       failed++;
       continue;
@@ -58,7 +59,7 @@ internal.post("/api/internal/reconcile-meter-events", async (c) => {
     const identifier = `ep-${result.resultId}`;
 
     try {
-      await sendMeterEvent(user.stripeCustomerId, costMills, identifier);
+      await accountSendMeterEvent(specialist.stripeCustomerId, costMills, identifier);
       await db
         .update(epResults)
         .set({ meterEventIdentifier: identifier })
@@ -97,51 +98,15 @@ internal.post("/api/internal/provision", async (c) => {
     return c.json({ error: "credit_cents must be a non-negative number" }, 400);
   }
 
-  const syntheticAuth0Id = `provisioned|${label}`;
-  let isNewUser = false;
-
-  // Check for existing user
-  const [existing] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.auth0UserId, syntheticAuth0Id))
-    .limit(1);
-
-  let userId: string;
-
-  if (existing) {
-    userId = existing.id;
-  } else {
-    // Create new provisioned user
-    const [created] = await db
-      .insert(users)
-      .values({
-        auth0UserId: syntheticAuth0Id,
-        email,
-      })
-      .returning({ id: users.id });
-    userId = created.id;
-    isNewUser = true;
-  }
-
-  // Generate API key
-  const keyResult = await createApiKey(userId, label);
-
-  // Grant credit if requested
-  let creditGrantedCents = 0;
-  if (credit_cents > 0) {
-    const stripeCustomerId = await ensureStripeCustomer(userId, email);
-    const idempotencyKey = `provision-${userId}-${Date.now()}`;
-    await createCreditGrant(stripeCustomerId, credit_cents, idempotencyKey, "paid");
-    creditGrantedCents = credit_cents;
-  }
+  // Delegate to account service
+  const result = await accountProvisionSpecialist(label, email, credit_cents);
 
   return c.json({
-    user_id: userId,
+    user_id: result.specialist.id,
     label,
-    is_new_user: isNewUser,
-    api_key: keyResult.plaintextKey,
-    credit_granted_cents: creditGrantedCents,
+    is_new_user: result.is_new,
+    api_key: result.api_key,
+    credit_granted_cents: result.credit_granted_cents,
   }, 201);
 });
 
@@ -161,33 +126,39 @@ internal.post("/api/internal/topup", async (c) => {
     return c.json({ error: "credit_cents must be a positive number" }, 400);
   }
 
-  let user: { id: string; email: string } | undefined;
+  // Look up specialist from account schema
+  let specialist: { id: string; email: string; stripeCustomerId: string | null } | null = null;
 
   if (user_id) {
-    [user] = await db
-      .select({ id: users.id, email: users.email })
-      .from(users)
-      .where(eq(users.id, user_id))
-      .limit(1);
+    specialist = await getSpecialistById(user_id);
   } else if (label) {
-    const syntheticAuth0Id = `provisioned|${label}`;
-    [user] = await db
-      .select({ id: users.id, email: users.email })
-      .from(users)
-      .where(eq(users.auth0UserId, syntheticAuth0Id))
-      .limit(1);
+    // For label lookup, use account reads via direct SQL
+    const rows = await db.execute(sql`
+      SELECT id, email, stripe_customer_id
+      FROM account.specialists
+      WHERE auth0_user_id = ${'provisioned|' + label}
+      LIMIT 1
+    `);
+    if (rows.length > 0) {
+      const row = rows[0] as Record<string, unknown>;
+      specialist = {
+        id: row.id as string,
+        email: row.email as string,
+        stripeCustomerId: (row.stripe_customer_id as string) ?? null,
+      };
+    }
   }
 
-  if (!user) {
+  if (!specialist) {
     return c.json({ error: "User not found" }, 404);
   }
 
-  const stripeCustomerId = await ensureStripeCustomer(user.id, user.email);
-  const idempotencyKey = `topup-${user.id}-${Date.now()}`;
-  await createCreditGrant(stripeCustomerId, credit_cents, idempotencyKey, "paid");
+  const { stripe_customer_id } = await accountEnsureStripeCustomer(specialist.id, specialist.email);
+  const idempotencyKey = `topup-${specialist.id}-${Date.now()}`;
+  await accountCreateCreditGrant(stripe_customer_id, credit_cents, idempotencyKey, "paid");
 
   return c.json({
-    user_id: user.id,
+    user_id: specialist.id,
     label: label ?? undefined,
     credit_granted_cents: credit_cents,
   });

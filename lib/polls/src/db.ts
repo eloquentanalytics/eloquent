@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { config } from "./config.js";
 
-export { users, epInputs, epResults, processedEvents, processedDeposits, siweNonces, apiKeys, pollFeedback, pollSubscriptions } from "./db/schema.js";
+export { users, epInputs, epResults, processedEvents, processedDeposits, siweNonces, pollFeedback, pollSubscriptions } from "./db/schema.js";
 
 const queryClient = postgres(config.DATABASE_URL);
 export const db = drizzle(queryClient);

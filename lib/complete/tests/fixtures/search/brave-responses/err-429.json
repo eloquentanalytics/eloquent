@@ -1,9 +1,0 @@
-{
-  "type": "ErrorResponse",
-  "error": {
-    "id": "def",
-    "status": 429,
-    "code": "RATE_LIMITED",
-    "detail": "Rate limit exceeded"
-  }
-}

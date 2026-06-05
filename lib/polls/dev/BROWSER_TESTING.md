@@ -6,15 +6,15 @@ Validation tests run against staging after deploying the security hardening comm
 
 ## Prerequisites
 
-- Authenticated CLIs: `auth0`, `stripe`, `render`, `gh`
+- Authenticated CLIs: `auth0`, `stripe`, `doctl`, `gh`
 - Browser with an active Google account that has previously logged into the app
-- Access to Render logs: `render logs -r <service-id> ...`
+- SSH access to the DigitalOcean Droplet for container logs: `ssh root@<droplet> 'docker logs --tail 200 eloquent-polls'`
 
 ---
 
 ## Staging Tests
 
-All tests below were run against `eloquentpoll-staging.onrender.com` on 2026-03-30.
+All tests below were run against `polls.eloquentanalytics.com` on 2026-03-30.
 
 ### 1. Auth0 Login Flow (JWT Verification)
 
@@ -45,7 +45,7 @@ Applied to all three apps (dev, staging, production).
 **Steps:**
 
 ```bash
-curl -s -D - https://eloquentpoll-staging.onrender.com/api/health -o /dev/null \
+curl -s -D - https://polls.eloquentanalytics.com/api/health -o /dev/null \
   | grep -iE "^(x-content-type|x-frame|x-xss|strict-transport|content-security|referrer-policy|permissions-policy)"
 ```
 
@@ -88,9 +88,9 @@ x-xss-protection: 1; mode=block
    stripe events resend <event_id> --webhook-endpoint <endpoint_id>
    ```
 
-5. Check Render logs:
+5. Check container logs on the Droplet:
    ```bash
-   render logs -r <service-id> --limit 20 --text "<event_id>" -o text
+   ssh root@<droplet> "docker logs --tail 200 eloquent-polls 2>&1 | grep <event_id>"
    ```
 
 **Expected log output:**

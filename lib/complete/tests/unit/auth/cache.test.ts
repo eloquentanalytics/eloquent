@@ -5,6 +5,7 @@ import type { KeyStore, KeyMetadata } from "../../../src/auth/store.js";
 function meta(over: Partial<KeyMetadata> = {}): KeyMetadata {
   return {
     id: "id-1",
+    specialistId: null,
     label: "",
     createdAt: 1,
     lastUsedAt: null,

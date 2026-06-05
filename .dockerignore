@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+.git
+.env
+.env.local
+**/.env
+**/.env.local
+**/.env.production
+**/.env.staging
+**/test-results
+**/traces
+**/*.tsbuildinfo
+.cursor/mcp.json

@@ -31,7 +31,8 @@
 - `LITELLM_MASTER_KEY`
 
 **Added:**
-- `PROXY_BASE_URL=https://eloquentproxy.onrender.com`
+- `PROXY_BASE_URL=https://polls.eloquentanalytics.com` <!-- TODO: replace with the actual proxy URL on DigitalOcean -->
+
 - `PROXY_API_KEY=yyOOt7df7xWgxxW3FpX4fTqOKvlhdOmo7DkwcZEen6U=`
 
 ## Testing Completed
@@ -45,9 +46,10 @@
 
 ### Next Steps for Deployment
 
-1. **Update Render Environment Variables**
+1. **Update Droplet Environment Variables** (`/opt/eloquent/.env`)
    - Remove old DIALAI_* and LITELLM_* vars
    - Add PROXY_BASE_URL and PROXY_API_KEY
+   - Then SSH to the Droplet: `cd /opt/eloquent && docker compose up -d polls`
 
 2. **Deploy to Staging**
    ```bash

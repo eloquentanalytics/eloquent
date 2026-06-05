@@ -59,7 +59,7 @@ build this, not extract it.
 
 The recommended classifier is **`KoalaAI/Text-Moderation`**, run as an
 **int8-quantized ONNX model (~143 MB)** through **Transformers.js** in-process,
-sized to run on a **Render Standard instance (2 GB RAM)**.
+sized to run inside a **2 GB container slot** on the Droplet.
 
 | property            | value                                                          |
 | ------------------- | -------------------------------------------------------------- |
@@ -67,7 +67,7 @@ sized to run on a **Render Standard instance (2 GB RAM)**.
 | format              | ONNX, int8 quantized                                           |
 | artifact size       | ~143 MB                                                        |
 | runtime             | Transformers.js (`@xenova/transformers` / `@huggingface/transformers`) |
-| deploy target       | Render Standard, 2 GB RAM                                       |
+| deploy target       | 2 GB container slot on the Droplet                              |
 | inference           | in-process, CPU, synchronous to the dispatch path              |
 
 ### why this model
@@ -90,7 +90,7 @@ label set maps 1:1 onto the categories this project requires:
 
 The single-model property is the reason to choose it over a multi-model setup:
 one 143 MB artifact, one warm-up, one inference call per request, one memory
-budget to reason about — which is what makes the 2 GB Render Standard sizing
+budget to reason about — which is what makes the 2 GB container slot sizing
 viable (see `deployment`).
 
 ## domain_model
@@ -333,7 +333,7 @@ Either way the failure is logged in the same stream with the marker tag, so
 
 ## deployment
 
-Sizing and lifecycle for the Render Standard (2 GB) target. The 143 MB int8
+Sizing and lifecycle for the 2 GB container slot on the Droplet. The 143 MB int8
 artifact and single-model design are what make 2 GB workable; treat these as
 constraints, not suggestions:
 
@@ -345,11 +345,10 @@ constraints, not suggestions:
   the Node/Hono process. This fits in 2 GB with headroom; it would *not* fit
   alongside a second full-size model, which is the practical reason the
   single-model recommendation matters here and not just for simplicity.
-- **Cold start.** Model load adds seconds to boot. On Render, this means the
-  first request after a deploy (or after a scale-from-zero on plans that idle)
-  waits on warm-up. Mitigate with a health check that does not pass until the
-  pipeline is loaded, and/or a warm-up inference at boot. Document the cold-start
-  cost; do not let it surface as a mysterious first-request timeout.
+- **Cold start.** Model load adds seconds to boot. The first request after a
+  container restart waits on warm-up. Mitigate with a health check that does not
+  pass until the pipeline is loaded, and/or a warm-up inference at boot. Document
+  the cold-start cost; do not let it surface as a mysterious first-request timeout.
 - **Inference latency is on the critical path.** The gate runs synchronously
   inside `dispatch`, before the tool. CPU int8 inference on short text is the
   budget here; record it as `moderation_latency_ms` (separate from the surface's
@@ -358,8 +357,8 @@ constraints, not suggestions:
 - **Bound the input.** Enforce `maxInputChars` before inference so a
   pathologically long input cannot turn one request into a multi-second CPU
   stall. Truncation is recorded in the result `reason` when it happens.
-- **CPU, not GPU.** The Render Standard target has no GPU; the int8 ONNX path is
-  chosen precisely because it runs acceptably on CPU. Do not design around GPU
+- **CPU, not GPU.** The Droplet has no GPU; the int8 ONNX path is chosen
+  precisely because it runs acceptably on CPU. Do not design around GPU
   acceleration for v1.
 
 ## package_layout (additions)

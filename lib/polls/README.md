@@ -60,7 +60,7 @@ Interactive docs: https://polls.eloquentanalytics.com/api/docs
 - **Auth:** Auth0
 - **Payments:** Stripe (metered billing) + x402 (USDC)
 - **LLM routing:** OpenRouter (multi-model fan-out)
-- **Hosting:** Render
+- **Hosting:** DigitalOcean (Droplet + Docker Compose)
 
 ## Project structure
 

@@ -15,6 +15,9 @@
 **/.env.staging
 !**/.env.example
 
+# MCP config holds a DigitalOcean API token; keep it local-only.
+.cursor/mcp.json
+
 # ── Scope guard (managed by scripts/scope.sh — do not edit by hand) ─
 # When a scope is active, every other lib/* service is ignored so you
 # cannot accidentally commit across service boundaries.

@@ -1,0 +1,102 @@
+# Single-box deployment for the Eloquent monorepo.
+# Caddy terminates TLS and routes subdomains to four containers built from the
+# same image, each activating one service. Postgres is the external DO managed
+# database; Redis runs here as a local cache/queue.
+#
+# Secrets come from a sibling .env file (see deploy/env.example). It is read for
+# ${VAR} interpolation below and loaded into the app containers via env_file.
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - surfaces
+      - complete
+      - polls
+      - account
+
+  surfaces:
+    build: .
+    image: eloquent:latest
+    restart: unless-stopped
+    environment:
+      ELOQUENT_SERVICE: surfaces
+      PORT: "3000"
+      BASE_URL: https://surfaces.eloquentanalytics.com
+
+  complete:
+    build: .
+    image: eloquent:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      ELOQUENT_SERVICE: complete
+      PORT: "3000"
+      BASE_URL: https://complete.eloquentanalytics.com
+      DATABASE_URL: ${COMPLETE_DATABASE_URL}
+      ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__COMPLETE}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      - redis
+
+  polls:
+    build: .
+    image: eloquent:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      ELOQUENT_SERVICE: polls
+      PORT: "3000"
+      NODE_ENV: production
+      APP_BASE_URL: https://polls.eloquentanalytics.com
+      ADDITIONAL_ORIGINS: https://poll.eloquentanalytics.com
+      SIWE_DOMAIN: polls.eloquentanalytics.com
+      DATABASE_URL: ${POLLS_DATABASE_URL}
+      # polls delegates all LLM inference to the sibling complete container.
+      COMPLETE_BASE_URL: http://complete:3000
+      ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__INJECT_FOR_USE_BY_POLLS_SERVICE}
+      # Account service for user/key/billing writes
+      ACCOUNT_BASE_URL: http://account:3000
+      ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__POLLS}
+      # polls uses two pg clients: postgres.js (sslmode=require -> no verify) and
+      # node-postgres via dialai (verifies the chain). Trusting DO's CA at the Node
+      # level satisfies dialai without disabling verification for outbound HTTPS.
+      NODE_EXTRA_CA_CERTS: /etc/ssl/do-ca.crt
+    volumes:
+      - ./deploy/do-ca.crt:/etc/ssl/do-ca.crt:ro
+    depends_on:
+      - redis
+      - account
+
+  account:
+    build: .
+    image: eloquent:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      ELOQUENT_SERVICE: account
+      PORT: "3000"
+      DATABASE_URL: ${ACCOUNT_DATABASE_URL}
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+
+volumes:
+  caddy_data:
+  caddy_config:
+  redis_data:

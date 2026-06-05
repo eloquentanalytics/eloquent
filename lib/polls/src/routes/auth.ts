@@ -1,10 +1,12 @@
 import { Hono } from "hono";
 import { nanoid } from "nanoid";
-import { eq } from "drizzle-orm";
 import { jwtVerify, createRemoteJWKSet } from "jose";
 import { config, resolveOrigin } from "../config.js";
-import { db, users } from "../db.js";
-import { ensureStripeCustomer, createCreditGrant } from "../lib/stripe.js";
+import {
+  accountUpsertSpecialist,
+  accountEnsureStripeCustomer,
+  accountCreateCreditGrant,
+} from "../lib/account-client.js";
 
 const JWKS = createRemoteJWKSet(
   new URL(`https://${config.AUTH0_DOMAIN}/.well-known/jwks.json`)
@@ -109,35 +111,16 @@ auth.get("/api/auth/callback", async (c) => {
     return c.json({ error: "Invalid ID token" }, 401);
   }
 
-  // Upsert user
-  const existing = await db
-    .select()
-    .from(users)
-    .where(eq(users.auth0UserId, payload.sub))
-    .limit(1);
+  // Upsert specialist via account service
+  const { specialist, is_new } = await accountUpsertSpecialist(payload.sub, payload.email);
+  const userId = specialist.id;
 
-  let userId: string;
-  if (existing.length > 0) {
-    userId = existing[0].id;
-    await db
-      .update(users)
-      .set({ email: payload.email, updatedAt: new Date() })
-      .where(eq(users.id, userId));
-  } else {
-    const [newUser] = await db
-      .insert(users)
-      .values({
-        auth0UserId: payload.sub,
-        email: payload.email,
-      })
-      .returning();
-    userId = newUser.id;
-
-    // Welcome credit: grant $1.00 (100 cents) to new users.
-    // Surface: src/surfaces/free_trial_credits_surface.ts (free_trial_credits_surface)
+  // Welcome credit for new users: grant $1.00 (100 cents)
+  // Surface: src/surfaces/free_trial_credits_surface.ts (free_trial_credits_surface)
+  if (is_new) {
     try {
-      const stripeCustomerId = await ensureStripeCustomer(userId, payload.email);
-      await createCreditGrant(stripeCustomerId, 100, `welcome-${userId}`, "promotional");
+      const { stripe_customer_id } = await accountEnsureStripeCustomer(userId, payload.email);
+      await accountCreateCreditGrant(stripe_customer_id, 100, `welcome-${userId}`, "promotional");
     } catch (err) {
       console.error("Failed to grant welcome credits for new user:", userId, err);
     }
@@ -197,25 +180,11 @@ auth.get("/dev-login", async (c) => {
     return c.json({ error: "Test mode not enabled" }, 403);
   }
 
-  // Upsert a dev user
+  // Upsert a dev user via account service
   const devAuth0Id = "test|dev-local";
   const devEmail = "dev@localhost.test";
-  const existing = await db
-    .select()
-    .from(users)
-    .where(eq(users.auth0UserId, devAuth0Id))
-    .limit(1);
-
-  let userId: string;
-  if (existing.length > 0) {
-    userId = existing[0].id;
-  } else {
-    const [newUser] = await db
-      .insert(users)
-      .values({ auth0UserId: devAuth0Id, email: devEmail })
-      .returning();
-    userId = newUser.id;
-  }
+  const { specialist: devSpecialist } = await accountUpsertSpecialist(devAuth0Id, devEmail);
+  const userId = devSpecialist.id;
 
   const sessionData: SessionData = {
     userId,

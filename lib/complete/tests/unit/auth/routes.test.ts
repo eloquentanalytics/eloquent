@@ -17,6 +17,7 @@ class InMemoryKeyStore implements KeyStore {
     const now = Date.now();
     const metadata: KeyMetadata = {
       id,
+      specialistId: null,
       label: opts?.label ?? "",
       createdAt: now,
       lastUsedAt: null,

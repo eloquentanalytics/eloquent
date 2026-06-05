@@ -2,7 +2,7 @@ import OpenAI from "openai";
 import { config } from "../config.js";
 
 /**
- * EloquentProxy queue client for async LLM inference.
+ * Queue client for async LLM inference via the complete service.
  *
  * Uses OpenAI SDK with /v1/queue/* endpoints for job submission and polling.
  * Conservative polling: 5s interval, 300s timeout, exponential backoff after 60s.
@@ -122,12 +122,12 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Initialize OpenAI client for EloquentProxy.
+ * Initialize OpenAI client pointing at the complete service queue.
  */
 function getClient(): OpenAI {
   return new OpenAI({
-    baseURL: `${config.PROXY_BASE_URL}/v1/queue`,
-    apiKey: config.PROXY_API_KEY,
+    baseURL: `${config.COMPLETE_BASE_URL}/v1/queue`,
+    apiKey: config.ELOQUENT_API_KEY,
   });
 }
 
@@ -187,7 +187,7 @@ export async function awaitJobCompletion(
 
   const startTime = Date.now();
   const headers = {
-    Authorization: `Bearer ${config.PROXY_API_KEY}`,
+    Authorization: `Bearer ${config.ELOQUENT_API_KEY}`,
   };
 
   while (true) {
@@ -199,7 +199,7 @@ export async function awaitJobCompletion(
     }
 
     // Poll status endpoint
-    const statusUrl = `${config.PROXY_BASE_URL}/v1/queue/status/${jobId}`;
+    const statusUrl = `${config.COMPLETE_BASE_URL}/v1/queue/status/${jobId}`;
     const response = await fetch(statusUrl, { headers });
 
     // 200 = Job completed successfully

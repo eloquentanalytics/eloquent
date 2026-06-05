@@ -1,9 +1,14 @@
 import { nanoid } from "nanoid";
-import { db, epInputs, epResults, users } from "../db.js";
+import { db, epInputs, epResults } from "../db.js";
 import { eq } from "drizzle-orm";
 import { runPoll } from "./dial/evaluate.js";
 import { config } from "../config.js";
-import { ensureStripeCustomer, getEffectiveBalance, sendMeterEvent } from "./stripe.js";
+import {
+  accountEnsureStripeCustomer,
+  accountSendMeterEvent,
+  accountGetBalance,
+} from "./account-client.js";
+import { getSpecialistById } from "./account-reads.js";
 import { getTheme } from "./dial/themes.js";
 import { resolvePollPreset, type PresetProposer } from "./dial/presets.js";
 import { selectModelsForPoll, selectModelsForPreset } from "./model-selector.js";
@@ -119,8 +124,9 @@ export async function executePoll(input: PollServiceInput): Promise<PollServiceR
     // Skip billing for free themes and test mode
     let stripeCustomerId: string | null = null;
     if (!isFree && !config.E2E_TEST_MODE) {
-      stripeCustomerId = await ensureStripeCustomer(userId, email);
-      const { balance_cents, usage_cents } = await getEffectiveBalance(stripeCustomerId);
+      const { stripe_customer_id } = await accountEnsureStripeCustomer(userId, email);
+      stripeCustomerId = stripe_customer_id;
+      const { balance_cents, usage_cents } = await accountGetBalance(userId);
       const effectiveBalance = balance_cents - usage_cents;
       if (effectiveBalance <= 0) {
         throw new InsufficientBalanceError();
@@ -239,7 +245,7 @@ export async function executePoll(input: PollServiceInput): Promise<PollServiceR
       const costMills = Math.ceil(pollResult.costs.total_estimated_cost * 10000);
       const meterIdentifier = `ep-${resultId}`;
       try {
-        await sendMeterEvent(stripeCustomerId, costMills, meterIdentifier);
+        await accountSendMeterEvent(stripeCustomerId, costMills, meterIdentifier);
         await db
           .update(epResults)
           .set({ meterEventIdentifier: meterIdentifier })

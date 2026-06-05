@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 export interface AppRelease {
   /** Semantic release from package.json — bump when you need to confirm a deploy. */
   version: string;
-  /** Short git SHA when running on Render (RENDER_GIT_COMMIT) or CI (GIT_COMMIT). */
+  /** Short git SHA when running in CI (GIT_COMMIT / COMMIT_REF). */
   gitCommit: string | null;
 }
 
@@ -22,7 +22,6 @@ function readPackageVersion(): string {
 
 export function getAppRelease(): AppRelease {
   const full =
-    process.env.RENDER_GIT_COMMIT ??
     process.env.GIT_COMMIT ??
     process.env.COMMIT_REF ??
     "";

@@ -1,0 +1,32 @@
+# One image for the whole monorepo. The running container picks which service
+# to start from ELOQUENT_SERVICE (see docker/entrypoint.sh). Each service is
+# installed against its own lockfile rather than a shared workspace, so their
+# differing dependency versions never collide.
+
+FROM node:22
+
+WORKDIR /app
+
+# Install per-service dependencies first for layer caching.
+COPY lib/polls/package.json lib/polls/package-lock.json lib/polls/
+RUN cd lib/polls && npm ci
+
+COPY lib/complete/package.json lib/complete/package-lock.json lib/complete/
+RUN cd lib/complete && npm ci
+
+COPY lib/surfaces/package.json lib/surfaces/package-lock.json lib/surfaces/
+RUN cd lib/surfaces && npm ci
+
+COPY lib/account/package.json lib/account/package-lock.json lib/account/
+RUN cd lib/account && npm ci
+
+# Copy sources and build each service.
+COPY . .
+RUN cd lib/polls && npm run build
+RUN cd lib/complete && npm run build
+RUN cd lib/surfaces && npm run build && cd site && npm install --include=dev
+RUN cd lib/account && npm run build
+
+ENV PORT=3000 NODE_ENV=production
+EXPOSE 3000
+ENTRYPOINT ["/app/docker/entrypoint.sh"]

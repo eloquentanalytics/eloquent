@@ -1,23 +1,18 @@
 # Poll Spec
 
-EloquentPoll lets callers pose a question with discrete options to a large roster of AI models and get back a winner. It is usable through an MCP server, a REST API, a web dashboard, and a CLI. Both AI agents and humans use it, but the feature set is designed around what agents need: fast decisions, multiple interfaces and payment methods (Stripe, x402), tool-based voting, and automatic early termination so you don't burn through 200 models when 30 already agree.
-
-A poll fans out a question to a randomized roster of models. Each model votes by selecting a tool corresponding to its chosen option. An arbiter watches votes as they arrive and cuts the poll short once the outcome is locked or a confidence threshold is crossed. The caller gets back the winning option.
+A poll fans out a question with discrete options to a roster of AI models and returns a winner. Each model votes by calling a tool. Early termination stops the poll as soon as the outcome is clear so you don't burn through the full roster when the first batch already agrees.
 
 ---
 
-## 1. Input Shape
+## 1. Input
 
-A poll accepts:
-
-- `question` (string, no hard length limit). The question or context the caller wants models to weigh in on. Can be a short sentence or a long document. Billing is usage-based, so a 1M token question just costs proportionally more per model invoked.
+- `question` (string). The question or context. Can be short or long; billing is usage-based.
 - `options` (array of 2-10 unique strings, each 1-200 characters). The choices.
-- `poll_type` (`"fptp"`, default)
-- `preset` (string, default `"broad"`). Describes the kind of models the caller wants feedback from. `"broad"` gets a wide cross-section, `"fast"` gets cheap quick models, `"strong"` gets frontier-only.
-- `confidence_threshold` (number between 0 and 1, default `0.95`). How sure the system needs to be before it stops polling and returns a winner. Lower values respond faster but with less certainty. Higher values burn more of the roster before committing.
-- `max_cost_usd` (number, optional, default `1.00`). Maximum amount to spend on this poll. The arbiter will stop dispatching new batches once cumulative cost hits this cap. If the poll is tied at the budget limit, the arbiter allows one more model through to try to break the tie.
-
-Example:
+- `poll_type` (`"fptp"`, default). Determines the tally method.
+- `preset` (string, default `"fast_and_cheap"`). Which slice of the model registry to draw from. See Section 4.
+- `model_selection_hint` (string, optional). A natural-language hint describing what kind of models the caller wants. When provided without a preset, an LLM picks the roster dynamically. When a preset is also provided, the preset wins.
+- `confidence_threshold` (number 0-1, default `0.95`). How certain the system must be before it stops. Lower values respond faster. Higher values invoke more models before committing.
+- `max_cost_usd` (number, default `1.00`). Budget cap. The system stops dispatching once cumulative cost hits this. If tied at the cap, one more model is allowed through to break the tie.
 
 ```json
 {
@@ -29,15 +24,11 @@ Example:
 }
 ```
 
-The caller gets back the winning option text.
-
 ---
 
-## 2. How Models Vote
+## 2. Voting
 
-Models vote by calling a single tool named `vote`. The tool has one required string parameter, `choice`, which must be the text of the chosen option (or a short alias for it). The string is capped at 200 characters.
-
-For a poll with options ["Fix the test", "Delete the test", "Skip it for now"], the tool schema is:
+Each model receives an OpenAI-compatible chat completion request with a single tool named `vote`. The tool has one required parameter, `choice`, whose enum is the poll's options list.
 
 ```json
 {
@@ -58,230 +49,98 @@ For a poll with options ["Fix the test", "Delete the test", "Skip it for now"], 
 }
 ```
 
-Each model receives the question as context and must call exactly one `vote` tool. The `choice` value in the tool arguments IS the vote. There is no free-form response parsing or fuzzy matching. If a model fails to call the tool (returns plain text instead), the vote is recorded as `null`.
+The model must call exactly one tool. The `choice` value in the tool arguments is the vote. No free-form response parsing or fuzzy matching. If a model fails to call the tool, the vote is recorded as `null`.
 
-The system message:
-
-```
-You are a poll voter. Read the question carefully and vote for
-the option you believe is most correct by calling the corresponding
-vote tool. Call exactly one tool.
-```
-
-The user message contains the question text. The options are surfaced via the tool schema as the allowed enum values for `choice`.
-
-dialai's `callLlmWithTools` handles the tool-calling protocol. `buildToolsFromTransitions` converts the DIAL machine's transitions into OpenAI-compatible tool definitions automatically, including the `choice` parameter schema.
+Inference is delegated to the `complete` service via its queue endpoint. Polls does not call LLM providers directly.
 
 ---
 
-## 3. DIAL Integration
+## 3. Early Termination
 
-The poll system uses `dialai` for model invocation, vote collection, and early termination. Each poll option is a transition in the DIAL machine, each model is a proposer that votes by selecting a transition, and a custom arbiter watches the incoming proposals and decides when the outcome is settled.
+Models are dispatched in batches (default 10). After each batch, three termination checks run:
 
-### Machine definition
-
-The app defines a single shared 2-state machine with a single transition representing the `vote` tool. Every poll creates a new session on this machine; the machine definition itself is not recreated per poll.
+**Mathematical lock.** The leader's margin over every other option exceeds the number of remaining models. Even if every remaining model voted for a trailing option, the leader still wins.
 
 ```
-pending --  vote  --> resolved
-```
-
-All transitions lead to the `resolved` goal state. The machine is static:
-
-```typescript
-{
-  machineName: "eloquentpolls",
-  initialState: "pending",
-  goalState: "resolved",
-  states: {
-    pending: {
-      prompt: "Vote on the poll question by calling the vote tool with your chosen option.",
-      transitions: {
-        vote: {
-          target: "resolved",
-          description: "Cast a vote for one of the provided options",
-          parameters: {
-            type: "object",
-            properties: {
-              choice: {
-                type: "string",
-                maxLength: 200,
-                description: "Your chosen option text (must match one of the provided options)",
-              },
-            },
-            required: ["choice"],
-          },
-        },
-      },
-    },
-    resolved: {},
-  },
-}
-```
-
-Per poll, the options list is passed via `metaJson` on `createSession`, and the proposer strategy builds a `vote` tool definition whose `choice` enum is dynamically populated from that list. The machine stays static; only sessions and tools change per poll.
-
-### Proposers
-
-Each model in the roster is registered as a DIAL proposer with a unique ID scoped to the poll session. The proposer's strategy function calls `callLlmWithTools` with the `vote` transition presented as a tool. The model selects the `vote` tool and supplies a `choice` argument, and the strategy returns:
-
-- `transitionName` set to `"vote"`
-- `toState` set to `"resolved"`
-- `reasoning` containing any text the model produced alongside the tool call
-- `metaJson.choice` set to the chosen option string (taken from the tool arguments)
-
-If the model does not call a tool (`NoToolCallError`), the proposer catches the error and submits a proposal with `transitionName` set to `"vote"` and `reasoning` set to the raw text. The vote is treated as null during tallying because the `metaJson` on the proposal records `toolCallFailed: true`.
-
-### Arbiter and early termination
-
-This is the part that makes polls cheap. Without early termination, every poll would burn through the entire roster. The arbiter's job is to stop as soon as the answer is clear.
-
-A custom arbiter is registered for each poll. It receives all proposals submitted so far via `ctx.proposals` and the poll's configuration via `ctx.metaJson` (which includes `confidence_threshold`, `max_cost_usd`, `total_models`, and the list of `options`).
-
-The arbiter checks three conditions:
-
-**Mathematical certainty.** The leading option's margin over every other option exceeds the number of remaining models. Even if every remaining model voted for a single trailing option, the leader would still win.
-
-```
-remaining = total_models - proposals.length
-leader_votes = votes for the leading option
-
-For each other option X:
+remaining = total_models - votes_collected
+For each option X != leader:
   if (leader_votes - X_votes <= remaining) => NOT locked
-
-If no option can catch the leader => terminate (mathematical lock)
+If no option can catch the leader => terminate
 ```
 
-Example: 100 votes for "Fix the test", 1 for "Delete the test", 5 models remaining. The gap is 99, remaining is 5. Even if all 5 vote "Delete", it's 100 vs 6. Done.
-
-**Confidence threshold.** Even without mathematical certainty, the poll can terminate if the worst-case share for the leader exceeds the configured threshold. The worst case assumes all remaining models vote for the runner-up:
+**Confidence threshold.** The leader's worst-case share (assuming all remaining models vote for the runner-up) exceeds `confidence_threshold`.
 
 ```
-votes_cast = proposals with a valid vote (not null, not failed)
-remaining  = total_models - proposals.length
-
-worst_case_leader_share = leader_votes / (votes_cast + remaining)
-
+worst_case_leader_share = leader_votes / (valid_votes + remaining)
 if (worst_case_leader_share > confidence_threshold) => terminate
 ```
 
-**Budget cap.** The cumulative cost of all proposals so far has reached or exceeded `max_cost_usd`. The arbiter tallies the current votes and returns the leader as the winner. One exception: if the poll is currently tied, the arbiter allows one more model through to try to break the tie before committing to a tie result.
-
-```
-cumulative_cost = sum of estimated_cost across all proposals
-if (cumulative_cost >= max_cost_usd AND NOT currently_tied) => terminate (budget)
-if (cumulative_cost >= max_cost_usd AND currently_tied)     => allow one more, then terminate
-```
-
-When the arbiter decides the outcome is settled (by any of the three conditions), it returns `{ consensusReached: true, winningProposalId, reasoning }`. The winning proposal ID points to the first proposal that voted for the leading option. Otherwise it returns `{ consensusReached: false, reasoning }` with a summary of the current tally and how many models remain.
-
-### Execution flow
-
-The roster is shuffled randomly per poll. Models are dispatched in batches, not all at once, so the arbiter can cut things short:
-
-1. Build the machine from the poll's options
-2. Create a DIAL session with `metaJson` containing the question, options, `confidence_threshold`, `max_cost_usd`, and `total_models`
-3. Shuffle the roster
-4. Register all models as proposers (unique IDs per session)
-5. Register the early-termination arbiter
-6. Submit the next batch of proposals concurrently (batch size configurable, default 10)
-7. Call `submitArbitration`
-8. If `consensusReached` is true, stop. Return the winner.
-9. If `consensusReached` is false, go to step 6 with the next batch.
-10. If the roster is exhausted without early termination, compute the final tally from all collected proposals.
-
-The arbiter sees all proposals across all completed batches, not just the current one.
-
-### What DIAL provides
-
-- `callLlmWithTools` and `buildToolsFromTransitions` for tool-based voting
-- `createSession` for proposal tracking and cost aggregation
-- `registerProposer` with custom strategy functions per model
-- `submitProposal` to invoke each model and record its vote
-- `registerArbiter` with a custom early-termination strategy
-- `submitArbitration` to check whether the poll can terminate
-- `NoToolCallError` for detecting models that fail to use tool calling
-
-### What DIAL does not provide (for polls)
-
-Polls do not use alignment tracking, progressive collapse, or exemplar corpora. The arbiter's early termination is per-poll logic, not a learned behavior across polls. Each poll is independent.
-
-### Cost tracking
-
-Each proposal records `numInputTokens` and `numOutputTokens`. The poll system estimates cost using a flat rate ($0.003/1k input, $0.015/1k output) and sums across all models that were actually invoked, not the full roster. Early termination saves real money. This total is used for Stripe metering.
+**Budget cap.** Cumulative estimated cost >= `max_cost_usd`. If currently tied and models remain, one more is allowed through to break the tie.
 
 ---
 
-## 4. Tally
+## 4. Model Selection
 
-### 4.1 FPTP (First Past the Post)
+Models come from the registry served by the `complete` service. Two selection paths:
+
+**Preset path.** A preset name maps to deterministic filter criteria (use case, quality tier, cost cap, latency, license) applied against the registry. Models are filtered, deduplicated (cheapest route to each canonical model), ranked, diversified by architecture group (max one per group), and capped at the preset's target size.
+
+| Preset | Target size | Selection criteria |
+|--------|------------|-------------------|
+| `fast_and_cheap` (default) | 30 | Budget generalists, ranked by cost |
+| `broad` | 100 | Broadest generalist coverage, ranked by intelligence |
+| `fast` | 50 | Cheap generalists, ranked by latency |
+| `strong` | 40 | Frontier-tier generalists, ranked by intelligence |
+| `frontier` | 40 | All frontier-quality models |
+| `efficient` | 50 | All efficient-tier models, ranked by cost |
+| `budget` | 50 | All models under $1/M blended |
+| `generalist` | 100 | All generalist models, ranked by intelligence |
+| `code` | 30 | Coding-specialized models |
+| `open_weight` | 50 | Open-weight models only |
+| `multimodal` | 50 | All multimodal models |
+| `frontier_generalist` | 40 | Best general-purpose models |
+| `efficient_generalist` | 30 | Cost-effective generalists |
+| `open_code` | 20 | Open-weight coding models |
+| `long_context_generalist` | 30 | 128k+ context generalists |
+| `multimodal_frontier` | 20 | Top-tier multimodal models |
+
+**LLM-assisted path.** When `model_selection_hint` is provided without a preset, a small selector model analyzes the question and hint, then returns structured criteria (tags, cost caps, context minimums, publisher preferences, architecture diversity). Those criteria feed the same filter pipeline as presets.
+
+The roster is shuffled randomly per poll to prevent ordering bias across batches.
+
+---
+
+## 5. Tally (FPTP)
 
 1. Initialize a counter at 0 for each option
-2. For each proposal with a valid vote (transition name is `"vote"`, `toolCallFailed` is not set, and `metaJson.choice` matches one of the options), increment the corresponding option's counter
-3. Find the maximum vote count
-4. If exactly one option has the max count, that option wins (`winning_option = option text`)
-5. If multiple options tie for the max count, `is_tie = true`, `winning_option = null`
-6. If no valid votes (max count is 0), `winning_option = null`, `is_tie = false`
+2. For each valid vote (`choice` matches an option), increment that option's counter
+3. If exactly one option has the max count, it wins
+4. If multiple options tie for the max, `is_tie = true`, `winning_option = null`
+5. If no valid votes, `winning_option = null`, `is_tie = false`
 
-The vote for each proposal is taken directly from `proposal.metaJson.choice`. The `choice` string is validated against the options list and capped at 200 characters by the tool schema. No fuzzy text matching is needed.
-
-### 4.2 Future Poll Types
-
-The tally layer dispatches by `poll_type`. Adding a new type requires a new tally function, different tool schemas, and updated arbiter termination logic.
-
-Candidates:
-
-- Ranked Choice. Models rank all options; iterative elimination of the lowest-ranked. Tool schema would use a single `rank-options` tool with an ordered list parameter.
-- Approval. Models approve or reject each option independently; most approvals wins.
-- Score. Models assign a numeric score to each option via tool parameters; highest average wins.
+The tally layer dispatches by `poll_type`. Only FPTP is implemented.
 
 ---
 
-## 5. Model Roster
-
-Presets describe the kind of models the caller wants feedback from. Each preset maps to a large list of models drawn from multiple providers. The caller picks the preset that matches their needs; the system handles the rest.
-
-| Preset | Approximate size | What the caller is asking for |
-|--------|-----------------|-------------------------------|
-| `broad` (default) | 50-100+ models | A wide cross-section. Frontier and mid-tier models from Anthropic, OpenAI, Google, Meta, Mistral, Cohere, and others. Good default for most decisions. |
-| `fast` | 30-50 models | Quick, cheap feedback. Smaller and distilled models. Use when speed matters more than depth. |
-| `strong` | 20-40 models | Heavyweight opinions only. Frontier models. Higher cost per vote but the models individually carry more weight. |
-
-All models are called via OpenRouter.
-
-The roster is large because diversity is the signal. Three models from three providers can share biases. Dozens of models from many families produce a vote distribution that's harder to game and more representative. The caller does not pay for the full roster on every poll. The confidence threshold controls how deep into the list the system goes. A clear consensus (40 out of 50 agree) terminates after a few batches. A close call burns more of the roster before the arbiter commits.
-
-### Roster design principles
-
-- Every roster includes models from at least 5 distinct providers
-- The roster is shuffled randomly per poll to prevent ordering bias across batches
-- Models that consistently fail (network errors, tool-calling failures) are dropped from future polls without changing the roster definition
-- The default batch size (10) balances latency against wasted inference on polls that terminate early
-
----
-
-## 6. Output Shape
-
-A completed poll produces:
+## 6. Output
 
 ```
 status:               "success" | "partial" | "failed"
-                      (success = 2+ models voted, partial = 1, failed = 0)
+                      (success = 2+ valid votes, partial = 1, failed = 0)
 outcome:              winning option text, "tie", or "no_votes"
 poll_type:            "fptp"
 winning_option:       option text or null
 is_tie:               boolean
 confidence_threshold: 0.95
-max_cost_usd:        1.00
+max_cost_usd:         1.00
 early_terminated:     true
-termination_reason:  "mathematical_lock" | "confidence" | "budget" | "roster_exhausted"
+termination_reason:   "mathematical_lock" | "confidence" | "budget" | "roster_exhausted"
 tally:                { "Fix the test": 47, "Delete the test": 12, "Skip it for now": 3 }
 votes:                [
                         {
                           model_id:       "anthropic/claude-sonnet-4"
                           success:        true
                           chosen_option:  "Fix the test" or null
-                          transition:     "vote-fix-the-test"
                           latency_ms:     1200
                           estimated_cost: 0.004
                           error:          null
@@ -296,8 +155,10 @@ timing:               { gather_ms: 8400, total_ms: 9100 }
 costs:                { total_estimated_cost: 0.18 }
 ```
 
-`models_skipped` reflects how many models were never invoked due to early termination. The sum `models_succeeded + models_failed + models_skipped` equals `models_requested`.
+`models_skipped` = models never invoked due to early termination. `models_succeeded + models_failed + models_skipped = models_requested`.
 
-Most callers only care about `winning_option` (or `is_tie`). The rest is useful for billing, debugging close calls, and reviewing vote distributions in the dashboard.
+---
 
-This output shape is consumed by the API routes, MCP tools, CLI, and web dashboard. The interfaces are defined in SPEC.md.
+## 7. Cost Tracking
+
+Each vote records input and output token counts. Cost is estimated at a flat rate ($0.003/1k input, $0.015/1k output) and summed across all models actually invoked. Early termination means the caller pays only for the models needed to reach a decision, not the full roster. The total feeds Stripe usage metering.
