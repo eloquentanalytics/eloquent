@@ -9,17 +9,24 @@ spec is conformant.
 
 ## 1. Purpose
 
-The `account` service owns identity, API-key issuance, and billing for the
+The `account` service owns identity, API-key issuance, and refilling tokens balances for the
 platform. It is the single source of truth for:
 
 - Who a specialist is (identity records keyed by an external auth identifier or
   a wallet address).
 - Which API keys are valid right now (hash-lookup auth on the hot path).
-- The link between a specialist and their Stripe customer + metered
-  subscription.
-- Recording usage as Stripe meter events and granting credits (paid or
-  promotional) on deposits.
-- Stripe webhook intake (signed) with idempotent processing.
+- The specialist's credit balance and usage history — tracked in this
+  service's own database, NOT in Stripe.
+- The link between a specialist and their Stripe customer ID, used solely as
+  a handle for the actual card-charging flow.
+- Stripe webhook intake (signed) with idempotent processing — paid checkouts
+  are converted into internal credit grants.
+
+**Stripe is used only for the actual card charge.** We do not delegate credit
+tracking, meter aggregation, or balance computation to Stripe. The platform
+owns those ledgers so that managed accounts can be funded, debited, and
+reconciled without a Stripe round-trip and without coupling our accounting to
+a Stripe billing product.
 
 It is delivered both as:
 1. A standalone HTTP service (its own port, its own database role).
@@ -30,24 +37,41 @@ It is delivered both as:
 
 ## 2. Database ownership
 
-The service owns the `account` schema in a shared Postgres database.
+The service owns the `account` schema in a shared Postgres deployment in
+practice, but the spec treats the store generically. Tables below define a
+**data shape**, not DDL: types are conceptual (`uuid` is a 128-bit
+identifier; `timestamptz` is an instant on the timeline with timezone
+preserved; `bigint` is a signed 64-bit integer; `jsonb` is a nested
+structured value; `text` is unbounded Unicode). Constraints (`UNIQUE`,
+`FOREIGN KEY`, `NOT NULL`, `CHECK`) name *invariants*; how a particular
+store enforces them is its own affair.
+
+All operations in §5–§7 are described in storage-neutral pseudocode rather
+than literal SQL. Implementations may use any store, ORM, or query builder
+that can preserve the same data shape and operation semantics. Where the
+pseudocode says "try to insert; on duplicate key for X, return the existing
+row", an implementation translates that to whatever its store calls "unique
+violation".
 
 ### 2.1 Provisioning (out of scope for this lib, documented for context)
 
-- A separate bootstrap step creates a Postgres login role named `account`, a
-  schema named `account` owned by that role, and sets the role's `search_path`
-  so unqualified table names resolve to the `account` schema first.
-- This library connects as the `account` role. It must NOT attempt schema or
-  role creation itself; it only creates tables within its own schema.
+- A separate bootstrap step creates the namespace and the application
+  credential that this library connects with. In the canonical Postgres
+  deployment that means a role named `account`, a schema named `account`
+  owned by that role, and a `search_path` so unqualified table names
+  resolve to the right schema first.
+- This library connects as the application credential; it must NOT attempt
+  to create schemas, roles, or grants — only tables within its own
+  namespace.
 
 ### 2.2 Tables owned
 
-All tables live in the `account` schema. All `id` columns are UUIDs generated
-server-side with `gen_random_uuid()`. All timestamp columns are
-`timestamptz` and default to `now()` where indicated.
-
-The DDL must be idempotent (`CREATE TABLE IF NOT EXISTS`) and is executed once
-at service boot.
+All tables live in the service's owned namespace. All `id` columns are
+generated server-side at insert (any source of unique 128-bit identifiers).
+All timestamp columns default to *now* on insert; where indicated they are
+also advanced on update. Identifier generation, defaulting, and
+table-creation are all idempotent: re-running the bootstrap against an
+existing store is a no-op.
 
 #### Table: `specialists`
 
@@ -55,25 +79,69 @@ The canonical identity record.
 
 | Column                   | Type          | Constraints                                      |
 |--------------------------|---------------|--------------------------------------------------|
-| `id`                     | `uuid`        | PRIMARY KEY, default `gen_random_uuid()`         |
-| `auth0_user_id`          | `text`        | UNIQUE, NOT NULL                                 |
-| `email`                  | `text`        | NOT NULL                                         |
-| `role`                   | `text`        | NOT NULL, default `'user'`                       |
-| `stripe_customer_id`     | `text`        | UNIQUE (nullable)                                |
-| `stripe_subscription_id` | `text`        | UNIQUE (nullable)                                |
+| `id`                     | `uuid`        | PRIMARY KEY, default `<server-generated>`         |
+| `owner_id`               | `uuid`        | nullable, FOREIGN KEY → `specialists(id)`        |
+| `auth0_user_id`          | `text`        | UNIQUE (when not null), nullable                 |
+| `email`                  | `text`        | nullable                                         |
+| `stripe_customer_id`     | `text`        | UNIQUE (nullable) — handle for the card charge   |
+| `stripe_subscription_id` | `text`        | UNIQUE (nullable) — legacy, unused going forward |
 | `wallet_address`         | `text`        | UNIQUE (nullable), stored lowercased             |
-| `created_at`             | `timestamptz` | NOT NULL, default `now()`                        |
-| `updated_at`             | `timestamptz` | NOT NULL, default `now()` (advanced on UPDATE)   |
+| `daily_cap_cents`        | `bigint`      | nullable; UTC-calendar-day spend cap (see §7.3)  |
+| `monthly_cap_cents`      | `bigint`      | nullable; UTC-calendar-month spend cap           |
+| `lifetime_cap_cents`     | `bigint`      | nullable; cumulative-spend cap                   |
+| `disabled_at`            | `timestamptz` | nullable — when set, all keys for this row fail auth |
+| `created_at`             | `timestamptz` | NOT NULL, default `<now>`                        |
+| `updated_at`             | `timestamptz` | NOT NULL, default `<now>` (re-stamped on update) |
+
+Index: `(owner_id)` to enumerate a given owner's agents quickly.
 
 Notes:
+
+**Owners vs. agents.** A specialist row is one of two kinds, distinguished by
+`owner_id`:
+
+- **Owner** (`owner_id IS NULL`): the account holder. Owns the Auth0 ID, the
+  email, the Stripe customer, and (if applicable) the wallet address. Pays.
+- **Agent** (`owner_id IS NOT NULL`): a delegate acting on the owner's behalf.
+  Identity columns (`auth0_user_id`, `email`, `stripe_customer_id`,
+  `stripe_subscription_id`, `wallet_address`) are NULL — agents do not have
+  their own. Billing, identity, and balance always resolve to the owner.
+
+Only one level of nesting is supported: an agent's `owner_id` must point at a
+row whose own `owner_id` is NULL. There are no agents-of-agents. Resolving
+the "billing root" of a specialist is therefore: if `owner_id IS NULL`, the
+billing root is the row itself; otherwise the billing root is the row
+referenced by `owner_id`.
+
+Agent rows are written by the separate `agents` service (see §13). This
+service exposes the storage shape and the resolution rules; agent lifecycle,
+labelling, and policy live elsewhere.
+
+**Other notes:**
 - `auth0_user_id` is a synthetic identifier; it is the platform-wide unique
-  handle for the specialist. For wallet-only users it is
-  `wallet|<lowercased-address>`. For provisioned (admin-issued) users it is
-  `provisioned|<label>`. For Auth0 users it is the Auth0 subject claim.
-- `role` is application-level (e.g. `user`, `admin`). The auth middleware
-  treats `admin` as elevated.
-- Email for a wallet-only specialist is synthesised as
+  handle for an owner. For wallet-only users it is
+  `wallet|<lowercased-address>`. For programmatically provisioned users it
+  is `provisioned|<label>`. For Auth0 users it is the Auth0 subject claim.
+- All specialists are equal. There is no role / admin / privilege concept in
+  this service. The owner/agent split is structural, not a permission tier:
+  it exists so identity and billing data live in one place instead of being
+  duplicated across delegates.
+- Email for a wallet-only owner is synthesised as
   `<lowercased-address>@wallet.eloquentpoll.com`.
+- `stripe_customer_id` is populated lazily the first time a card charge is
+  initiated. `stripe_subscription_id` is retained only to avoid breaking the
+  existing UNIQUE index on rows that already have one; new flows do not set
+  it.
+- The three `*_cap_cents` columns are *per-actor* spend caps, enforced when
+  the actor records usage or places a hold (§7.3, §7.5). A `null` cap means
+  "no cap of that kind." Caps apply to the row they sit on — an owner's
+  caps cap the owner's own spend; each agent has its own caps. There is no
+  cascade. The owner of an agent is the only specialist permitted to set
+  that agent's caps (§7.8).
+- `disabled_at` is a kill switch. When non-null, auth (§5.2) rejects any
+  key resolving to this specialist. Disabling an **owner** also locks out
+  all of that owner's agents (the agent's `owner_id` chain is checked in
+  auth). Rows are never deleted; re-enabling clears `disabled_at`.
 
 #### Table: `api_keys`
 
@@ -82,22 +150,164 @@ storage is hash-only.
 
 | Column          | Type          | Constraints                                      |
 |-----------------|---------------|--------------------------------------------------|
-| `id`            | `uuid`        | PRIMARY KEY, default `gen_random_uuid()`         |
+| `id`            | `uuid`        | PRIMARY KEY, default `<server-generated>`         |
 | `specialist_id` | `uuid`        | FOREIGN KEY → `specialists(id)`, nullable        |
 | `key_hash`      | `text`        | UNIQUE, NOT NULL — SHA-256 hex of plaintext      |
 | `key_prefix`    | `text`        | NOT NULL — first 8 chars of plaintext (display)  |
 | `label`         | `text`        | NOT NULL, default `''`                           |
 | `last_used_at`  | `timestamptz` | nullable                                         |
 | `revoked_at`    | `timestamptz` | nullable                                         |
-| `created_at`    | `timestamptz` | NOT NULL, default `now()`                        |
+| `expires_at`    | `timestamptz` | nullable — after this instant the key fails auth |
+| `created_at`    | `timestamptz` | NOT NULL, default `<now>`                        |
 
 Notes:
-- A row with `specialist_id IS NULL` is a "service key" (no human owner,
-  admin-issued for service-to-service traffic).
-- "Revoked" means `revoked_at IS NOT NULL`. Lookups treat revoked rows as
-  invalid; rows are never deleted.
+- A row with `specialist_id IS NULL` is a "service key" (no specialist
+  owner — used for service-to-service traffic where no human is associated).
+- "Revoked" means `revoked_at IS NOT NULL`. "Expired" means `expires_at IS
+  NOT NULL AND expires_at <= <now>`. Lookups treat revoked **or** expired
+  rows as invalid; rows are never deleted.
+- `expires_at` is optional. A key with `expires_at = NULL` lives until
+  revoked. Agentic deployments should issue short-lived keys; human
+  account-holders typically don't.
 - `last_used_at` is updated on each successful auth resolution as a
   best-effort, fire-and-forget write (errors are swallowed).
+
+#### Table: `credit_grants`
+
+The platform's own credit-grant ledger. Replaces Stripe billing credits for
+managed accounts. One row per grant; rows are append-only.
+
+| Column            | Type          | Constraints                                                       |
+|-------------------|---------------|-------------------------------------------------------------------|
+| `id`              | `uuid`        | PRIMARY KEY, default `<server-generated>`                          |
+| `specialist_id`   | `uuid`        | NOT NULL, FOREIGN KEY → `specialists(id)`                         |
+| `amount_cents`    | `bigint`      | NOT NULL — positive for credits, negative for reversals           |
+| `category`        | `text`        | NOT NULL, CHECK (`category IN ('paid', 'promotional', 'reversal')`) |
+| `source`          | `text`        | NOT NULL — provenance tag, e.g. `'checkout'`, `'provision'`, `'manual'`, `'welcome'`, `'support_comp'`, `'duplicate_charge'` |
+| `idempotency_key` | `text`        | UNIQUE, NOT NULL — caller-supplied dedupe key (see §7.4)          |
+| `metadata`        | `jsonb`       | nullable — free-form caller context (e.g. `original_grant_id`, `reason`) |
+| `granted_at`      | `timestamptz` | NOT NULL, default `<now>`                                         |
+| `expires_at`      | `timestamptz` | nullable — if set, the grant stops counting toward balance after this instant |
+
+Index: `(specialist_id, granted_at DESC)` for balance computation.
+
+Notes:
+- Three categories with explicit sign rules:
+  - `paid` — originates from a real card charge (Stripe checkout) or
+    on-chain settlement (x402). `amount_cents > 0`.
+  - `promotional` — issued by the platform (welcome credit, support comp,
+    referral bonus). `amount_cents > 0`. No Stripe counterpart.
+  - `reversal` — an offsetting entry that withdraws previously-granted
+    credit (refund, chargeback, support clawback, accounting correction).
+    `amount_cents < 0`. §7.4 must reject mismatched signs.
+- "Revoking" a grant is done by inserting a `reversal` row that offsets the
+  original — never by deletion or mutation. Reference the original grant
+  with `metadata.original_grant_id` if it has one (see §7.4).
+- Reversals reduce the effective balance via the same sum used for credits
+  (§7.2 step 2), so no special-casing is needed in balance computation.
+
+#### Table: `usage_events`
+
+The platform's own meter. One row per recorded usage event. Rows are
+append-only; aggregation happens at read time.
+
+| Column          | Type          | Constraints                                              |
+|-----------------|---------------|----------------------------------------------------------|
+| `id`            | `uuid`        | PRIMARY KEY, default `<server-generated>`                 |
+| `specialist_id` | `uuid`        | NOT NULL, FOREIGN KEY → `specialists(id)`                |
+| `cost_mills`    | `bigint`      | NOT NULL, CHECK (`cost_mills >= 0`) — thousandths of a cent |
+| `identifier`    | `text`        | UNIQUE, NOT NULL — caller-supplied dedupe key            |
+| `recorded_at`   | `timestamptz` | NOT NULL, default `<now>`                                |
+| `metadata`      | `jsonb`       | nullable — free-form caller context (poll ID, model, etc.) |
+
+Index: `(specialist_id, recorded_at DESC)` for usage windows.
+
+Notes:
+- `cost_mills` is denominated in mills (1 mill = 0.001 cent = 0.00001 USD).
+  Sub-cent precision is required because per-call usage can be far below 1¢.
+- The UNIQUE on `identifier` is the dedupe boundary — submitting the same
+  identifier twice is a no-op on the second insert.
+- "Cost cents" (whenever balance/usage is exposed externally in cents) is
+  computed as `ceil(sum(cost_mills) / 10)`.
+
+#### Table: `usage_holds`
+
+Pre-authorization reservations against a specialist's balance. A hold
+freezes funds (and counts toward caps) for a bounded TTL while a downstream
+operation runs; the hold is then either *settled* (becomes a `usage_events`
+row, possibly for less than the held amount) or *released* (unblocks the
+funds without spending).
+
+| Column              | Type          | Constraints                                                       |
+|---------------------|---------------|-------------------------------------------------------------------|
+| `id`                | `uuid`        | PRIMARY KEY, default `<server-generated>`                          |
+| `specialist_id`     | `uuid`        | NOT NULL, FOREIGN KEY → `specialists(id)`                         |
+| `cost_mills`        | `bigint`      | NOT NULL, CHECK (`cost_mills >= 0`) — held amount, in mills       |
+| `identifier`        | `text`        | UNIQUE, NOT NULL — caller-supplied dedupe key                     |
+| `created_at`        | `timestamptz` | NOT NULL, default `<now>`                                         |
+| `expires_at`        | `timestamptz` | NOT NULL — after this instant the hold is treated as released     |
+| `settled_event_id`  | `uuid`        | nullable, FOREIGN KEY → `usage_events(id)` — set when settled     |
+| `released_at`       | `timestamptz` | nullable — set when released without settling                     |
+
+Index: `(specialist_id, expires_at)` for active-hold scans.
+
+A hold is **active** iff `settled_event_id IS NULL AND released_at IS NULL
+AND expires_at > <now>`. Active holds reduce the effective balance (§7.2)
+and count toward the actor's spend caps (§7.3). Settled, released, or
+expired holds do not.
+
+Notes:
+- The `identifier` UNIQUE constraint dedupes hold placement. Re-placing the
+  same `identifier` while the original hold is still active is idempotent
+  and returns the existing hold (§7.5).
+- A settled hold carries `settled_event_id` pointing at the `usage_events`
+  row that recorded the actual spend. That event row's `cost_mills` may be
+  less than the hold's `cost_mills` (under-spend); the difference is the
+  refunded amount.
+- Rows are never deleted. Expired holds remain in the table for audit but
+  no longer affect balance or caps.
+
+#### Table: `audit_events`
+
+Append-only forensic log of security- and money-significant state changes.
+Distinct from `usage_events` (billing) and `processed_events` (Stripe
+dedupe). Rows are never updated or deleted.
+
+| Column                 | Type          | Constraints                                                  |
+|------------------------|---------------|--------------------------------------------------------------|
+| `id`                   | `uuid`        | PRIMARY KEY, default `<server-generated>`                     |
+| `event_type`           | `text`        | NOT NULL — see fixed vocabulary below                        |
+| `actor_specialist_id`  | `uuid`        | nullable, FOREIGN KEY → `specialists(id)` — the caller       |
+| `target_specialist_id` | `uuid`        | nullable, FOREIGN KEY → `specialists(id)` — the subject row  |
+| `metadata`             | `jsonb`       | nullable — event-specific context (key_id, grant_id, etc.)   |
+| `source_ip`            | `text`        | nullable — caller IP for HTTP-originated events              |
+| `created_at`           | `timestamptz` | NOT NULL, default `<now>`                                    |
+
+Indexes: `(target_specialist_id, created_at DESC)`,
+`(actor_specialist_id, created_at DESC)`, `(event_type, created_at DESC)`.
+
+**Fixed `event_type` vocabulary** (new types may be added but existing ones
+must never be renamed or repurposed):
+
+| `event_type`              | Emitted when                                                                                       | `target_specialist_id`        | `metadata` shape                                                       |
+|---------------------------|----------------------------------------------------------------------------------------------------|-------------------------------|------------------------------------------------------------------------|
+| `specialist.created`      | Any new row inserted into `specialists`                                                            | the new specialist            | `{kind: "owner"|"agent", source: "auth0"|"wallet"|"provision"|"agent"}` |
+| `specialist.disabled`     | `disabled_at` transitions from NULL to non-NULL                                                    | the disabled specialist       | `{reason?: text}`                                                       |
+| `specialist.enabled`      | `disabled_at` transitions from non-NULL to NULL                                                    | the re-enabled specialist     | `{reason?: text}`                                                       |
+| `key.issued`              | A row is inserted into `api_keys`                                                                  | `specialist_id` of the key    | `{key_id, key_prefix, label, expires_at?: ISO}`                         |
+| `key.revoked`             | A row's `revoked_at` is set                                                                        | `specialist_id` of the key    | `{key_id, key_prefix}`                                                  |
+| `caps.updated`            | Any `*_cap_cents` column on `specialists` changes                                                  | the affected specialist       | `{before: {...}, after: {...}}`                                         |
+| `credit.granted`          | A row is inserted into `credit_grants` (positive amount)                                           | the grant's specialist        | `{grant_id, amount_cents, category, source}`                            |
+| `credit.reversed`         | A row is inserted into `credit_grants` with `category = 'reversal'`                                | the grant's specialist        | `{grant_id, amount_cents, source, original_grant_id?}`                  |
+
+Implementations may add more types (e.g. for x402 deposits, agent
+disabling) but must keep the above ones intact for cross-version log
+parsing.
+
+Audit writes happen in the **same transaction** as the state change they
+describe — if the write fails, the state change must roll back. This is
+the only "must be transactional with another write" guarantee in the spec
+besides the §7.3/§7.5 atomicity requirements.
 
 #### Table: `processed_events`
 
@@ -105,18 +315,18 @@ Idempotency ledger for Stripe webhooks.
 
 | Column         | Type          | Constraints                              |
 |----------------|---------------|------------------------------------------|
-| `id`           | `uuid`        | PRIMARY KEY, default `gen_random_uuid()` |
+| `id`           | `uuid`        | PRIMARY KEY, default `<server-generated>` |
 | `event_id`     | `text`        | UNIQUE, NOT NULL — the Stripe event ID   |
 | `event_type`   | `text`        | NOT NULL                                 |
-| `processed_at` | `timestamptz` | NOT NULL, default `now()`                |
+| `processed_at` | `timestamptz` | NOT NULL, default `<now>`                |
 
 Notes:
-- The webhook handler INSERTs the row *before* doing work. A duplicate Stripe
-  delivery violates the UNIQUE constraint (Postgres SQLSTATE `23505`) and is
-  treated as a successful no-op.
-- If the downstream side effect (e.g. Stripe credit grant) fails, the handler
-  must roll the ledger row back (DELETE by `event_id`) so a retry can attempt
-  it again.
+- The webhook handler inserts the row *before* doing work. A duplicate
+  Stripe delivery hits the UNIQUE constraint on `event_id` and is treated
+  as a successful no-op.
+- If the downstream side effect (e.g. crediting the account) fails, the
+  handler must remove the matching ledger row (by `event_id`) so a retry can
+  attempt it again.
 
 ### 2.3 Cross-schema reads (read-only access granted to siblings)
 
@@ -138,29 +348,55 @@ Required (service refuses to boot without them):
 - `STRIPE_SECRET_KEY` — Stripe API key.
 - `STRIPE_WEBHOOK_SECRET` — Stripe webhook signing secret.
 
+Required for the internal-gate routes (§5.4) — without both of these,
+calls to `POST /api/billing/ensure-customer`, `POST /api/billing/meter`,
+`POST /api/billing/credit`, and `POST /api/specialists/provision` will
+fail closed with `503`:
+- `ACCOUNT_INTERNAL_IP_ALLOWLIST` — comma-separated list of CIDRs.
+  Loopback (`127.0.0.1/32`, `::1/128`) is **not** included implicitly; add
+  it explicitly if you want it.
+- `ACCOUNT_INTERNAL_SECRET` — HMAC-SHA256 secret used to sign internal
+  requests. At least 32 bytes of entropy. Rotated by deploying a new value
+  and restarting both sides.
+
+Required for the x402 deposit route (§6.6) — without both, `POST
+/api/deposit` returns `503`:
+- `X402_FACILITATOR_URL` — base URL of the x402 facilitator that verifies
+  and settles payments. Must support `POST /verify` and `POST /settle`
+  per the x402 protocol.
+- `X402_RECEIVE_ADDRESS` — the on-chain address that receives USDC.
+
 Optional (with defaults):
-- `STRIPE_METER_ID` (default `""`) — Stripe billing meter ID used for usage
-  reporting.
-- `STRIPE_PRICE_ID` (default `""`) — Price ID for the metered subscription
-  created per customer.
-- `SERVICE_FEE_RATE` (default `0.10`) — fraction of a deposit that represents
-  the platform's service fee; the credit granted to the user is
-  `floor(amount_total / (1 + service_fee_rate))`.
+- `SERVICE_FEE_RATE` (default `0.10`) — fraction of a paid checkout amount
+  retained by the platform as service fee. The credit granted to the user is
+  `floor(amount_total / (1 + service_fee_rate))` (cents). Applies to both
+  the Stripe checkout flow and the x402 deposit flow.
+- `X402_NETWORK` (default `"base"`) — chain identifier sent in the x402
+  paywall.
+- `X402_ASSET` (default `"USDC"`) — asset symbol sent in the paywall. The
+  spec assumes 6-decimal USDC; supporting another asset means revisiting the
+  decimal arithmetic in §6.6.
+- `INTERNAL_CLOCK_SKEW_SECONDS` (default `300`) — accepted clock skew on the
+  signed-header timestamp (anti-replay window).
+- `INTERNAL_TRUST_PROXY` (default `false`) — if `true`, the source IP is
+  read from the right-most entry of the `X-Forwarded-For` header instead of
+  the TCP peer. Only enable behind a proxy you control.
 - `NODE_ENV` (default `development`).
 - `PORT` (default `3000`).
 
 The Stripe client is pinned to a specific API version (latest acacia as of
 authoring). Implementations should pin their own equivalent.
 
+`STRIPE_METER_ID` and `STRIPE_PRICE_ID` are intentionally **not** part of
+this spec: usage tracking, balance, and credit grants are owned by this
+service. Stripe is consulted only for the card-charging Checkout flow.
+
 ---
 
 ## 4. Cryptographic conventions
 
-API key plaintext format:
-- New keys: `eqk-` followed by 32 random bytes encoded as **base64url** (no
-  padding).
-- Legacy keys (still honoured on read): prefix `ep_k_` followed by the legacy
-  payload.
+API key plaintext format: `eqk-` followed by 32 random bytes encoded as
+**base64url** (no padding).
 
 Hashing: SHA-256 of the UTF-8 plaintext, lower-case hex digest. Stored as
 `api_keys.key_hash`.
@@ -169,7 +405,7 @@ Display prefix: the first 8 characters of the plaintext (e.g. `eqk-AbCd`).
 Stored as `api_keys.key_prefix` so a user can recognise a key after the fact.
 
 Verification: a bearer token is considered "shaped like one of our keys" iff
-it starts with `eqk-` or `ep_k_`. Anything else is rejected before a database
+it starts with `eqk-`. Anything else is rejected before a database
 round-trip.
 
 Random bytes must come from a cryptographically secure source.
@@ -191,29 +427,112 @@ For each request:
    `401 {"error":"Invalid or revoked API key"}`.
 4. Otherwise attach to the request-scoped context:
    - `specialistId` (UUID or null for service keys)
-   - `role` (text or null)
-   - `isAdmin` (boolean — true iff `role == "admin"`)
 
 ### 5.2 API-key lookup (hot path)
 
 Given a bearer token string:
 1. Reject if it doesn't have a known prefix (§4).
 2. Compute the SHA-256 hex hash.
-3. SELECT from `api_keys` JOIN `specialists` (LEFT JOIN — service keys have
-   no specialist) WHERE `key_hash = :hash` LIMIT 1.
+3. Look up the `api_keys` row whose `key_hash` matches the computed hash.
+   If the row has a `specialist_id`, fetch the linked `specialists` row
+   too; service keys have no specialist and skip that fetch.
 4. If no row, return null.
-5. If `revoked_at IS NOT NULL`, return null.
-6. Schedule a best-effort UPDATE setting `last_used_at = now()` for the key
-   ID. Failures are swallowed; do not block the response on this.
-7. Return `{ specialistId, email, role }` (any of which may be null).
+5. **Key gates** (any one fails ⇒ return null):
+   - `revoked_at` is set.
+   - `expires_at` is set and `expires_at <= <now>`.
+6. **Specialist gates** (only apply when the key has a `specialist_id`;
+   any one fails ⇒ return null):
+   - The specialist's `disabled_at` is set.
+   - The specialist is an agent (`owner_id IS NOT NULL`) and that owner's
+     `disabled_at` is set. (Disabling an owner locks out their agents.)
+7. Schedule a best-effort update setting `last_used_at` to *now* on that
+   key row. Failures are swallowed; do not block the response on this.
+8. Return `{ specialistId, email }` (either may be null — service keys have
+   both null).
+
+The single `null` return collapses all rejection reasons into one outcome
+intentionally; the auth surface should not disclose *why* a token fails.
 
 ### 5.3 Authorization helpers
 
-- `requireAdmin` — proceed iff `isAdmin == true`, else `403
-  {"error":"Admin access required"}`.
-- `requireOwnerOrAdmin` — proceed iff `isAdmin == true` OR the route's `:id`
-  param equals the resolved `specialistId`; else `403 {"error":"Access
-  denied"}`.
+All authenticated callers are equal. The only authorization beyond "have a
+valid bearer token" is ownership of the resource named in the URL.
+
+- `requireOwner` — proceed iff *any* of the following hold; else `403
+  {"error":"Access denied"}`:
+  1. The route's `:id` param equals the resolved `specialistId` (the caller
+     is acting on their own row).
+  2. The route's `:id` resolves to a specialist whose `owner_id` equals the
+     caller's `specialistId` (an account owner acting on one of their own
+     agents).
+
+  An agent calling a route targeted at its owner is not permitted —
+  authority flows downward only.
+
+There is no admin / role / privilege concept among specialists. Routes that
+operate on someone else's data (recording usage, granting credit,
+provisioning, ensuring a Stripe customer for another specialist) sit behind
+the **internal gate** (§5.4), not behind a "role" check.
+
+### 5.4 Internal-call gate
+
+A second authorization layer for routes that mutate money or create accounts
+on behalf of another specialist. Required for:
+
+- `POST /api/billing/credit`
+- `POST /api/billing/meter`
+- `POST /api/billing/ensure-customer`
+- `POST /api/specialists/provision`
+
+These routes are not safely callable by arbitrary holders of a valid bearer
+token, because they let a caller mint credit, charge usage, or fabricate
+identities for any specialist. The internal gate is layered **on top of**
+the bearer-token middleware (§5.1): the bearer check still runs first (so
+the call is attributed to a real specialist or service key), then the
+internal gate runs before the route body.
+
+For each gated request, in order:
+
+1. **Source IP check.** Resolve the caller's source IP. By default this is
+   the TCP peer IP; if `INTERNAL_TRUST_PROXY=true`, it is the right-most
+   entry of `X-Forwarded-For` instead. If the IP is not in any CIDR of
+   `ACCOUNT_INTERNAL_IP_ALLOWLIST`, respond `403 {"error":"Internal gate:
+   source IP not permitted"}`.
+2. **Signed header check.** Read header `X-Account-Internal-Auth`. It must
+   parse as `t=<unix-ms>,sig=<hex>` (any order, comma-separated). If the
+   header is missing or malformed, respond `403 {"error":"Internal gate:
+   missing signature"}`.
+3. **Replay window.** Compute `now_ms - t`. If `|now_ms - t| >
+   INTERNAL_CLOCK_SKEW_SECONDS * 1000`, respond `403 {"error":"Internal
+   gate: stale signature"}`.
+4. **Signature verification.** Compute the canonical string:
+
+   ```
+   <UPPERCASE-METHOD>\n<request-path>\n<sha256-hex-of-raw-body>\n<t>
+   ```
+
+   Compute `HMAC-SHA256(ACCOUNT_INTERNAL_SECRET, canonical)` as lower-case
+   hex. Compare to the `sig` value with a constant-time comparison. On
+   mismatch, respond `403 {"error":"Internal gate: bad signature"}`.
+5. **Configuration check.** If `ACCOUNT_INTERNAL_IP_ALLOWLIST` or
+   `ACCOUNT_INTERNAL_SECRET` is unset/empty at boot, the gated routes must
+   refuse all requests with `503 {"error":"Internal gate not configured"}`
+   regardless of input. The service should log a warning at startup naming
+   which env var is missing.
+
+Notes:
+- The path used in canonicalisation is the request path including query
+  string, but **without** the host. E.g. `/api/billing/credit?foo=1`.
+- "Raw body" means the literal bytes received, before JSON parse. Empty
+  bodies hash as the SHA-256 of the empty string.
+- The signed-header check is in addition to the bearer middleware, not a
+  replacement. Internal callers still present a bearer token.
+- Failed gate checks should be logged with the failing reason and the
+  attempted source IP, but **not** with the bearer token, the signature
+  value, or any payload.
+- The §8 in-process tool handlers do **not** traverse this gate — they are
+  not exposed over HTTP at all. The gate exists only to protect the HTTP
+  surface.
 
 ---
 
@@ -233,24 +552,26 @@ middleware (it authenticates by Stripe signature instead).
 
 Response: `200 {"status":"ok","service":"account","db":"ok"|"error","timestamp":<ISO>}`.
 
-The DB check is `SELECT 1`. A failed DB check still returns 200 with
-`db:"error"`; readiness logic is the caller's responsibility.
+The DB check is a trivial connectivity probe (any operation that round-trips
+to the store without depending on schema state). A failed DB check still
+returns 200 with `db:"error"`; readiness logic is the caller's
+responsibility.
 
 ### 6.2 Specialists
 
-`POST /api/specialists` — admin only.
+`POST /api/specialists` — authenticated.
 
 Body: `{"auth0_user_id": <text>, "email": <text>}`. Both required (else 400).
 
-Behavior: upsert by `auth0_user_id`. If the row exists, update `email` and
-`updated_at = now()`. Otherwise insert a new row.
+Behavior: upsert by `auth0_user_id`. If the row exists, update its `email`
+and re-stamp `updated_at`. Otherwise insert a new row.
 
 Response: `200` (existing) or `201` (new) with
 `{"specialist": <Specialist>, "is_new": <bool>}`.
 
 ---
 
-`POST /api/specialists/wallet` — admin only.
+`POST /api/specialists/wallet` — authenticated.
 
 Body: `{"address": <text>}`. Required (else 400).
 
@@ -268,7 +589,7 @@ Response: `201 {"specialist": <Specialist>, "api_key": <plaintext>,
 
 ---
 
-`POST /api/specialists/provision` — admin only.
+`POST /api/specialists/provision` — authenticated **+ internal gate (§5.4)**.
 
 Body: `{"label": <text>, "email": <text>, "credit_cents"?: <int>}`.
 
@@ -278,16 +599,18 @@ Behavior:
    the provided `label`); do not modify the existing row. `is_new = false`.
 3. Otherwise insert a new specialist with that synthetic ID + email, and issue
    a new API key. `is_new = true`.
-4. If `credit_cents > 0` is supplied: ensure a Stripe customer (§7.1) for the
-   specialist, then create a paid credit grant for `credit_cents` with
-   idempotency key `"provision-" + specialist.id + "-" + <unix-ms-now>`.
+4. If `credit_cents > 0` is supplied: create an internal credit grant
+   (§7.4) for `credit_cents` with `category='paid'`, `source='provision'`,
+   and idempotency key `"provision-" + specialist.id + "-" + <unix-ms-now>`.
+   No Stripe customer is created for this path; provisioning grants are
+   not card-funded.
 
 Response: `201 {"specialist", "api_key", "api_key_warning", "is_new",
 "credit_granted_cents"}`.
 
 ---
 
-`GET /api/specialists/:id` — owner or admin.
+`GET /api/specialists/:id` — owner only.
 
 Response: `200 {"specialist": <Specialist>}` or `404 {"error":"Specialist not
 found"}`.
@@ -300,55 +623,161 @@ snake_case columns).
 ```
 {
   "id":                   <uuid>,
-  "auth0UserId":          <text>,
-  "email":                <text>,
-  "role":                 <text>,
+  "ownerId":              <uuid|null>,
+  "auth0UserId":          <text|null>,
+  "email":                <text|null>,
   "stripeCustomerId":     <text|null>,
   "stripeSubscriptionId": <text|null>,
   "walletAddress":        <text|null>,
+  "disabledAt":           <ISO-8601|null>,
   "createdAt":            <ISO-8601 timestamp>,
   "updatedAt":            <ISO-8601 timestamp>
 }
 ```
 
-### 6.3 Keys
-
-`POST /api/specialists/:id/keys` — owner or admin.
-
-Body: `{"label"?: <text>}`. If present, trimmed and truncated to 64 chars;
-otherwise stored as `""`.
-
-Response: `201 {"id", "key": <plaintext>, "key_prefix", "label",
-"created_at", "warning": "Store this key securely. It will not be shown
-again."}`.
+For owners, `ownerId` is `null` and the identity fields are populated. For
+agents, `ownerId` references the owning specialist and the identity fields
+are typically `null`. `disabledAt` is non-null iff the row is currently
+suspended.
 
 ---
 
-`GET /api/specialists/:id/keys` — owner or admin.
+`POST /api/specialists/agent` — authenticated **+ internal gate (§5.4)**.
+
+Register a new agent specialist under an existing owner. Called by the
+separate `agents` service when it spawns a delegate.
+
+Body: `{"owner_id": <uuid>, "label"?: <text>, "expires_in_seconds"?:
+<int>}`. `owner_id` required (else 400). `expires_in_seconds`, if set,
+makes the initial API key expire that many seconds from now (default:
+no expiry; min 10).
+
+Behavior:
+1. Look up the owner specialist. If not found → 404. If the row is itself
+   an agent (`owner_id IS NOT NULL`) → `422 {"error":"agents cannot own
+   agents"}` (single-level only, §2.2).
+2. If the owner is disabled, → `409 {"error":"owner specialist is
+   disabled"}`.
+3. Insert a new specialist row with `owner_id = <owner_id>`, all identity
+   columns `null`, caps `null`.
+4. Issue one API key for the new agent (label from body, expiry from
+   `expires_in_seconds`).
+5. Emit `specialist.created` (kind=`agent`, source=`agent`) and
+   `key.issued` audit events (§2.2 `audit_events`).
+
+Response: `201 {"specialist": <Specialist>, "api_key": <plaintext>,
+"api_key_warning": "Store this key securely. It will not be shown again."}`.
+
+---
+
+`POST /api/specialists/:id/disable` — gating depends on target:
+- If `:id` is an agent (`owner_id IS NOT NULL`): **owner only** — the
+  caller must be the agent's owner. An agent cannot disable itself.
+- If `:id` is an owner (`owner_id IS NULL`): **internal gate (§5.4)
+  only** — owners cannot self-disable via this route; an operator path
+  must drive it.
+
+Body: `{"reason"?: <text>}` (free-form, written to the audit event).
+
+Behavior: set `disabled_at = <now>` if currently null; re-stamp
+`updated_at`. If already disabled, the call is idempotent (returns 200
+with `already: true`). Emit `specialist.disabled` audit event.
+
+Response: `200 {"specialist": <Specialist>, "already": <bool>}`.
+
+---
+
+`POST /api/specialists/:id/enable` — gating mirrors `disable`:
+- Agent target: **owner only**.
+- Owner target: **internal gate only** (a disabled owner can't authenticate
+  to re-enable itself).
+
+Body: `{"reason"?: <text>}`.
+
+Behavior: clear `disabled_at` if currently non-null; re-stamp `updated_at`.
+Idempotent if already enabled. Emit `specialist.enabled` audit event.
+
+Response: `200 {"specialist": <Specialist>, "already": <bool>}`.
+
+---
+
+`GET /api/specialists/:id/audit` — owner only.
+
+Read the audit log for events whose `actor_specialist_id` or
+`target_specialist_id` equals `:id`. Newest first.
+
+Query params:
+- `limit` — int, default 50, max 200.
+- `before` — ISO-8601 timestamp cursor; return events with `created_at <
+  before`. Omit on the first page.
+- `event_type` — optional filter, repeatable (`?event_type=key.issued&
+  event_type=key.revoked`).
+
+Response: `200 {"events": [<AuditEvent>, ...], "next_before": <ISO|null>}`.
+`next_before` is the `created_at` of the last returned row when there are
+more pages, else `null`.
+
+`AuditEvent` JSON:
+
+```
+{
+  "id":                   <uuid>,
+  "eventType":            <text>,
+  "actorSpecialistId":    <uuid|null>,
+  "targetSpecialistId":   <uuid|null>,
+  "metadata":             <object|null>,
+  "createdAt":            <ISO-8601>
+}
+```
+
+`source_ip` is intentionally **not** exposed over HTTP — it is stored for
+operator forensics but is not part of the owner-facing surface.
+
+### 6.3 Keys
+
+`POST /api/specialists/:id/keys` — owner only.
+
+Body: `{"label"?: <text>, "expires_in_seconds"?: <int>}`. `label`, if
+present, is trimmed and truncated to 64 chars; otherwise stored as `""`.
+`expires_in_seconds`, if present, must be ≥ 10; the new row's `expires_at`
+is set to `<now> + expires_in_seconds * 1s`. Omit for a non-expiring key.
+
+Emits `key.issued` audit event.
+
+Response: `201 {"id", "key": <plaintext>, "key_prefix", "label",
+"expires_at": <ISO|null>, "created_at", "warning": "Store this key
+securely. It will not be shown again."}`.
+
+---
+
+`GET /api/specialists/:id/keys` — owner only.
 
 Response: `200 [<ApiKeyRecord>, ...]` (all keys for the specialist, including
 revoked, newest first). The plaintext is NEVER returned here.
 
 ---
 
-`DELETE /api/specialists/:id/keys/:keyId` — owner or admin.
+`DELETE /api/specialists/:id/keys/:keyId` — owner only.
 
-Behavior: UPDATE the key row setting `revoked_at = now()` only if it matches
-the keyId AND the specialist AND is not already revoked. If no row was
-updated, return `404 {"error":"Key not found or already revoked"}`.
+Behavior: set the key row's `revoked_at` to *now*, but only if the row
+matches the keyId, belongs to the specialist, and is not already revoked.
+If no row was modified, return `404 {"error":"Key not found or already
+revoked"}`. Emits `key.revoked` audit event.
 
 Response: `200 {"revoked": true}`.
 
 ---
 
-`POST /api/keys` — admin only.
+`POST /api/keys` — authenticated.
 
-Same shape as the specialist-scoped variant, but `specialist_id = NULL`
-(service key). Response shape identical.
+Same shape as the specialist-scoped variant (including `expires_in_seconds`),
+but `specialist_id = NULL` (service key). Response shape identical. Service
+keys also emit `key.issued` with `actor_specialist_id` and
+`target_specialist_id` both null.
 
 ---
 
-`GET /api/keys` — admin only.
+`GET /api/keys` — authenticated.
 
 Lists all service keys (rows where `specialist_id IS NULL`), newest first.
 
@@ -362,55 +791,147 @@ Lists all service keys (rows where `specialist_id IS NULL`), newest first.
   "label":        <text>,
   "lastUsedAt":   <ISO timestamp|null>,
   "revokedAt":    <ISO timestamp|null>,
+  "expiresAt":    <ISO timestamp|null>,
   "createdAt":    <ISO timestamp>
 }
 ```
 
 ### 6.4 Billing
 
-`POST /api/billing/ensure-customer` — admin only.
+`POST /api/billing/ensure-customer` — authenticated **+ internal gate (§5.4)**.
 
 Body: `{"specialist_id": <uuid>, "email": <text>}`. Both required (else 400).
 
-Behavior: see §7.1 (idempotent ensure of Stripe customer + subscription).
+Behavior: see §7.1 (idempotent ensure of Stripe customer; **no** subscription
+is created). This is only needed when a card charge is about to happen; it is
+not a prerequisite for issuing credits or recording usage.
 
 Response: `200 {"stripe_customer_id": <text>}`.
 
 ---
 
-`GET /api/billing/balance/:id` — owner or admin.
+`GET /api/billing/balance/:id` — owner only.
 
 Behavior:
 1. Look up the specialist. If missing, `404`.
-2. If the specialist has no `stripe_customer_id`, respond
-   `200 {"balance_cents": 0, "usage_cents": 0}` (do NOT call Stripe).
-3. Otherwise compute the effective balance (§7.2).
+2. Compute balance and usage from local tables (§7.2). No Stripe call.
 
 Response: `200 {"balance_cents": <int>, "balance": "$<dollars>.<cc>",
-"usage_cents": <int>}`.
+"usage_cents": <int>, "held_cents": <int>}`.
+
+`balance_cents` is *available* spend (already accounts for active holds).
+`held_cents` is the currently reserved amount across the account's root +
+agents.
 
 ---
 
-`POST /api/billing/meter` — admin only.
+`POST /api/billing/meter` — authenticated **+ internal gate (§5.4)**.
 
-Body: `{"stripe_customer_id": <text>, "cost_mills": <int>, "identifier":
-<text>}`. All three required and truthy (else 400).
+Body: `{"specialist_id": <uuid>, "cost_mills": <int>, "identifier":
+<text>, "metadata"?: <object>}`. First three required and truthy (else 400).
+`cost_mills` must be a non-negative integer.
 
-Behavior: §7.3.
+Behavior: §7.3. Records a row in `usage_events`. Does NOT call Stripe.
 
-Response: `200 {"sent": true}`.
+Response: `200 {"recorded": true}` on insert, `200 {"recorded": false,
+"reason": "duplicate"}` if the `identifier` was already recorded.
 
 ---
 
-`POST /api/billing/credit` — admin only.
+`POST /api/billing/credit` — authenticated **+ internal gate (§5.4)**.
 
-Body: `{"stripe_customer_id": <text>, "amount_cents": <int>,
-"idempotency_key": <text>, "category"?: "paid"|"promotional"}`. First three
-required (else 400). Default category is `"paid"`.
+Body: `{"specialist_id": <uuid>, "amount_cents": <int>, "idempotency_key":
+<text>, "category"?: "paid"|"promotional"|"reversal", "source"?: <text>,
+"expires_at"?: <ISO-8601>, "metadata"?: <object>}`. First three required
+(else 400). `category` defaults to `"paid"`. `source` defaults to
+`"manual"`.
 
-Behavior: §7.4.
+**Sign rules** (rejected `400 {"error":"sign mismatch"}` if violated):
+- `category` of `"paid"` or `"promotional"` requires `amount_cents > 0`.
+- `category` of `"reversal"` requires `amount_cents < 0`.
 
-Response: `200 {"granted": true}`.
+For reversals, `metadata.original_grant_id` SHOULD reference the credit
+grant being offset (the spec does not enforce a FK, but downstream
+reconciliation depends on it).
+
+Behavior: §7.4. Records a row in `credit_grants`. Does NOT call Stripe.
+Emits `credit.granted` for positive amounts and `credit.reversed` for
+negative amounts.
+
+Response: `200 {"granted": true, "grant_id": <uuid>}` on insert, `200
+{"granted": false, "reason": "duplicate", "grant_id": <uuid>}` if the
+`idempotency_key` already exists.
+
+---
+
+`POST /api/billing/holds` — authenticated **+ internal gate (§5.4)**.
+
+Place a pre-authorization hold (§7.5).
+
+Body: `{"specialist_id": <uuid>, "cost_mills": <int>, "identifier":
+<text>, "ttl_seconds"?: <int>}`. First three required (else 400).
+`ttl_seconds` defaults to `300`; min `10`, max `3600`.
+
+Response:
+- `200 {"placed": true, "hold_id": <uuid>, "expires_at": <ISO-8601>}`
+- `200 {"placed": false, "reason": "duplicate", "hold_id": <uuid>,
+  "expires_at": <ISO-8601>}` (idempotent re-hit on an active hold)
+- `409 {"placed": false, "reason": "insufficient_balance" | "cap_exceeded"
+  | "identifier_closed", "cap"?: "daily"|"monthly"|"lifetime"}` on
+  rejection.
+
+---
+
+`POST /api/billing/holds/:id/settle` — authenticated **+ internal gate**.
+
+Settle an active hold into a real usage event (§7.6).
+
+Body: `{"identifier": <text>, "final_cost_mills"?: <int>,
+"metadata"?: <object>}`. `identifier` required (becomes the resulting
+`usage_events.identifier`). `final_cost_mills` defaults to the hold's
+original `cost_mills`.
+
+Response:
+- `200 {"settled": true, "event_id": <uuid>, "refunded_mills": <int>}`
+- `404` if the hold does not exist.
+- `409 {"settled": false, "reason": "<settled|released|expired|over_spend
+  |duplicate_event_identifier>"}` on rejection.
+
+---
+
+`POST /api/billing/holds/:id/release` — authenticated **+ internal gate**.
+
+Release an active hold without spending it (§7.7).
+
+Body: empty (`{}`).
+
+Response:
+- `200 {"released": true, "already_closed": <bool>}`
+- `404` if the hold does not exist.
+- `409 {"released": false, "reason": "settled"}` if the hold has already
+  been settled (terminal — cannot be released).
+
+---
+
+`PATCH /api/specialists/:id/limits` — **owner only** (the caller is the
+specialist `:id` themselves, or owns the specialist `:id` as an agent).
+
+Set or clear per-specialist spend caps (§7.8).
+
+Body: `{"daily_cap_cents"?: <int|null>, "monthly_cap_cents"?: <int|null>,
+"lifetime_cap_cents"?: <int|null>}`. Any non-negative integer sets the
+cap; explicit `null` clears the cap; omitted keys leave the existing
+value unchanged.
+
+Response: `200 {"daily_cap_cents": <int|null>, "monthly_cap_cents":
+<int|null>, "lifetime_cap_cents": <int|null>}` — the resulting state of
+all three caps after the update.
+
+Note: an agent cannot raise or clear its own caps even though `requireOwner`
+admits self-targeted calls. The route enforces this with an extra check:
+if `:id == specialistId` AND the row has `owner_id IS NOT NULL` (i.e. the
+caller is an agent acting on itself), reject with `403 {"error":"agents
+cannot modify their own caps"}`. Only the owner can set agent caps.
 
 ### 6.5 Webhooks
 
@@ -423,85 +944,386 @@ Steps in order:
    covers the literal bytes).
 3. Verify the signature against `STRIPE_WEBHOOK_SECRET`. On failure, log and
    `400 {"error":"Invalid signature"}`.
-4. Idempotency: INSERT into `processed_events` with `(event_id, event_type)`.
-   - On UNIQUE violation (Postgres `23505`), log "Duplicate webhook event
-     skipped" and return `200 {"received": true}` (treat as already
-     processed).
-   - On any other error, rethrow.
+4. Idempotency: try to insert a `processed_events` row with the event's
+   `(event_id, event_type)`.
+   - If a row with the same `event_id` already exists (i.e., the store
+     reports the UNIQUE constraint violated), log "Duplicate webhook event
+     skipped" and return `200 {"received": true}` — already processed.
+   - On any other failure, rethrow.
 5. Dispatch on `event.type`:
    - `"checkout.session.completed"`: only proceed if `payment_status ==
-     "paid"`. Otherwise log and break. Compute
-     `credit_amount_cents = round(amount_total / (1 + SERVICE_FEE_RATE))`.
-     If `credit_amount_cents > 0` and `customer` is set, call the credit
-     grant flow with `idempotency_key = session.id`. If the credit grant
-     **fails**, DELETE the matching `processed_events` row so retries can
-     attempt again, and respond `500 {"error":"Credit grant failed"}`.
+     "paid"`. Otherwise log and break. Look up the local specialist by
+     `stripe_customer_id == session.customer`. If no specialist matches,
+     log and break (do not error — stale customers shouldn't poison the
+     webhook queue). Compute `credit_amount_cents = round(amount_total /
+     (1 + SERVICE_FEE_RATE))`. If `credit_amount_cents > 0`, call the
+     internal credit-grant operation (§7.4) with `category='paid'`,
+     `source='checkout'`, `idempotency_key = session.id`. If the grant
+     operation reports a **non-idempotency failure**, remove the
+     `processed_events` row matching this event so retries can attempt
+     again, and respond `500 {"error":"Credit grant failed"}`. A duplicate-
+     key result (idempotency hit) means another delivery already applied
+     this grant — treat as success.
    - Any other event type: log "Unhandled webhook event" and proceed.
 6. Respond `200 {"received": true}`.
 
+### 6.6 Deposits (x402)
+
+`POST /api/deposit` — authenticated. **Not** behind the internal gate.
+
+The x402 (HTTP 402) USDC deposit flow. An agent or owner pays USDC on-chain
+to fund their balance. The credit always flows to the billing root (§7.2) of
+the authenticated specialist, even if the caller is an agent — agents fund
+their owner's pool, not a per-agent ledger.
+
+The route is configured iff both `X402_FACILITATOR_URL` and
+`X402_RECEIVE_ADDRESS` are set at boot. Otherwise it responds `503
+{"error":"x402 deposit not configured"}` regardless of headers or body.
+
+Request body: `{"amount_usd": <number>}`. Required, must be a positive
+number. `amount_usd` is what the *caller is willing to pay*, denominated in
+dollars (the service-fee split below comes out of this).
+
+#### Phase 1 — no `X-Payment` header
+
+The server treats the request as a quote/challenge:
+
+1. Validate the body. Missing/non-positive `amount_usd` → `400
+   {"error":"amount_usd required (positive number)"}`.
+2. Translate to USDC base units (6 decimals):
+   `requested_units = floor(amount_usd * 1_000_000)` as a decimal string.
+3. Respond `402 Payment Required` with body:
+
+   ```
+   {
+     "x402Version": 1,
+     "error": "Payment required",
+     "accepts": [
+       {
+         "scheme":             "exact",
+         "network":            <X402_NETWORK>,
+         "asset":              "USDC",
+         "maxAmountRequired":  <requested_units>,
+         "resource":           <absolute URL of this endpoint>,
+         "description":        "Deposit USDC to Eloquent balance",
+         "mimeType":           "application/json",
+         "payTo":              <X402_RECEIVE_ADDRESS>,
+         "maxTimeoutSeconds":  300,
+         "extra": { "name": "USDC", "version": "2" }
+       }
+     ]
+   }
+   ```
+
+The challenge is **stateless** — the server stores nothing. The client
+constructs a signed USDC transfer matching the paywall and retries.
+
+#### Phase 2 — request includes `X-Payment` header
+
+`X-Payment` is a base64-encoded JSON payload per the x402 protocol.
+
+1. Decode `X-Payment`. On decode/parse failure, respond `402` with the same
+   paywall as Phase 1, with the `error` field set to `"invalid X-Payment
+   header"`.
+2. **Verify.** POST to `<X402_FACILITATOR_URL>/verify` with body
+   `{"x402Version": 1, "paymentHeader": <decoded payload>,
+   "paymentRequirements": <the `accepts` entry the server would have issued
+   in Phase 1 for this amount>}`. If the facilitator returns
+   `{"isValid": false, "invalidReason": <reason>}`, respond `402` with the
+   same paywall, `error` set to the facilitator's reason. Any facilitator
+   network error becomes `502 {"error":"x402 verify failed"}`.
+3. **Settle.** POST to `<X402_FACILITATOR_URL>/settle` with the same body
+   shape. Expect `{"success": true, "txHash": <hex>, "networkId":
+   <string>, "payer": <address>}` on success. On failure response or
+   network error: `502 {"error":"x402 settle failed"}`. **Do not** retry
+   automatically — the facilitator owns retry semantics.
+4. **Credit.** Let `paid_cents = floor(paid_units / 10_000)` (USDC has
+   6 decimals; cents have 2; divide by 10⁴). Let `credited_cents =
+   round(paid_cents / (1 + SERVICE_FEE_RATE))`. Resolve the caller's
+   billing root (§7.2). Call the internal credit-grant function (§7.4)
+   with:
+   - `specialistId = <billing root>`
+   - `amountCents = credited_cents`
+   - `category = "paid"`
+   - `source = "x402"`
+   - `idempotencyKey = "x402:" + txHash`
+
+   If the grant insert fails for *any reason other than the UNIQUE
+   violation on `idempotency_key`*, the response is `502 {"error":"settled
+   but credit grant failed", "tx_hash": <txHash>}` and the failure must be
+   logged loudly. On-chain settlement is final; this state requires
+   operator reconciliation (re-run the grant by hand with the same
+   idempotency key).
+5. Set response header `X-Payment-Response` to the base64-encoded JSON
+   `{"success": true, "txHash": <txHash>, "networkId": <networkId>}`.
+6. Respond `200`:
+
+   ```
+   {
+     "deposited_cents": <paid_cents>,
+     "credited_cents":  <credited_cents>,
+     "grant_id":        <uuid>,
+     "tx_hash":         <txHash>
+   }
+   ```
+
+#### Why no internal gate
+
+The Stripe checkout path is trusted because Stripe's webhook signature
+proves the charge happened (§6.5). The x402 path is trusted because the
+on-chain settlement is signed by the payer's wallet and confirmed by the
+facilitator — trust comes from cryptographic settlement, not from the
+caller's network location. No source-IP or shared-secret check would add
+real assurance: the only way to fraudulently obtain credit is to control a
+wallet that already transferred USDC to `X402_RECEIVE_ADDRESS`, which is
+already a no-op (the value has been transferred and is recoverable on
+chain).
+
+#### Idempotency
+
+Each on-chain settlement produces a unique `txHash`. Two Phase-2 retries
+of the same `X-Payment` produce the same settlement (the facilitator
+dedupes by nonce); both result in the same `txHash`. The second credit-grant
+insert is then a UNIQUE violation on `idempotency_key`, returns the
+original `grant_id` (§7.4 returns `{granted: false, grantId: <existing>}`),
+and is reported to the caller as a successful 200 with the original
+`grant_id`. Net effect: at most one credit grant per on-chain transaction,
+idempotent against retries.
+
 ---
 
-## 7. Stripe interactions
+## 7. Billing operations
 
-All Stripe calls use idempotency keys so that retries don't double-charge or
-double-grant. The library is responsible for choosing stable, meaningful
-idempotency keys (documented inline below).
+Billing splits into two domains:
 
-### 7.1 Ensure Stripe customer + subscription
+- **Stripe**: only the card charge and its customer handle (§7.1).
+- **Internal ledger**: balance, usage, and credit grants — owned by this
+  service, computed from `credit_grants` and `usage_events` (§7.2–7.4).
 
-Input: `specialistId`, `email`, `stripePriceId`.
+The principle: a successful Stripe charge produces an *internal* credit
+grant; nothing else is delegated to Stripe.
 
-1. SELECT `stripe_customer_id`, `stripe_subscription_id` from `specialists`.
-2. If both already present, return the customer ID (fast path).
-3. If no customer ID, create a Stripe customer with email + metadata
+### 7.1 Ensure Stripe customer
+
+Input: `specialistId`, `email`.
+
+1. Read the specialist's `stripe_customer_id`.
+2. If present, return it (fast path).
+3. Otherwise create a Stripe customer with email + metadata
    `{specialist_id}`; idempotency key `"eq-customer-" + specialistId`.
-4. If no subscription ID, create a metered Stripe subscription on the
-   customer with items `[{price: stripePriceId}]`; idempotency key
-   `"eq-subscription-" + customerId`.
-5. UPDATE the specialist row with the resolved IDs and `updated_at = now()`.
-6. Return the customer ID.
+4. Write the resolved customer ID back to the specialist row and re-stamp
+   `updated_at`.
+5. Return the customer ID.
 
-### 7.2 Effective balance
+No Stripe subscription is created. No Stripe billing meter, price, or credit
+grant is touched.
 
-Input: `stripeCustomerId`, `stripeMeterId`.
+### 7.2 Effective balance (internal)
 
-1. Call Stripe's credit-balance-summary, filtered to
-   `applicability_scope.price_type = "metered"`.
-2. Extract `balances[0].available_balance.monetary.value`; absolute-value it
-   and treat as `balanceCents`.
-3. Call Stripe's billing meter event summaries for the meter, customer, over
-   `[now - 30d, now]`. Sum `aggregated_value` (in mills) across the
-   returned bucket(s). If the meter call throws, treat the sum as 0.
-4. Convert mills to cents with **ceiling**: `usageCents = ceil(mills / 10)`.
-5. Return `{ balanceCents, usageCents }`.
+Input: `specialistId` (may be either an owner or an agent).
 
-### 7.3 Send meter event
+1. **Resolve billing root.** Read the input row. If its `owner_id` is set,
+   the billing root is `owner_id`; otherwise the billing root is the input
+   row's own `id`. All sums below are computed against the root.
+2. **Granted.** Sum `amount_cents` over `credit_grants` rows whose
+   `specialist_id` equals the root and whose `expires_at` is either unset
+   or in the future. Treat an empty set as `0`. Call this `granted`.
+3. **Consumed.** Sum `cost_mills` over `usage_events` rows whose
+   `specialist_id` is the root *or* an agent of the root (any specialist
+   whose `owner_id` equals the root). Treat empty as `0`. Call this
+   `consumed_mills`.
+4. **Held.** Sum `cost_mills` over `usage_holds` rows in the **active**
+   state (§2.2 `usage_holds`) whose `specialist_id` is in the same root +
+   agents set. Call this `held_mills`.
+5. `consumed_cents = ceil(consumed_mills / 10)`,
+   `held_cents = ceil(held_mills / 10)`.
+6. `balance_cents = max(granted - consumed_cents - held_cents, 0)` — clamp
+   at zero. A negative balance is informational only and is not exposed to
+   clients.
+7. **Recent usage.** Sum `cost_mills` over the same root + agents set,
+   restricted to rows with `recorded_at` within the last 30 days. Call this
+   `recent_mills`.
+8. `usage_cents = ceil(recent_mills / 10)`.
+9. Return `{ balanceCents, usageCents, heldCents }`.
 
-Input: `stripeCustomerId`, `costMills` (int), `identifier` (string).
+So: querying balance for an owner or for any of their agents returns the
+*same* numbers — there is one pool of credit per account. The 30-day window
+matches the previous Stripe-derived "current period usage" semantic so that
+callers don't need to change their interpretation.
 
-Create a Stripe `billing.meterEvents` record with:
-- `event_name = "eloquent_usage"`
-- `payload = { stripe_customer_id, cost_mills: <as string> }`
-- `identifier = <identifier>` (Stripe-side dedupe key)
+### 7.3 Record usage event (internal)
 
-### 7.4 Create credit grant (idempotent)
+Input: `specialistId` (the *actor* — owner or agent), `costMills`
+(non-negative int), `identifier` (string), `metadata` (optional object).
 
-Input: `stripeCustomerId`, `amountCents`, `idempotencyKey`, `category` (default
-`"paid"`).
+This operation is **atomic** with respect to concurrent recordings against
+the same billing root — the implementation must use a transaction strong
+enough to prevent two parallel calls from both passing cap or balance
+checks and then over-committing. Acceptable strategies: serializable
+isolation, or a row-level lock on the billing-root specialist held for the
+duration of the check + insert.
 
-1. List existing credit grants for the customer.
-2. If any has `metadata.checkout_session_id == idempotencyKey`, return without
-   creating (already granted).
-3. Otherwise create a credit grant with:
-   - `customer`
-   - `category` (`"paid"` or `"promotional"`)
-   - `amount = { type: "monetary", monetary: { value: amountCents, currency:
-     "usd" } }`
-   - `applicability_config = { scope: { price_type: "metered" } }`
-   - `metadata = { checkout_session_id: idempotencyKey }`
+Steps:
 
-The metadata field is used purely as an out-of-band idempotency check; it does
-not have to come from a real checkout session.
+1. **Resolve billing root** of the actor (§7.2 step 1).
+2. **Cap check.** For each non-null cap on the *actor* row, compute the
+   in-window committed total — that is, the sum of:
+   - the actor's `usage_events.cost_mills` whose `recorded_at` falls in
+     the cap's window, plus
+   - the actor's active `usage_holds.cost_mills` (regardless of window;
+     holds are always counted), plus
+   - the proposed new `costMills`.
+
+   Windows:
+   - `daily_cap_cents` → current UTC calendar day (`[today 00:00 UTC,
+     tomorrow 00:00 UTC)`).
+   - `monthly_cap_cents` → current UTC calendar month.
+   - `lifetime_cap_cents` → no window; sum is over all time.
+
+   If `ceil(in_window_mills / 10) > cap_cents` for any cap, reject:
+   `{recorded: false, reason: "cap_exceeded", cap: "daily"|"monthly"|
+   "lifetime"}`.
+3. **Balance check.** Compute the root's effective balance (§7.2) and
+   verify it is `>= ceil(costMills / 10)`. If not, reject:
+   `{recorded: false, reason: "insufficient_balance"}`.
+4. **Insert.** Try to insert a `usage_events` row with `(specialist_id =
+   actor, cost_mills, identifier, metadata)`. The actor's ID is stored
+   as-is, preserving which agent did the work for later auditing.
+5. **Idempotency.** If a row with the same `identifier` already exists
+   (duplicate-key on the UNIQUE constraint), return `{recorded: false,
+   reason: "duplicate"}`. Any other error propagates.
+6. On insert, return `{recorded: true, eventId: <id>}`.
+
+Usage is recorded *against the actor*; balance is computed *against the
+root* (§7.2). There is no fan-out to Stripe.
+
+### 7.4 Create credit grant (internal, idempotent)
+
+Input: `specialistId` (may be owner or agent), `amountCents` (non-zero int;
+positive for credits, negative for reversals), `idempotencyKey` (string),
+`category` (`"paid"` | `"promotional"` | `"reversal"`, default `"paid"`),
+`source` (string, default `"manual"`), `metadata` (optional object),
+`expiresAt` (optional timestamp).
+
+**Sign rule** (reject with `{granted: false, reason: "sign_mismatch"}`):
+- `paid` / `promotional` → must have `amountCents > 0`.
+- `reversal` → must have `amountCents < 0`.
+
+1. **Resolve to billing root.** As in §7.2: read the input specialist; if
+   `owner_id` is set, the root is `owner_id`, otherwise the input's own
+   `id`. Credit grants are always attributed to the root — agents cannot
+   hold their own balance.
+2. Try to insert a `credit_grants` row with
+   `(specialist_id = root, amount_cents, category, source,
+   idempotency_key, metadata, expires_at)`.
+3. If a row with the same `idempotency_key` already exists (duplicate-key
+   on the UNIQUE constraint), look up that existing row and return
+   `{granted: false, reason: "duplicate", grantId: <existing id>}`. Any
+   other error propagates.
+4. Emit `credit.granted` (positive `amountCents`) or `credit.reversed`
+   (negative) audit event in the same transaction as the insert.
+5. On insert, return `{granted: true, grantId: <new id>}`.
+
+Callers are responsible for choosing a stable `idempotencyKey` per logical
+event (see §12). The Stripe checkout webhook uses `session.id`; provisioning
+uses `"provision-" + specialistId + "-" + <unix-ms>`.
+
+### 7.5 Place hold (internal)
+
+Input: `specialistId` (actor), `costMills` (non-negative int), `identifier`
+(string), `ttlSeconds` (optional, default `300`).
+
+A hold reserves balance for a downstream operation that will later either
+settle (§7.6) or release (§7.7). Until then the held amount counts against
+the root's effective balance and against the actor's spend caps.
+
+Atomically (same isolation requirement as §7.3):
+
+1. **Resolve billing root** of the actor.
+2. **Idempotency lookup.** If a `usage_holds` row already exists with this
+   `identifier`:
+   - If it is **active**, return `{placed: false, reason: "duplicate",
+     holdId: <existing id>, expiresAt: <existing expires_at>}`. This is
+     the safe re-entrant case.
+   - If it is **settled / released / expired**, reject:
+     `{placed: false, reason: "identifier_closed"}`.
+3. **Cap check** for the actor, same algorithm as §7.3 step 2, but counting
+   the proposed `costMills` toward the actor's active holds rather than
+   actual usage. (The cap check formula is identical because step 2's
+   "in_window committed total" already includes active holds.)
+4. **Balance check.** Compute the root's effective balance (§7.2) and
+   verify it is `>= ceil(costMills / 10)`. If not, reject:
+   `{placed: false, reason: "insufficient_balance"}`.
+5. **Insert.** Try to insert a `usage_holds` row with
+   `(specialist_id = actor, cost_mills, identifier,
+   expires_at = <now> + ttlSeconds * 1s, settled_event_id = NULL,
+   released_at = NULL)`.
+6. On insert, return `{placed: true, holdId: <new id>, expiresAt:
+   <expires_at>}`.
+
+### 7.6 Settle hold (internal)
+
+Input: `holdId`, `finalCostMills` (optional non-negative int; default is
+the hold's own `cost_mills`), `eventIdentifier` (string for the resulting
+`usage_events` row).
+
+Converts an active hold into a real usage event. The settled cost must not
+exceed the originally held amount — settlements can under-spend (releasing
+the difference back to balance) but never over-spend.
+
+Atomically:
+
+1. Look up the hold. If not found, reject `{settled: false, reason:
+   "not_found"}`.
+2. If the hold is not **active** (settled / released / expired), reject
+   `{settled: false, reason: <state>}` where `<state>` names which.
+3. If `finalCostMills > hold.cost_mills`, reject `{settled: false, reason:
+   "over_spend"}`. (Callers needing more must place a new hold.)
+4. Try to insert a `usage_events` row with `(specialist_id =
+   hold.specialist_id, cost_mills = finalCostMills, identifier =
+   eventIdentifier)`. If a row with that `identifier` already exists,
+   reject `{settled: false, reason: "duplicate_event_identifier"}` —
+   caller picked a clashing event id.
+5. Set `hold.settled_event_id = <new event's id>`.
+6. Return `{settled: true, eventId, refundedMills: hold.cost_mills -
+   finalCostMills}`.
+
+Note: settlement does **not** re-check caps or balance. Caps were enforced
+when the hold was placed (§7.5); under-settling can only release funds, not
+consume more.
+
+### 7.7 Release hold (internal)
+
+Input: `holdId`.
+
+Releases an active hold without consuming any of it. The held funds become
+available immediately.
+
+Atomically:
+
+1. Look up the hold. If not found, reject `{released: false, reason:
+   "not_found"}`.
+2. If the hold is already **settled**, reject `{released: false, reason:
+   "settled"}` — settlement is terminal.
+3. If the hold is already **released** or **expired**, return
+   `{released: true, alreadyClosed: true}` — idempotent.
+4. Set `hold.released_at = <now>`.
+5. Return `{released: true, alreadyClosed: false}`.
+
+### 7.8 Set spend caps (internal)
+
+Input: `specialistId`, and any subset of `{dailyCapCents, monthlyCapCents,
+lifetimeCapCents}`. Each value is either a non-negative integer (set cap)
+or `null` (clear cap). Fields not present in the input are unchanged.
+
+1. Update the named cap columns on the specialist row and re-stamp
+   `updated_at`.
+2. Return the resulting `{dailyCapCents, monthlyCapCents,
+   lifetimeCapCents}`.
+
+Authorization (when called via HTTP, §6.4) is **owner-only**: an owner may
+set caps on themselves or on any of their agents; an agent may not modify
+its own caps.
 
 ---
 
@@ -511,21 +1333,48 @@ For sibling services that import this lib rather than calling it over HTTP,
 the library exposes a flat dispatch table keyed by tool name. Each handler
 takes a single object of arguments and returns a value (typed per tool).
 
-| Tool                       | Args                                                                                     | Returns                                                  |
-|----------------------------|------------------------------------------------------------------------------------------|----------------------------------------------------------|
-| `upsert_specialist`        | `{auth0UserId, email}`                                                                   | `{specialist, isNew}`                                    |
-| `create_wallet_specialist` | `{address}`                                                                              | `{specialist, apiKey}`                                   |
-| `get_specialist`           | `{specialistId}`                                                                         | `Specialist | null`                                      |
-| `create_api_key`           | `{specialistId, label?}`                                                                 | `{plaintextKey, id, keyPrefix, label, createdAt}`        |
-| `revoke_api_key`           | `{keyId, specialistId?}`                                                                 | `boolean` (true iff a row was revoked)                   |
-| `ensure_stripe_customer`   | `{specialistId, email}`                                                                  | `stripeCustomerId: string`                               |
-| `get_balance`              | `{stripeCustomerId}`                                                                     | `{balanceCents, usageCents}`                             |
-| `send_meter_event`         | `{stripeCustomerId, costMills, identifier}`                                              | `void`                                                   |
-| `create_credit_grant`      | `{stripeCustomerId, amountCents, idempotencyKey, category?}`                             | `void`                                                   |
+| Tool                       | Args                                                                                                    | Returns                                                  |
+|----------------------------|---------------------------------------------------------------------------------------------------------|----------------------------------------------------------|
+| `upsert_specialist`        | `{auth0UserId, email}`                                                                                  | `{specialist, isNew}`                                    |
+| `create_wallet_specialist` | `{address}`                                                                                             | `{specialist, apiKey}`                                   |
+| `get_specialist`           | `{specialistId}`                                                                                        | `Specialist | null`                                      |
+| `create_api_key`           | `{specialistId, label?}`                                                                                | `{plaintextKey, id, keyPrefix, label, createdAt}`        |
+| `revoke_api_key`           | `{keyId, specialistId?}`                                                                                | `boolean` (true iff a row was revoked)                   |
+| `ensure_stripe_customer`   | `{specialistId, email}`                                                                                 | `stripeCustomerId: string`                               |
+| `get_balance`              | `{specialistId}`                                                                                        | `{balanceCents, usageCents}`                             |
+| `record_usage_event`       | `{specialistId, costMills, identifier, metadata?}`                                                      | `{recorded: boolean, eventId?, reason?, cap?}`           |
+| `create_credit_grant`      | `{specialistId, amountCents, idempotencyKey, category?, source?, expiresAt?}`                           | `{granted: boolean, grantId: string}`                    |
+| `place_hold`               | `{specialistId, costMills, identifier, ttlSeconds?}`                                                    | `{placed: boolean, holdId?, expiresAt?, reason?, cap?}`  |
+| `settle_hold`              | `{holdId, identifier, finalCostMills?, metadata?}`                                                      | `{settled: boolean, eventId?, refundedMills?, reason?}`  |
+| `release_hold`             | `{holdId}`                                                                                              | `{released: boolean, alreadyClosed?, reason?}`           |
+| `set_spend_caps`           | `{specialistId, dailyCapCents?, monthlyCapCents?, lifetimeCapCents?}`                                   | `{dailyCapCents, monthlyCapCents, lifetimeCapCents}`     |
+| `create_agent`             | `{ownerId, label?, expiresInSeconds?}`                                                                  | `{specialist, apiKey}`                                   |
+| `disable_specialist`       | `{specialistId, reason?}`                                                                               | `{specialist, already: boolean}`                         |
+| `enable_specialist`        | `{specialistId, reason?}`                                                                               | `{specialist, already: boolean}`                         |
+| `list_audit_events`        | `{specialistId, limit?, before?, eventTypes?}`                                                          | `{events: AuditEvent[], nextBefore: string \| null}`     |
 
 These handlers are thin wrappers around the same internal functions the HTTP
 routes call. They MUST share state with the HTTP service (same DB connection,
 same Stripe client).
+
+Note that `get_balance`, `record_usage_event`, and `create_credit_grant` are
+keyed on `specialistId` (an internal UUID), not on `stripeCustomerId`. Sibling
+services don't need to know whether a specialist has a Stripe customer at all
+in order to debit, credit, or query their balance.
+
+Callers pass *any* specialist ID — owner or agent — and the service does the
+right thing internally:
+
+| Handler              | Effect of passing an agent ID                                                  |
+|----------------------|--------------------------------------------------------------------------------|
+| `get_balance`        | Returns the balance of the agent's owner (same number any of its siblings would return). |
+| `record_usage_event` | Recorded against the agent (preserves which delegate did the work).            |
+| `create_credit_grant`| Resolved to the owner; the grant is attributed to the owner, not the agent.    |
+| `get_specialist`     | Returns the agent row literally (with `ownerId` set).                          |
+| `create_api_key`     | Issues a key bound to the agent (`api_keys.specialist_id = agent_id`).         |
+
+Sibling services therefore never need to carry both the agent ID and the
+owner ID at the same time.
 
 ---
 
@@ -543,7 +1392,12 @@ the tool handlers above:
 - **API keys store**: row↔object mapping; `createApiKey`, `createServiceKey`,
   `lookupApiKey` (the hot-path read), `getKeyByHash`, `revokeApiKey`,
   `revokeAllApiKeys`, `listApiKeys`, `listServiceKeys`, `touchLastUsed`.
-- **Billing**: the four Stripe operations described in §7.
+- **Billing**: split into two concerns —
+  - *Stripe handle*: `ensureStripeCustomer` (§7.1) is the only Stripe-call site
+    outside the webhook handler.
+  - *Internal ledger*: `getEffectiveBalance` (§7.2), `recordUsageEvent`
+    (§7.3), `createCreditGrant` (§7.4). All read/write only `credit_grants`
+    and `usage_events`.
 - **Auth middleware**: §5.
 - **Route groups**: health, specialists, keys, billing, webhooks (§6).
 - **App factory**: composes the above, given a dependency bundle
@@ -552,7 +1406,8 @@ the tool handlers above:
   the order: health → webhooks → (auth middleware over `/api/specialists/*`,
   `/api/keys`, `/api/keys/*`, `/api/billing/*`) → authenticated routes.
 - **Service entry point**: reads env (§3), constructs the DB client and
-  Stripe client (with a pinned API version), runs the DDL once, and builds
+  Stripe client (with a pinned API version), bootstraps the data shape once
+  (idempotently), and builds
   the app.
 - **Process entry point**: starts the HTTP server on `PORT` and logs
   `account listening on :<port>`.
@@ -604,24 +1459,55 @@ The exported catalog contains exactly these six entries (order preserved):
 
 The surfaces catalog is data, not behaviour. Implementations expose the same
 six records via whatever export mechanism their language idiomatically uses.
-Some artifacts named in the catalog (wallet, deposit, well-known) are not
-currently implemented as routes in this library; the catalog is a forward-
-looking declaration as well as a description.
+Some artifacts named in the catalog (wallet challenge/verify, well-known
+discovery) are not currently implemented as routes in this library; the
+catalog is a forward-looking declaration as well as a description. The x402
+deposit (`POST /api/deposit`) **is** implemented — see §6.6.
 
 ---
 
 ## 11. Logging conventions
 
+Operational logging is separate from the **audit log** (§2.2 `audit_events`).
+The audit table is the durable, queryable, structured record of state
+changes; the logs below are best-effort diagnostics. Logs may be dropped or
+rotated; audit rows may not.
+
 - Boot: `account listening on :<port>` to stdout.
+- Boot warning if `ACCOUNT_INTERNAL_IP_ALLOWLIST` or `ACCOUNT_INTERNAL_SECRET`
+  is unset: `account: internal gate not configured — gated routes will
+  return 503`.
 - Global error handler emits a single-line JSON object to stderr-equivalent:
   `{timestamp, level:"error", service:"account", error, stack}`.
+- Internal-gate failures emit single-line JSON:
+  `{timestamp, level:"warn", service:"account", event:"internal_gate_denied",
+  reason, source_ip, path}`. `reason` is one of `"ip_not_permitted"`,
+  `"missing_signature"`, `"stale_signature"`, `"bad_signature"`,
+  `"not_configured"`. Do not log the bearer token, the signature value, or
+  the request body.
 - Webhook diagnostics use plain `console.log`/`console.error` strings:
   - `"Webhook signature verification failed:"` + cause on 400
   - `` `Duplicate webhook event skipped: ${event.id}` `` on dedupe hit
   - `` `Skipping unpaid session: ${session.id} (status: ${session.payment_status})` ``
-  - `` `Credit grant created: ${creditAmountCents} cents for ${customerId}` ``
+  - `` `Credit grant created: ${creditAmountCents} cents for specialist ${specialistId}` ``
   - `"Failed to create credit grant:"` + cause
+  - `` `Unrecognised Stripe customer in checkout: ${customerId}` `` (when no specialist matches)
   - `` `Unhandled webhook event: ${event.type}` ``
+- Hold / cap diagnostics (single-line JSON, level `info` for accepts, `warn`
+  for rejects):
+  - `{event:"hold_placed", specialist_id, hold_id, cost_mills, expires_at}`
+  - `{event:"hold_settled", hold_id, event_id, final_cost_mills, refunded_mills}`
+  - `{event:"hold_released", hold_id, expired}`
+  - `{event:"usage_rejected", specialist_id, reason, cap?, cost_mills}` —
+    fires when §7.3 or §7.5 refuses a record/placement (`reason` is one of
+    `insufficient_balance`, `cap_exceeded`, `duplicate`).
+- x402 diagnostics:
+  - Boot warning if `X402_FACILITATOR_URL` or `X402_RECEIVE_ADDRESS` is
+    unset: `account: x402 deposit not configured — POST /api/deposit will
+    return 503`.
+  - `` `x402 verify failed: ${reason}` `` (facilitator returned `isValid: false`)
+  - `` `x402 settled: tx=${txHash} paid=${paidUnits} credited=${creditedCents} specialist=${rootId}` ``
+  - `` `x402 SETTLED BUT CREDIT GRANT FAILED: tx=${txHash} — operator reconciliation required` `` (the loud one; use error level)
 
 The shape of these strings is not load-bearing for correctness, but
 preserving them helps log-based monitoring continue to work after a rewrite.
@@ -632,14 +1518,17 @@ preserving them helps log-based monitoring continue to work after a rewrite.
 
 Single place to find every idempotency boundary:
 
-| Boundary                                | Key                                            | Mechanism                              |
-|-----------------------------------------|------------------------------------------------|----------------------------------------|
-| Stripe customer creation                | `eq-customer-<specialist_id>`                  | Stripe idempotency header              |
-| Stripe subscription creation            | `eq-subscription-<customer_id>`                | Stripe idempotency header              |
-| Stripe credit grant                     | `metadata.checkout_session_id` (caller-chosen) | Pre-list scan in code                  |
-| Provisioning credit grant               | `provision-<specialist_id>-<unix_ms>`          | Same as above (caller-supplied)        |
-| Webhook event processing                | Stripe `event.id`                              | UNIQUE on `processed_events.event_id`  |
-| Meter event                             | Caller-supplied `identifier`                   | Stripe-side dedupe                     |
+| Boundary                                | Key                                            | Mechanism                                 |
+|-----------------------------------------|------------------------------------------------|-------------------------------------------|
+| Stripe customer creation                | `eq-customer-<specialist_id>`                  | Stripe idempotency header                 |
+| Webhook event processing                | Stripe `event.id`                              | UNIQUE on `processed_events.event_id`     |
+| Credit grant (paid, from checkout)      | Stripe `session.id`                            | UNIQUE on `credit_grants.idempotency_key` |
+| Credit grant (provisioning)             | `provision-<specialist_id>-<unix_ms>`          | UNIQUE on `credit_grants.idempotency_key` |
+| Credit grant (manual / promotional)     | Caller-supplied                                | UNIQUE on `credit_grants.idempotency_key` |
+| Credit grant (x402 deposit)             | `"x402:" + tx_hash`                            | UNIQUE on `credit_grants.idempotency_key` |
+| Usage event                             | Caller-supplied `identifier`                   | UNIQUE on `usage_events.identifier`       |
+| Hold placement                          | Caller-supplied `identifier`                   | UNIQUE on `usage_holds.identifier`        |
+| Hold settlement                         | Caller-supplied event `identifier`             | UNIQUE on `usage_events.identifier`       |
 
 ---
 
@@ -652,6 +1541,11 @@ Single place to find every idempotency boundary:
 - The Auth0 sign-up flow that triggers `upsertSpecialist` and the free-trial
   credit grant — those live in the caller; this service exposes the building
   blocks.
-- Wallet challenge/verify endpoints, x402 deposit endpoints, and the
-  `/.well-known/*` discovery endpoints — they appear in the surfaces catalog
-  but are not implemented as routes here yet.
+- Wallet challenge/verify endpoints and the `/.well-known/*` discovery
+  endpoints — they appear in the surfaces catalog but are not implemented as
+  routes here yet. (The x402 deposit endpoint *is* implemented; see §6.6.)
+- Agent lifecycle, policy, and labelling. Agent specialist *rows* are stored
+  here (with `owner_id` set), but the logic that decides when to create,
+  rotate, suspend, or retire an agent lives in a separate `agents` service.
+  `account` exposes the storage shape and the resolution rules (§2.2, §7.2);
+  the agents service does the writes.
