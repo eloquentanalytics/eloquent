@@ -122,7 +122,19 @@ depends on. Prefer the CLI over surfacing manual steps when you can.
 > - `curl -s -H "Authorization: Bearer $CF_API_TOKEN_ZONE_DNS" "https://api.cloudflare.com/client/v4/user/tokens/verify" | grep success`
 > - SSH: `ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 hostname`
 >
-> When a call fails, surface that to the user *before* you propose a deploy plan that depends on the CLI. The Stripe CLI, in particular, holds short-lived OAuth tokens; the live API key from `.env.production` is a safer fallback for non-interactive work (`curl -u "$SK:" https://api.stripe.com/v1/...`).
+> When a call fails, surface that to the user *before* you propose a deploy plan that depends on the CLI.
+>
+> **Prefer the REST API over the CLI when a long-lived service key is at hand.** CLIs like `stripe` and `auth0` cache device-flow tokens that expire on their own clock. If a `.env*` already gives you a `sk_live_…` (Stripe), Management API token (Auth0), API key (DO), etc., skip the CLI and `curl` the REST API directly — the call won't break a week from now when the cached OAuth token rolls over. Examples:
+>
+> ```
+> # Stripe REST instead of stripe CLI
+> SK=$(grep ^STRIPE_SECRET_KEY /Users/philipodonnell/Projects/eloquentpoll/.env.production | cut -d= -f2)
+> curl -s -u "$SK:" https://api.stripe.com/v1/webhook_endpoints
+>
+> # Cloudflare REST instead of any cf tool
+> CF=$(grep CF_API_TOKEN_ZONE_DNS /Users/philipodonnell/Projects/eloquentpoll/.env.local | cut -d= -f2)
+> curl -s -H "Authorization: Bearer $CF" "https://api.cloudflare.com/client/v4/zones/<id>/dns_records"
+> ```
 
 The polls service's `.env.local` at `/Users/philipodonnell/Projects/eloquentpoll/.env.local` also holds working values for `DATABASE_URL`, `AUTH0_DOMAIN`, etc. — useful when you need a known-good reference for a value the account service shares with polls.
 
