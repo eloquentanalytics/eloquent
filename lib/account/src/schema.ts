@@ -92,6 +92,24 @@ export async function ensureSchema(sql: postgres.Sql): Promise<void> {
     ON usage_events(specialist_id, recorded_at DESC)
   `;
 
+  // usage_holds — pre-authorization reservations against a balance (SPEC §2.2)
+  await sql`
+    CREATE TABLE IF NOT EXISTS usage_holds (
+      id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      specialist_id     uuid NOT NULL REFERENCES specialists(id),
+      cost_mills        bigint NOT NULL CHECK (cost_mills >= 0),
+      identifier        text UNIQUE NOT NULL,
+      created_at        timestamptz NOT NULL DEFAULT now(),
+      expires_at        timestamptz NOT NULL,
+      settled_event_id  uuid REFERENCES usage_events(id),
+      released_at       timestamptz
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS usage_holds_specialist_expires_idx
+    ON usage_holds(specialist_id, expires_at)
+  `;
+
   // audit_events — append-only forensic log
   await sql`
     CREATE TABLE IF NOT EXISTS audit_events (
