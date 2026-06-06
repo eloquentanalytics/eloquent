@@ -100,6 +100,47 @@ CI does not run this — it requires a real human sign-in once. Use the **vitest
 
 Full docs: `lib/account/scripts/README.md`.
 
+## Infra CLIs you can use
+
+This machine is auth'd into the production-facing CLIs the eloquent stack
+depends on. Prefer the CLI over surfacing manual steps when you can.
+
+| CLI | What | Auth |
+|---|---|---|
+| `doctl` | DigitalOcean (droplets, managed Postgres) | `DIGITALOCEAN_ACCESS_TOKEN` in `.env.local` at the repo root. Set inline: `DIGITALOCEAN_ACCESS_TOKEN=$(grep DIGITALOCEAN_ACCESS_TOKEN .env.local | cut -d= -f2) doctl databases list` |
+| `auth0` | Auth0 tenant + applications | `auth0 tenants list` shows the active tenant (`dev-ymbupn5ncfbvxu3j.us.auth0.com`, served as the custom domain `auth.eloquentanalytics.com`). Use `--no-input --json` everywhere — interactive mode hangs in this harness |
+| `stripe` | Stripe (webhooks, products, events) | `stripe config --list` shows the active account (`acct_1SMhZOF3rZgZ4Ssj`, live mode). Use `--api-key` if you need a different mode |
+| `gh` | GitHub | already configured for the `eloquentanalytics/eloquentmonorepo` repo |
+| Cloudflare API | DNS edits on `eloquentanalytics.com` (zone id `c908fb3e1faf7b4396e783646a17f3ec`) | No `cf` CLI — use `curl -H "Authorization: Bearer $CF_API_TOKEN_ZONE_DNS" https://api.cloudflare.com/client/v4/zones/<zone-id>/dns_records`. Token lives at `/Users/philipodonnell/Projects/eloquentpoll/.env.local` under `CF_API_TOKEN_ZONE_DNS=cfut_…` (scoped to both `eloquentpolls.com` and `eloquentanalytics.com`) |
+| SSH to Droplet | Production host (`161.35.130.140`) | `ssh -i ~/.ssh/eloquent_do root@161.35.130.140` — the **default** agent key is rejected; use this private key explicitly |
+
+The polls service's `.env.local` at `/Users/philipodonnell/Projects/eloquentpoll/.env.local` also holds working values for `DATABASE_URL`, `AUTH0_DOMAIN`, etc. — useful when you need a known-good reference for a value the account service shares with polls.
+
+Common non-interactive patterns:
+
+```
+# List Auth0 apps (always pipe through grep — the JSON output has a header line)
+auth0 apps list --no-input --json | tail -n +2
+
+# Auth0 patch a field the CLI doesn't expose directly
+auth0 api patch "clients/<client-id>" --data '{"is_first_party": true}'
+
+# Create DO Postgres user
+DIGITALOCEAN_ACCESS_TOKEN=$(grep DIGITALOCEAN_ACCESS_TOKEN .env.local | cut -d= -f2) \
+  doctl databases user create <db-id> <username>
+
+# Create Stripe webhook endpoint
+stripe webhook_endpoints create \
+  --url https://account.eloquentanalytics.com/api/webhooks/stripe \
+  --enabled-events checkout.session.completed
+
+# Cloudflare DNS A record
+CF=cfut_…
+curl -X POST -H "Authorization: Bearer $CF" -H "Content-Type: application/json" \
+  "https://api.cloudflare.com/client/v4/zones/<zone-id>/dns_records" \
+  --data '{"type":"A","name":"sub","content":"1.2.3.4","ttl":300,"proxied":false}'
+```
+
 ## Auth0 management via CLI
 
 Auth0 CLI is logged into the `dev-ymbupn5ncfbvxu3j.us.auth0.com` tenant, which serves `auth.eloquentanalytics.com` as its custom domain — so both polls and account run against the **same** tenant. Each service has its own application:
