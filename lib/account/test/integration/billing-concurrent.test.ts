@@ -92,25 +92,6 @@ beforeAll(async () => {
 
   try {
     await ensureSchema(testSql);
-    // `ensureSchema` doesn't create `usage_holds` yet (that table is
-    // referenced by billing.ts but its DDL lives only in the production
-    // migration). `getEffectiveBalance` swallows the 42P01 when reading
-    // it, but inside a `BEGIN` the failed query still aborts the txn —
-    // which then poisons the INSERT we're trying to test. So we create
-    // the table here per SPEC §2.2 `usage_holds` so the path can be
-    // exercised cleanly.
-    await testSql.unsafe(`
-      CREATE TABLE IF NOT EXISTS usage_holds (
-        id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        specialist_id   uuid NOT NULL REFERENCES specialists(id),
-        cost_mills      bigint NOT NULL CHECK (cost_mills >= 0),
-        identifier      text UNIQUE NOT NULL,
-        created_at      timestamptz NOT NULL DEFAULT now(),
-        expires_at      timestamptz NOT NULL,
-        settled_event_id uuid REFERENCES usage_events(id),
-        released_at     timestamptz
-      )
-    `);
   } catch (err) {
     skipReason = `ensureSchema failed: ${(err as Error).message}`;
     await testSql.end({ timeout: 1 });
