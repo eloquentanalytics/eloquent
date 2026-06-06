@@ -687,7 +687,8 @@ Response: `201 {"specialist": <Specialist>, "api_key": <plaintext>,
 
 `POST /api/specialists/:id/disable` — gating depends on target:
 - If `:id` is an agent (`owner_id IS NOT NULL`): **owner only** — the
-  caller must be the agent's owner. An agent cannot disable itself.
+  caller's resolved `specialistId` must equal the agent target's
+  `owner_id`. An agent cannot disable itself.
 - If `:id` is an owner (`owner_id IS NULL`): **internal gate (§5.4)
   only** — owners cannot self-disable via this route; an operator path
   must drive it.
@@ -703,7 +704,8 @@ Response: `200 {"specialist": <Specialist>, "already": <bool>}`.
 ---
 
 `POST /api/specialists/:id/enable` — gating mirrors `disable`:
-- Agent target: **owner only**.
+- Agent target: **owner only** — caller's `specialistId` must equal the
+  target's `owner_id`.
 - Owner target: **internal gate only** (a disabled owner can't authenticate
   to re-enable itself).
 
@@ -1666,6 +1668,31 @@ sign-in lands a row in `account.specialists` with `auth0_sub` populated. The
 session cookie carries only the specialist id and minimal claims; sensitive
 state lives server-side.
 
+**OAuth cookies (CSRF + post-callback bounce-back)**:
+
+- `oauth_state` — `nanoid()` value generated at `/api/auth/login` time and
+  sent as the `state` query param to Auth0. The callback rejects with 403
+  if either side is missing or mismatched. Cookie attributes:
+  `Path=/; HttpOnly; SameSite=Lax; Max-Age=600` (plus `; Secure` in prod).
+- `oauth_return_to` — set only when the `?returnTo=` query value passes
+  the **`isRelativePath`** guard (starts with `/`, no `//`, no scheme,
+  hostname must resolve to `localhost` after `new URL(path,
+  "http://localhost")`). Invalid values are silently dropped; the
+  callback falls back to `/app/`. Same cookie attributes as above.
+- Both cookies are cleared on the callback (Max-Age=0) regardless of
+  outcome.
+
+Every `Set-Cookie` write in the callback **must** use `{ append: true }`
+on Hono's `c.header()` — the default behavior replaces prior values, so
+the last write silently drops the session cookie and the browser ends
+up in an infinite redirect loop. The login, callback, logout, and dev
+helpers all share this contract.
+
+**Session cookie (`eq_account_session`)**: sealed via `iron-webcrypto`
+using `AUTH0_SECRET` (≥32 bytes). Payload: `{specialistId, auth0UserId,
+email, name?, picture?}`. Lifetime: 7 days. Attributes:
+`Path=/; HttpOnly; SameSite=Lax; Max-Age=604800` (+ `; Secure` in prod).
+
 **Session vs bearer in browsers**: human and agent shells, once loaded, call
 `/api/*` either with the session cookie (`credentials: "include"`) when the
 user authenticated via OAuth, or with the `Authorization: Bearer eqk-…` header
@@ -1690,9 +1717,14 @@ two paths are independent; the API treats either as a valid principal.
 - `AUTH0_DOMAIN` — the Auth0 tenant (e.g. `eloquent.us.auth0.com`).
 - `AUTH0_CLIENT_ID` — the Auth0 application's client id.
 - `AUTH0_CLIENT_SECRET` — the Auth0 application's client secret.
-- `AUTH0_SECRET` — the secret used to seal the session cookie.
-- `APP_BASE_URL` — the canonical base URL of this account deployment, used to
-  build the OAuth `redirect_uri` and post-login return targets.
+- `AUTH0_SECRET` — the secret used to seal the session cookie. Must be at
+  least 32 bytes (iron-webcrypto rejects shorter passwords).
+- `APP_BASE_URL` — the canonical base URL of this account deployment, used
+  to build the OAuth `redirect_uri` and post-login return targets. The
+  service falls back to the legacy `PUBLIC_URL` and `ACCOUNT_BASE_URL`
+  env names if `APP_BASE_URL` is absent, in that order, so deployments
+  predating this rename continue to boot. New deployments should set
+  `APP_BASE_URL` directly.
 
 The detailed shape of the login, callback, logout, and `me` endpoints, and the
 client-side handling of session vs bearer, are specified in `./web-agent.md`
