@@ -5,6 +5,7 @@ You are operating within a constrained context window and strict system prompts.
 ## Operational skills (repo-specific)
 
 - **Deploy to DigitalOcean** (push to `main`, then SSH to the Droplet and run `docker compose pull && docker compose up -d`, bump `package.json` version, poll `/api/health`): follow **`.claude/skills/deploy-production.md`**. That skill embeds the deploy success criteria from `dev/PRODUCTION_COMPLETE_SUCCESS_CRITERIA.md` (browser verification, Auth0, Stripe, polls, DB, screenshots). Cursor copy: `.cursor/skills/deploy-production/SKILL.md` — keep both aligned if the workflow changes.
+- Local issue tracking is available through Taskwarrior. Use `task add "..."`, `task list`, and `task <id> done` for lightweight agent-visible issues on this machine. Taskwarrior is already configured with data in `~/.task`.
 
 ## Pre-Work
 

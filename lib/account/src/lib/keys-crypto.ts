@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
 const KEY_PREFIX = "eqk-";
-const LEGACY_PREFIX = "ep_k_";
 
 /** Generate a new API key: "eqk-" + 32 random bytes as base64url. */
 export function generateKey(): string {
@@ -13,9 +12,9 @@ export function hashKey(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-/** True if token starts with "eqk-" or legacy "ep_k_". */
+/** True if token starts with "eqk-". */
 export function hasKeyPrefix(token: string): boolean {
-  return token.startsWith(KEY_PREFIX) || token.startsWith(LEGACY_PREFIX);
+  return token.startsWith(KEY_PREFIX);
 }
 
 /** First 8 characters of a key, for display. */

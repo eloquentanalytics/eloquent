@@ -24,16 +24,26 @@ function optional(name: string, defaultValue = ""): string {
 export const config = {
   DATABASE_URL: required("DATABASE_URL"),
 
-  // Stripe
+  // Stripe — used only for the card-charging Checkout flow + webhook intake.
   STRIPE_SECRET_KEY: required("STRIPE_SECRET_KEY"),
   STRIPE_WEBHOOK_SECRET: required("STRIPE_WEBHOOK_SECRET"),
-  STRIPE_METER_ID: optional("STRIPE_METER_ID"),
-  STRIPE_PRICE_ID: optional("STRIPE_PRICE_ID"),
   SERVICE_FEE_RATE: parseFloat(optional("SERVICE_FEE_RATE", "0.10")),
 
-  // Environment
-  NODE_ENV: optional("NODE_ENV", "development"),
+  // Internal-call gate (§5.4). Unset → gated routes fail closed with 503.
+  ACCOUNT_INTERNAL_IP_ALLOWLIST: optional("ACCOUNT_INTERNAL_IP_ALLOWLIST"),
+  ACCOUNT_INTERNAL_SECRET: optional("ACCOUNT_INTERNAL_SECRET"),
+  INTERNAL_CLOCK_SKEW_SECONDS: parseInt(optional("INTERNAL_CLOCK_SKEW_SECONDS", "300"), 10),
+  INTERNAL_TRUST_PROXY: optional("INTERNAL_TRUST_PROXY", "false") === "true",
 
-  // Server
+  // x402 deposit (§6.6). In dev, fall back to the public facilitator.
+  X402_FACILITATOR_URL: optional(
+    "X402_FACILITATOR_URL",
+    process.env.NODE_ENV === "production" ? "" : "https://x402.org/facilitator",
+  ),
+  X402_RECEIVE_ADDRESS: optional("X402_RECEIVE_ADDRESS"),
+  X402_NETWORK: optional("X402_NETWORK", "base"),
+  X402_ASSET: optional("X402_ASSET", "USDC"),
+
+  NODE_ENV: optional("NODE_ENV", "development"),
   PORT: parseInt(optional("PORT", "3000"), 10),
 };

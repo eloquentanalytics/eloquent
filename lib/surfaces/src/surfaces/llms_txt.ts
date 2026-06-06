@@ -1,5 +1,6 @@
 import { generateSurfacesMarkdown } from "../registry.js";
 import type { SurfaceRegistration } from "../types.js";
+import { renderServiceProfileMarkdown } from "./service_profile.js";
 
 export const llmsTxtSurface: SurfaceRegistration = {
   metadata: {
@@ -34,9 +35,12 @@ export const llmsTxtSurface: SurfaceRegistration = {
 > ${config.serviceName} exposes a fleet of agent-facing surfaces. Base URL: ${base}
 ${config.contact ? `> Contact: ${config.contact}\n` : ""}
 `;
+      const profile = config.serviceProfile
+        ? renderServiceProfileMarkdown(config.serviceProfile) + "\n"
+        : "";
       ctx.setHeader("Content-Type", "text/plain; charset=utf-8");
       ctx.setHeader("Cache-Control", "public, max-age=3600");
-      return ctx.text(header + generateSurfacesMarkdown(config.serviceName));
+      return ctx.text(header + profile + generateSurfacesMarkdown(config.serviceName));
     });
   },
 };

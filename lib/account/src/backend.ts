@@ -12,15 +12,13 @@ import {
 import {
   ensureStripeCustomer,
   getEffectiveBalance,
-  sendMeterEvent,
+  recordUsageEvent,
   createCreditGrant,
 } from "./lib/billing.js";
 
 export interface AccountBackendDeps {
   db: postgres.Sql;
   stripe: Stripe;
-  stripePriceId: string;
-  stripeMeterId: string;
 }
 
 export interface ToolHandler {
@@ -28,12 +26,14 @@ export interface ToolHandler {
 }
 
 /**
- * Creates the account Backend with tool handlers for surfaces dispatch.
- * These handlers are callable by surfaces that normalize inbound requests
- * into tool_call objects.
+ * Backend tool handlers (SPEC §8) — the in-process API surface for sibling
+ * services that import this lib instead of calling it over HTTP. These
+ * handlers share state with the HTTP service (same DB connection, same
+ * Stripe client). The full §8 table fills in incrementally — holds + caps
+ * land in Chunk B, agents + disable/enable land in Chunk C.
  */
 export function createAccountBackend(deps: AccountBackendDeps): Record<string, ToolHandler> {
-  const { db, stripe, stripePriceId, stripeMeterId } = deps;
+  const { db, stripe } = deps;
 
   return {
     async upsert_specialist(args) {
@@ -52,8 +52,12 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
     },
 
     async create_api_key(args) {
-      const { specialistId, label } = args as { specialistId: string; label?: string };
-      return createApiKey(db, specialistId, label);
+      const { specialistId, label, expiresInSeconds } = args as {
+        specialistId: string;
+        label?: string;
+        expiresInSeconds?: number;
+      };
+      return createApiKey(db, specialistId, label, expiresInSeconds);
     },
 
     async revoke_api_key(args) {
@@ -63,31 +67,48 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
 
     async ensure_stripe_customer(args) {
       const { specialistId, email } = args as { specialistId: string; email: string };
-      return ensureStripeCustomer(db, stripe, specialistId, email, stripePriceId);
+      return ensureStripeCustomer(db, stripe, specialistId, email);
     },
 
     async get_balance(args) {
-      const { stripeCustomerId } = args as { stripeCustomerId: string };
-      return getEffectiveBalance(stripe, stripeCustomerId, stripeMeterId);
+      const { specialistId } = args as { specialistId: string };
+      return getEffectiveBalance(db, specialistId);
     },
 
-    async send_meter_event(args) {
-      const { stripeCustomerId, costMills, identifier } = args as {
-        stripeCustomerId: string;
+    async record_usage_event(args) {
+      const { specialistId, costMills, identifier, metadata } = args as {
+        specialistId: string;
         costMills: number;
         identifier: string;
+        metadata?: Record<string, unknown>;
       };
-      return sendMeterEvent(stripe, stripeCustomerId, costMills, identifier);
+      return recordUsageEvent(db, {
+        actorSpecialistId: specialistId,
+        costMills,
+        identifier,
+        metadata,
+      });
     },
 
     async create_credit_grant(args) {
-      const { stripeCustomerId, amountCents, idempotencyKey, category } = args as {
-        stripeCustomerId: string;
+      const { specialistId, amountCents, idempotencyKey, category, source, expiresAt, metadata } = args as {
+        specialistId: string;
         amountCents: number;
         idempotencyKey: string;
-        category?: "paid" | "promotional";
+        category?: "paid" | "promotional" | "reversal";
+        source?: string;
+        expiresAt?: string;
+        metadata?: Record<string, unknown>;
       };
-      return createCreditGrant(stripe, stripeCustomerId, amountCents, idempotencyKey, category);
+      return createCreditGrant(db, {
+        specialistId,
+        amountCents,
+        idempotencyKey,
+        category,
+        source,
+        metadata,
+        expiresAt,
+      });
     },
   };
 }

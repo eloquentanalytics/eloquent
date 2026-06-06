@@ -113,7 +113,7 @@ the "billing root" of a specialist is therefore: if `owner_id IS NULL`, the
 billing root is the row itself; otherwise the billing root is the row
 referenced by `owner_id`.
 
-Agent rows are written by the separate `agents` service (see §13). This
+Agent rows are written by the separate `agents` service (see §14). This
 service exposes the storage shape and the resolution rules; agent lifecycle,
 labelling, and policy live elsewhere.
 
@@ -1532,7 +1532,88 @@ Single place to find every idempotency boundary:
 
 ---
 
-## 13. Out of scope
+## 13. Web surfaces (human and agent)
+
+The account service is not only a JSON API; it also serves two browser-reachable
+web front-ends from the *same* origin. Both are mounted with the
+`eloquentsurfaces` library — the service does **not** hand-roll discovery
+endpoints, homepage view resolution, static-asset serving, or the surface
+catalog. Everything the library already provides is imported from it.
+
+### 13.1 What the library provides (imported, not re-implemented)
+
+The account service registers `builtinSurfaces` from `eloquentsurfaces` and mounts
+them onto its Hono app. That single import supplies, for free:
+
+- `GET /` — homepage with **view resolution**: real browsers resolve to the
+  *human* view; bots / coding agents / unknown clients resolve to the *agent*
+  view. `?view=human` and `?view=agent` force a view. (`agent_homepage`,
+  `human_homepage` surfaces.)
+- `GET /robots.txt`, `GET /sitemap.xml`, `GET /llms.txt` — discovery + a
+  machine-readable service description.
+- `GET /.well-known/agent.json` (A2A card), `GET /.well-known/mcp.json` (MCP
+  card), `GET /.well-known/oauth-authorization-server` (OAuth discovery).
+- `GET /api/surfaces` (the surface catalog) and `GET /api/openapi`.
+- `link_headers` — a pass-through that stamps `Link: rel="alternate"` /
+  service-discovery headers on every response.
+
+The service supplies a **`ServiceProfile`** (the structured decision object from
+`SurfacesConfig`) describing what the account service is for. The library renders
+it into the stock agent homepage and `llms.txt` so the visible page and the
+machine layer derive from one source and cannot disagree.
+
+### 13.2 Distributions (the two web apps)
+
+The two front-ends are shipped as prebuilt **distributions** — each a directory
+containing an `index.html` plus namespaced assets — and are served verbatim at
+`GET /` for the resolved view via the library's distribution mechanism
+(`SurfacesConfig.distributions` + the `eloquentsurfaces/static` adapter:
+`loadDistributions` + `mountDistributionAssets`). Assets are namespaced so the
+two SPAs never collide:
+
+| View  | Source dir          | Served at `/` for         | Assets under |
+|-------|---------------------|---------------------------|--------------|
+| agent | `web/agent/`        | bots, coding agents, `?view=agent` | `/_agent/*`  |
+| human | `web/human/`        | browsers, `?view=human`   | `/_human/*`  |
+
+When a distribution directory is absent, the library falls back to the stock
+renderer derived from the `ServiceProfile`, so the service is never broken by a
+missing build.
+
+### 13.3 The `/agents` agent interface
+
+In the human-facing surface (§13.4), the approved interface for automation is
+advertised as **`/agents`**. The account service exposes `/agents` as a stable
+alias for the agent view (`302 → /?view=agent`). This is the canonical,
+machine-readable pointer used by the human page's steering signals (`Link`
+headers, `llms.txt`, visible notices). The agent interface is the union of: the
+agent web app, the discovery endpoints (§13.1), the documented JSON API (§6),
+and the in-process tool handlers (§8).
+
+### 13.4 Design authority lives with each site
+
+This document specifies the account *surface* generically — the data model, the
+API, the billing semantics, and the fact that two web front-ends exist. It does
+**not** specify the design of either web app. Each web app is its own website
+with its own root spec, and is developed in that context:
+
+- `web/agent/SPEC.md` — the **agent-facing** account console. A deliberately
+  simple, semantic, accessible, screenshot- and DOM-legible surface where every
+  control maps 1:1 to a documented JSON endpoint. Optimized per
+  `dev/DESIGNING_WEB_PAGES_FOR_AGENTS.md`.
+- `web/human/SPEC.md` — the **human-facing** account dashboard. A rich, polished
+  human UI that *also* steers automation toward `/agents` using clean,
+  standards-based, non-deceptive signals and a server-side read/draft/commit
+  boundary for sensitive actions. Optimized per
+  `dev/DESIGNING_WEB_PAGES_FOR_HUMANS.md`.
+
+Treat each `web/<view>/SPEC.md` as the authoritative root of that website.
+Changes to a site's layout, copy, controls, or behavior are specified there, not
+here.
+
+---
+
+## 14. Out of scope
 
 - Provisioning the Postgres role and schema (handled by a shared bootstrap
   step).

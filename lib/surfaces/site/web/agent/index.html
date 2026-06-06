@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eloquent Surfaces — Agent Console</title>
+<meta name="description" content="Agent-operable console for querying the eloquentsurfaces catalog.">
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 880px; margin: 0 auto; padding: 1.5rem 1rem; line-height: 1.5; color: #111; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid #ccc; padding-bottom: .25rem; }
+  p.tagline { font-weight: 600; margin: 0 0 1rem; }
+  form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .5rem 0; }
+  label { display: flex; flex-direction: column; font-size: .8rem; gap: .2rem; }
+  input, select, button { font: inherit; padding: .4rem .5rem; border: 1px solid #888; border-radius: 4px; }
+  button { background: #0366d6; color: #fff; border-color: #0366d6; cursor: pointer; }
+  button:hover { background: #024ea2; }
+  pre { background: #f4f4f4; padding: .75rem; border-radius: 6px; overflow-x: auto; font-size: .8rem; }
+  output { display: block; }
+  .muted { color: #666; font-size: .85rem; }
+  a { color: #0366d6; }
+</style>
+</head>
+<body>
+<main>
+  <header aria-label="Primary message">
+    <h1>Eloquent Surfaces — Agent Console</h1>
+    <p class="tagline">Query the live surface catalog. Every control maps 1:1 to a callable JSON endpoint.</p>
+    <p class="view-toggle"><a href="/?view=human">Switch to human-readable view</a></p>
+  </header>
+
+  <section aria-label="List surfaces">
+    <h2>List surfaces</h2>
+    <p class="muted"><code>POST /api/tools/list_surfaces</code> — optional <code>{"category": "standard|emerging|speculative"}</code></p>
+    <form id="list-form">
+      <label>category
+        <select name="category" aria-label="Filter by category">
+          <option value="">all</option>
+          <option value="standard">standard</option>
+          <option value="emerging">emerging</option>
+          <option value="speculative">speculative</option>
+        </select>
+      </label>
+      <button type="submit">List</button>
+    </form>
+    <output id="list-output" aria-live="polite"></output>
+  </section>
+
+  <section aria-label="Get one surface">
+    <h2>Get a surface</h2>
+    <p class="muted"><code>POST /api/tools/get_surface</code> — <code>{"pattern_id": "robots_txt"}</code></p>
+    <form id="get-form">
+      <label>pattern_id
+        <input name="pattern_id" value="robots_txt" aria-label="Surface pattern id" required>
+      </label>
+      <button type="submit">Get</button>
+    </form>
+    <output id="get-output" aria-live="polite"></output>
+  </section>
+
+  <section aria-label="Discovery endpoints">
+    <h2>Discovery</h2>
+    <ul>
+      <li><a href="/llms.txt">/llms.txt</a> — LLM-readable description</li>
+      <li><a href="/api/surfaces">/api/surfaces</a> — full catalog (JSON)</li>
+      <li><a href="/.well-known/agent.json">/.well-known/agent.json</a> — A2A card</li>
+      <li><a href="/.well-known/mcp.json">/.well-known/mcp.json</a> — MCP card</li>
+    </ul>
+  </section>
+</main>
+<script type="module" src="/_agent/app.js"></script>
+</body>
+</html>

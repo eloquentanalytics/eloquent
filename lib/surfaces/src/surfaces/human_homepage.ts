@@ -25,6 +25,12 @@ export function stockHumanHomepage(config: SurfacesConfig): string {
   const emerging = surfaces.filter((s) => s.category === "emerging");
   const speculative = surfaces.filter((s) => s.category === "speculative");
 
+  const profile = config.serviceProfile;
+  const hero = profile
+    ? `<p class="hero">${escapeHtml(profile.coreClaim)}</p>
+  <p class="tagline">${escapeHtml(profile.tagline)}</p>`
+    : `<p class="muted">Powered by <strong>eloquentsurfaces</strong> — a framework for building services that are discoverable and invocable by both humans and AI agents.</p>`;
+
   const surfaceRows = (items: typeof surfaces) =>
     items
       .map(
@@ -58,13 +64,15 @@ export function stockHumanHomepage(config: SurfacesConfig): string {
     th { background: #f8f8f8; font-weight: 600; }
     code { background: #f4f4f4; padding: 0.1rem 0.3rem; border-radius: 3px; font-size: 0.85em; }
     .muted { color: #666; font-size: 0.9rem; }
+    .hero { font-size: 2rem; line-height: 1.15; font-weight: 700; text-transform: uppercase; letter-spacing: -0.01em; margin: 0.25rem 0 0.5rem; }
+    .tagline { font-size: 1.1rem; font-weight: 600; margin-bottom: 1rem; }
     .view-toggle { font-size: 0.85rem; margin-bottom: 1.5rem; }
   </style>
 </head>
 <body>
   <h1>${escapeHtml(config.serviceName)}</h1>
-  <p class="muted">Powered by <strong>eloquentsurfaces</strong> — a framework for building services that are discoverable and invocable by both humans and AI agents.</p>
-  <p class="view-toggle"><a href="/">Switch to agent view</a></p>
+  ${hero}
+  <p class="view-toggle"><a href="/?view=agent">Switch to agent view</a></p>
 
   <h2>Discovery Endpoints</h2>
   <nav>

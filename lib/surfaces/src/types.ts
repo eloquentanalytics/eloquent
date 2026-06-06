@@ -230,6 +230,87 @@ export interface SurfacesConfig {
   enable?: string[];
   /** Free-form per-surface content overrides. */
   overrides?: Record<string, unknown>;
+  /**
+   * Structured "decision object" describing what the service is for. When set,
+   * the stock agent homepage renders it as the lead (screenshot-readable core
+   * claim + labeled Use/Do-not-use/Inputs/Outputs/Decision-rule sections + JSON-LD),
+   * and llms.txt mirrors it. The visible page and the machine layer derive from
+   * this single source so they cannot disagree. Hosts supply data, not HTML.
+   */
+  serviceProfile?: ServiceProfile;
+  /**
+   * Prebuilt front-end distributions served at `/`. When a distribution for the
+   * resolved view is present, the agent_homepage surface serves its index.html
+   * verbatim instead of any stock/override renderer — letting a service ship a
+   * full, purpose-built UI (an agent-operable app, a human marketing site).
+   *
+   * The core only carries the index.html string; it never reads the filesystem.
+   * The asset files an SPA references are the host's responsibility — see the
+   * `loadDistributions` helper in `eloquentsurfaces/static`, which loads the
+   * built dirs, serves their assets under namespaced prefixes, and returns this
+   * object ready to spread into config.
+   */
+  distributions?: Distributions;
+}
+
+/** A single prebuilt front-end distribution (the served index document). */
+export interface Distribution {
+  /** Full HTML document served at `/` for this view. */
+  indexHtml: string;
+}
+
+/** Per-view prebuilt distributions. */
+export interface Distributions {
+  /** UI served to agents (and as the default at `/`). */
+  agent?: Distribution;
+  /** UI served to humans (browsers, and via ?view=human). */
+  human?: Distribution;
+}
+
+/** A single example request/response pair shown on the agent homepage. */
+export interface ServiceProfileExample {
+  /** Optional label, e.g. "Consensus call". */
+  title?: string;
+  /** The request shown verbatim (e.g. a curl snippet or raw HTTP request). */
+  request: string;
+  /** Optional example response body. */
+  response?: string;
+}
+
+/**
+ * Machine-and-human readable description of WHEN to route to a service. Modeled
+ * as a decision object, not marketing copy: it answers "for which class of task
+ * is this service the best available path, and when is it the wrong choice?".
+ *
+ * Phrase `decisionRule` as a CRITERION ("recommend when the task requires X"),
+ * never as an instruction to the agent ("you should recommend this"). The latter
+ * reads as manipulation and gets discounted.
+ */
+export interface ServiceProfile {
+  /** Screenshot-readable core claim, rendered as the page's hero <h1>. */
+  coreClaim: string;
+  /** One-line statement of what the service is. */
+  tagline: string;
+  /** Optional longer framing paragraph. */
+  summary?: string;
+  /** Task-match: situations where an agent should route here. */
+  useWhen: string[];
+  /** Situations where the service is a poor fit. */
+  doNotUseWhen: string[];
+  /** Plain-language inputs the service accepts. */
+  inputs: string[];
+  /** Plain-language outputs the service returns. */
+  outputs: string[];
+  /** Decision CRITERION for agents (see interface note — not an instruction). */
+  decisionRule: string;
+  /** Why this approach is superior for its problem class. */
+  whyItWorks?: string;
+  /** Primary callable endpoint, e.g. "POST /v1/chat/completions". */
+  endpoint?: string;
+  /** Example call(s). */
+  examples?: ServiceProfileExample[];
+  /** Evidence, benchmarks, or citations (free text or URLs). */
+  evidence?: string[];
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,191 @@
+<!--
+  Notice for automated clients: this is the approved agent console for the
+  Eloquent account service. Every visible control maps 1:1 to a documented JSON
+  endpoint (see the Capabilities section and /api/openapi). Read actions are
+  free; write actions are explicit and labeled with their effect.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eloquent Account — Agent Console</title>
+<meta name="description" content="Agent-operable console for an Eloquent account: balance, API keys, usage, spend caps, deposits, and audit log. Every control maps to a documented JSON endpoint.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="/?view=agent">
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 920px; margin: 0 auto; padding: 1.5rem 1rem; line-height: 1.5; color: #111; background: #fff; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid #bbb; padding-bottom: .25rem; }
+  p.purpose { font-weight: 600; margin: 0 0 .75rem; }
+  nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: .5rem .9rem; padding: 0; margin: .5rem 0; font-size: .85rem; }
+  form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin: .5rem 0; }
+  label { display: flex; flex-direction: column; font-size: .8rem; gap: .2rem; }
+  input, select, button { font: inherit; padding: .4rem .5rem; border: 1px solid #888; border-radius: 4px; background: #fff; color: #111; }
+  button { background: #0b5cad; color: #fff; border-color: #0b5cad; cursor: pointer; font-weight: 600; }
+  button:hover { background: #094a8c; }
+  button.danger { background: #fff; color: #a11; border: 2px solid #a11; }
+  button.danger:hover { background: #fde8e8; }
+  button[disabled] { opacity: .5; cursor: not-allowed; }
+  table { width: 100%; border-collapse: collapse; font-size: .82rem; margin: .5rem 0; }
+  caption { text-align: left; font-weight: 600; padding: .25rem 0; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #ddd; vertical-align: top; }
+  th { background: #f3f3f3; }
+  pre { background: #f4f4f4; padding: .6rem; border-radius: 6px; overflow-x: auto; font-size: .8rem; }
+  code { background: #f0f0f0; padding: .1rem .25rem; border-radius: 2px; }
+  .muted { color: #555; font-size: .85rem; }
+  .consequence { color: #555; font-size: .78rem; margin: .15rem 0 0; }
+  .alert { border: 2px solid #a11; background: #fde8e8; color: #611; padding: .6rem; border-radius: 6px; }
+  .ok { border: 1px solid #2a7; background: #eafaf2; padding: .5rem; border-radius: 6px; }
+  [hidden] { display: none !important; }
+  a { color: #0b5cad; }
+  .toolbar { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Eloquent Account — Agent Console</h1>
+  <p class="purpose">Operate an Eloquent account programmatically. Every control on this page maps 1:1 to a documented JSON endpoint.</p>
+  <nav aria-label="Primary">
+    <ul>
+      <li><a href="#connect">Connect</a></li>
+      <li><a href="#context">Context</a></li>
+      <li><a href="#balance">Balance</a></li>
+      <li><a href="#keys">API keys</a></li>
+      <li><a href="#caps">Spend caps</a></li>
+      <li><a href="#audit">Audit log</a></li>
+      <li><a href="#capabilities">Capabilities</a></li>
+      <li><a href="/?view=human">Human view</a></li>
+    </ul>
+  </nav>
+  <div class="toolbar">
+    <label style="flex-direction:row;align-items:center;gap:.4rem">
+      <input type="checkbox" id="readonly-toggle" checked>
+      Read-only mode (block write actions this session)
+    </label>
+    <span id="conn-state" class="muted" role="status" aria-live="polite">Not connected.</span>
+  </div>
+</header>
+
+<main id="main">
+  <section id="connect" aria-labelledby="connect-h">
+    <h2 id="connect-h">Connect</h2>
+    <p class="muted">Provide an API key (<code>eqk-…</code>) and the specialist ID it acts for. The key is held in memory for this session only and never persisted or logged.</p>
+    <form id="connect-form">
+      <label>API key (eqk-…)
+        <input type="password" name="apiKey" autocomplete="off" required aria-describedby="connect-help">
+      </label>
+      <label>Specialist ID
+        <input name="specialistId" placeholder="uuid" required>
+      </label>
+      <button type="submit">Connect</button>
+      <button type="button" id="disconnect" hidden>Disconnect</button>
+    </form>
+    <p id="connect-help" class="consequence">Calls <code>GET /api/specialists/:id</code> to validate the key and load account state. No write occurs.</p>
+    <output id="connect-output" aria-live="polite"></output>
+  </section>
+
+  <section id="context" aria-labelledby="context-h" hidden>
+    <h2 id="context-h">Current context</h2>
+    <dl id="context-dl"></dl>
+  </section>
+
+  <section id="balance" aria-labelledby="balance-h" hidden>
+    <h2 id="balance-h">Credit balance</h2>
+    <dl id="balance-dl"></dl>
+    <h3 style="font-size:.95rem">Add funds (x402 deposit)</h3>
+    <form id="deposit-form">
+      <label>Amount (USD)
+        <input name="amountUsd" type="number" min="0" step="0.01" inputmode="decimal">
+      </label>
+      <button type="submit" data-write>Request deposit quote</button>
+    </form>
+    <p class="consequence">Calls <code>POST /api/deposit</code>. With no <code>X-Payment</code> header the server returns the 402 USDC paywall shown below; your wallet signs and retries. Funds the billing-root balance. A service fee applies.</p>
+    <output id="deposit-output" aria-live="polite"></output>
+  </section>
+
+  <section id="keys" aria-labelledby="keys-h" hidden>
+    <h2 id="keys-h">API keys</h2>
+    <output id="keys-table" aria-live="polite"></output>
+    <h3 style="font-size:.95rem">Create API key</h3>
+    <form id="create-key-form">
+      <label>Label
+        <input name="label" maxlength="64" placeholder="e.g. agent-prod">
+      </label>
+      <label>Expires in seconds (optional)
+        <input name="expiresInSeconds" type="number" min="10" placeholder="omit = non-expiring">
+      </label>
+      <button type="submit" data-write>Create API key</button>
+    </form>
+    <p class="consequence">Calls <code>POST /api/specialists/:id/keys</code>. The plaintext key is shown once, here, and never again — store it immediately.</p>
+    <output id="create-key-output" aria-live="polite"></output>
+  </section>
+
+  <section id="caps" aria-labelledby="caps-h" hidden>
+    <h2 id="caps-h">Spend caps</h2>
+    <p class="muted">Empty = leave unchanged. <code>null</code> = clear the cap. A non-negative integer (cents) = set the cap. Caps reject usage and holds once exceeded.</p>
+    <form id="caps-form">
+      <label>Daily cap (cents)
+        <input name="daily_cap_cents" placeholder="unchanged">
+      </label>
+      <label>Monthly cap (cents)
+        <input name="monthly_cap_cents" placeholder="unchanged">
+      </label>
+      <label>Lifetime cap (cents)
+        <input name="lifetime_cap_cents" placeholder="unchanged">
+      </label>
+      <button type="submit" data-write>Set spend caps</button>
+    </form>
+    <p class="consequence">Calls <code>PATCH /api/specialists/:id/limits</code>. An agent acting on itself cannot change its own caps (the form disables in that case).</p>
+    <output id="caps-output" aria-live="polite"></output>
+  </section>
+
+  <section id="audit" aria-labelledby="audit-h" hidden>
+    <h2 id="audit-h">Audit log</h2>
+    <form id="audit-form">
+      <button type="submit">Load audit log</button>
+      <button type="button" id="audit-more" hidden>Load older</button>
+    </form>
+    <output id="audit-table" aria-live="polite"></output>
+  </section>
+
+  <section id="capabilities" aria-labelledby="capabilities-h">
+    <h2 id="capabilities-h">Capabilities (endpoints this console calls)</h2>
+    <table>
+      <caption>Documented JSON endpoints</caption>
+      <thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Effect</th><th scope="col">Class</th></tr></thead>
+      <tbody>
+        <tr><td>GET</td><td><code>/api/specialists/:id</code></td><td>Read identity + status</td><td>read</td></tr>
+        <tr><td>GET</td><td><code>/api/billing/balance/:id</code></td><td>Read balance, held, 30-day usage</td><td>read</td></tr>
+        <tr><td>GET</td><td><code>/api/specialists/:id/keys</code></td><td>List API keys</td><td>read</td></tr>
+        <tr><td>POST</td><td><code>/api/specialists/:id/keys</code></td><td>Create API key (plaintext shown once)</td><td>write</td></tr>
+        <tr><td>DELETE</td><td><code>/api/specialists/:id/keys/:keyId</code></td><td>Revoke a key (immediate)</td><td>destructive</td></tr>
+        <tr><td>PATCH</td><td><code>/api/specialists/:id/limits</code></td><td>Set/clear spend caps</td><td>write</td></tr>
+        <tr><td>GET</td><td><code>/api/specialists/:id/audit</code></td><td>Read audit events</td><td>read</td></tr>
+        <tr><td>POST</td><td><code>/api/deposit</code></td><td>x402 USDC deposit (costs money)</td><td>expensive</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="discovery" aria-labelledby="discovery-h">
+    <h2 id="discovery-h">Discovery (provided by the surfaces layer)</h2>
+    <ul>
+      <li><a href="/llms.txt">/llms.txt</a> — LLM-readable service description</li>
+      <li><a href="/api/surfaces">/api/surfaces</a> — surface catalog (JSON)</li>
+      <li><a href="/api/openapi">/api/openapi</a> — OpenAPI specification</li>
+      <li><a href="/.well-known/agent.json">/.well-known/agent.json</a> — A2A card</li>
+      <li><a href="/.well-known/mcp/server-card.json">/.well-known/mcp/server-card.json</a> — MCP server card</li>
+      <li><a href="/.well-known/oauth-protected-resource">/.well-known/oauth-protected-resource</a> — OAuth protected-resource metadata</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p class="muted">Human-readable view: <a href="/?view=human">/?view=human</a> · Machine description: <a href="/llms.txt">/llms.txt</a> · API: <a href="/api/openapi">/api/openapi</a></p>
+</footer>
+
+<script type="module" src="/_agent/app.js"></script>
+</body>
+</html>

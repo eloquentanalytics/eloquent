@@ -122,7 +122,7 @@ export function renderHumanHomepage(config: SurfacesConfig): string {
 <body>
   <h1>${config.serviceName}</h1>
   <p class="muted">A self-referential site built with <strong>eloquentsurfaces</strong>. The surface catalog below is both the site's content and its queryable backend.</p>
-  <p class="view-toggle"><a href="/">Switch to agent view</a></p>
+  <p class="view-toggle"><a href="/?view=agent">Switch to agent view</a></p>
 
   <h2>Discovery Endpoints</h2>
   <nav>

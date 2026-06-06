@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { serve } from "@hono/node-server";
 import { createSiteApp } from "./app.js";
 
@@ -9,7 +11,13 @@ const config = {
   baseUrl: BASE_URL,
 };
 
-const app = createSiteApp(config);
+const webRoot = join(dirname(fileURLToPath(import.meta.url)), "web");
+const app = createSiteApp(config, {
+  distributionDirs: {
+    agent: join(webRoot, "agent"),
+    human: join(webRoot, "human"),
+  },
+});
 
 serve({ fetch: app.fetch, port: PORT }, () => {
   console.error(`eloquentsurfaces-site listening on ${BASE_URL}`);

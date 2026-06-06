@@ -13,6 +13,7 @@
   "dependencies": {
     "@hono/node-server": "^1.13.0",
     "dotenv": "^16.4.7",
+    "eloquentsurfaces": "file:../surfaces",
     "hono": "^4.6.0",
     "postgres": "^3.4.5",
     "stripe": "^17.4.0"

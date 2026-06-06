@@ -1,19 +1,62 @@
 /**
- * agent_homepage — builtin surface that serves a stock homepage at GET /.
+ * agent_homepage — builtin surface that serves the homepage at GET /.
  *
- * Default (no query param) renders an agent-focused page listing discovery
- * endpoints, tools, and registered surfaces. When ?view=human, delegates to
- * the human_homepage renderer instead.
+ * It first resolves a VIEW (agent vs human), then resolves CONTENT for that view
+ * through a fallback chain. The view is chosen by, in order:
+ *   1. explicit ?view=agent | ?view=human
+ *   2. user-agent classification (browser -> human; bot/agent/unknown -> agent)
  *
- * Hosts override the stock content via config.overrides.agent_homepage and
- * config.overrides.human_homepage (render functions).
+ * Content for the resolved view is resolved by, in order:
+ *   1. config.distributions[view] — a prebuilt, purpose-built UI (served verbatim)
+ *   2. config.overrides[view_homepage] — a host render function
+ *   3. stock renderer — serviceProfile decision object (agent) or styled overview
+ *
+ * This lets a service ship a full agent-operable app while still degrading to a
+ * clean, machine-readable stock page when no build is provided.
  */
 
 import { collectTools, listSurfaces } from "../registry.js";
-import type { SurfaceRegistration, SurfacesConfig, ToolDescriptor } from "../types.js";
+import { classifyUserAgent } from "../telemetry.js";
+import type {
+  RequestContext,
+  SurfaceRegistration,
+  SurfacesConfig,
+  ToolDescriptor,
+} from "../types.js";
 import { stockHumanHomepage } from "./human_homepage.js";
+import { renderServiceProfileJsonLd, renderServiceProfileSections } from "./service_profile.js";
 
 const SURFACE_ID = "agent_homepage";
+
+type HomepageView = "agent" | "human";
+
+/**
+ * Resolve which view to serve. An explicit ?view param always wins; otherwise
+ * real browsers get the human view and everything else (bots, HTTP clients,
+ * unknown) gets the agent view.
+ */
+export function resolveHomepageView(ctx: RequestContext): HomepageView {
+  const explicit = ctx.query("view");
+  if (explicit === "human") return "human";
+  if (explicit === "agent") return "agent";
+
+  const classified = classifyUserAgent(ctx.header("user-agent") || "");
+  return classified.type === "browser" ? "human" : "agent";
+}
+
+/** Resolve the HTML for a view: prebuilt distribution -> override fn -> stock. */
+export function resolveHomepageHtml(view: HomepageView, config: SurfacesConfig): string {
+  const distribution = config.distributions?.[view];
+  if (distribution) return distribution.indexHtml;
+
+  const overrideKey = view === "human" ? "human_homepage" : "agent_homepage";
+  const override = config.overrides?.[overrideKey] as
+    | ((cfg: SurfacesConfig) => string)
+    | undefined;
+  if (override) return override(config);
+
+  return view === "human" ? stockHumanHomepage(config) : stockAgentHomepage(config);
+}
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -70,6 +113,19 @@ export function stockAgentHomepage(config: SurfacesConfig): string {
     })
     .join("\n");
 
+  const profile = config.serviceProfile;
+  const profileSections = profile ? renderServiceProfileSections(profile) : "";
+  const profileJsonLd = renderServiceProfileJsonLd(config);
+
+  const masthead = profile
+    ? `<p class="masthead">${escapeHtml(config.serviceName)}</p>
+${profileSections}
+<hr>
+<h2>Service interface reference</h2>
+<p class="muted">Discovery endpoints, tools, and surfaces exposed by this service.</p>`
+    : `<h1>${escapeHtml(config.serviceName)}</h1>
+<p>This service is powered by <strong>eloquentsurfaces</strong>. It exposes ${surfaces.length} interaction surfaces, ${tools.length} tool(s), and standard discovery endpoints.</p>`;
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -78,18 +134,25 @@ export function stockAgentHomepage(config: SurfacesConfig): string {
 <style>
 body{font-family:monospace;max-width:960px;margin:0 auto;padding:1rem;color:#222;line-height:1.4}
 h1{font-size:1.4rem}h2{font-size:1.1rem;margin-top:1.5rem;border-bottom:1px solid #ccc;padding-bottom:.25rem}h3{font-size:1rem;margin-top:1rem}
+h1.hero{font-size:2rem;line-height:1.15;letter-spacing:-.01em;text-transform:uppercase;border:0;margin:.25rem 0 .5rem}
+.masthead{font-size:.85rem;color:#666;text-transform:uppercase;letter-spacing:.08em;margin:0}
+.tagline{font-size:1.05rem;font-weight:600;margin:.25rem 0 .5rem}
+section{margin-top:1.25rem}
+hr{border:0;border-top:2px solid #ddd;margin:2rem 0 .5rem}
+ul{margin:.25rem 0 .5rem 1.25rem}
 table{width:100%;border-collapse:collapse;font-size:.85rem;margin:.5rem 0}
 th,td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid #e0e0e0}
 th{background:#f5f5f5}
 code{background:#f0f0f0;padding:.1rem .25rem;border-radius:2px;font-size:.9em}
 pre{background:#f0f0f0;padding:.5rem;border-radius:4px;overflow-x:auto;font-size:.8rem;margin:0}
 a{color:#0366d6}
+.muted{color:#666;font-size:.9rem}
 .view-toggle{font-size:.85rem;margin-top:.5rem}
 </style>
+${profileJsonLd}
 </head>
 <body>
-<h1>${escapeHtml(config.serviceName)}</h1>
-<p>This service is powered by <strong>eloquentsurfaces</strong>. It exposes ${surfaces.length} interaction surfaces, ${tools.length} tool(s), and standard discovery endpoints.</p>
+${masthead}
 <p class="view-toggle"><a href="/?view=human">Switch to human-readable view</a></p>
 
 <h2>Discovery Endpoints</h2>
@@ -133,21 +196,10 @@ export const agentHomepageSurface: SurfaceRegistration = {
   },
   mount(router, { config }) {
     router.get("/", (ctx) => {
-      const view = ctx.query("view");
-
-      if (view === "human") {
-        const humanRender = config.overrides?.human_homepage as
-          | ((cfg: SurfacesConfig) => string)
-          | undefined;
-        const html = humanRender ? humanRender(config) : stockHumanHomepage(config);
-        return ctx.html(html);
-      }
-
-      const agentRender = config.overrides?.agent_homepage as
-        | ((cfg: SurfacesConfig) => string)
-        | undefined;
-      const html = agentRender ? agentRender(config) : stockAgentHomepage(config);
-      return ctx.html(html);
+      const view = resolveHomepageView(ctx);
+      // Content negotiation on / varies by user-agent; keep caches honest.
+      ctx.setHeader("Vary", "User-Agent");
+      return ctx.html(resolveHomepageHtml(view, config));
     });
   },
 };

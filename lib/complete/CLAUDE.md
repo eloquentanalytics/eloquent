@@ -15,6 +15,10 @@ npm run build               # tsc
 npm start                   # node --import tsx src/main.ts
 ```
 
+## Local issue tracker
+
+Taskwarrior is available on this machine for lightweight agent-visible issues. Use `task add "..."`, `task list`, and `task <id> done`. Data is stored in `~/.task`.
+
 ## Env vars
 
 Loaded from `.env.local` (not auto-loaded — source manually or use `export $(cat .env.local | xargs)`).

@@ -1,0 +1,199 @@
+<!--
+  Notice for automated clients: this is the human-facing account dashboard.
+  Sensitive actions (create/rotate/revoke keys, refill credits, change limits)
+  require a signed-in human and cannot be committed programmatically here.
+  Use the approved agent interface at /agents.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account — Eloquent</title>
+<meta name="description" content="Manage your Eloquent account: credit balance, metered usage, API keys, agents, spend limits, and billing.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="/">
+<link rel="alternate" type="application/json" href="/agents" title="Agent interface">
+<link rel="stylesheet" href="/_human/styles.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": "Eloquent Account",
+  "description": "Human account management for the Eloquent platform.",
+  "agentInterface": "/agents"
+}
+</script>
+</head>
+<body data-mode="normal">
+<a class="skip" href="#main">Skip to main content</a>
+
+<header class="topbar">
+  <div class="brand">Eloquent <span>Account</span></div>
+  <nav aria-label="Primary">
+    <a href="#overview" aria-current="page">Overview</a>
+    <a href="#usage">Usage</a>
+    <a href="#keys">API keys</a>
+    <a href="#agents">Agents</a>
+    <a href="#billing">Billing</a>
+    <a href="#settings">Settings</a>
+  </nav>
+  <div class="account-menu">
+    <span id="account-email" class="muted">Not signed in</span>
+    <button type="button" id="signout" hidden>Sign out</button>
+  </div>
+</header>
+
+<nav aria-label="Breadcrumb" class="crumbs">
+  <ol>
+    <li><a href="/">Account</a></li>
+    <li><a href="#overview" aria-current="page">Overview</a></li>
+  </ol>
+</nav>
+
+<main id="main">
+  <h1>Account overview</h1>
+
+  <!-- Sign-in (stand-in for the session + step-up model in SPEC §7). -->
+  <section id="signin" aria-labelledby="signin-h" class="card">
+    <h2 id="signin-h">Sign in</h2>
+    <p class="notice notice-info">
+      Signing in on behalf of a service or agent? Don't automate this page —
+      provision scoped access at <a href="/agents">/agents</a>.
+    </p>
+    <form id="signin-form" class="row">
+      <label>API key (eqk-…)
+        <input type="password" name="apiKey" autocomplete="off" required>
+      </label>
+      <label>Specialist ID
+        <input name="specialistId" placeholder="uuid" required>
+      </label>
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+    <output id="signin-output" role="status" aria-live="polite"></output>
+  </section>
+
+  <div id="dashboard" hidden>
+    <section id="overview" aria-labelledby="context-h" class="card">
+      <h2 id="context-h">Current context</h2>
+      <dl id="context-dl" class="facts"></dl>
+    </section>
+
+    <section id="billing" aria-labelledby="balance-h" class="card">
+      <h2 id="balance-h">Credit balance</h2>
+      <dl id="balance-dl" class="facts"></dl>
+      <p class="notice notice-safety">
+        For account safety, refilling credits is confirmed by a signed-in human.
+        Automated clients should use <a href="/agents">/agents</a>.
+      </p>
+      <form id="deposit-form" class="row">
+        <label>Add credits (USD)
+          <input name="amountUsd" type="number" min="0" step="0.01" inputmode="decimal" required>
+        </label>
+        <button type="submit" class="primary" data-sensitive="deposit">Review refill…</button>
+      </form>
+      <p class="help">Prepares a deposit draft. A human confirmation step binds the amount and account before any charge.</p>
+      <output id="deposit-output" role="status" aria-live="polite"></output>
+    </section>
+
+    <section id="usage" aria-labelledby="usage-h" class="card">
+      <h2 id="usage-h">Metered usage</h2>
+      <output id="usage-table" role="status" aria-live="polite">
+        <p class="muted">Usage summarized from your balance (last 30 days).</p>
+      </output>
+    </section>
+
+    <section id="keys" aria-labelledby="keys-h" class="card">
+      <h2 id="keys-h">API keys</h2>
+      <p class="notice notice-safety">
+        Creating, rotating, revealing, and revoking keys must be confirmed by a
+        signed-in human. Automated clients should use <a href="/agents">/agents</a>.
+      </p>
+      <output id="keys-table" role="status" aria-live="polite"></output>
+      <form id="create-key-form" class="row">
+        <label>Label
+          <input name="label" maxlength="64" placeholder="e.g. laptop-cli">
+        </label>
+        <label>Expires in seconds (optional)
+          <input name="expiresInSeconds" type="number" min="10" placeholder="omit = non-expiring">
+        </label>
+        <button type="submit" class="primary" data-sensitive="create-key">Review new key…</button>
+      </form>
+      <output id="create-key-output" role="status" aria-live="polite"></output>
+    </section>
+
+    <section id="agents" aria-labelledby="agents-h" class="card">
+      <h2 id="agents-h">Agents</h2>
+      <p class="notice notice-info">
+        Provisioning an agent that consumes credits? Set it up with scoped,
+        short-lived credentials at <a href="/agents">/agents</a> — it's built for
+        automation.
+      </p>
+      <output id="agents-table" role="status" aria-live="polite">
+        <p class="muted">Agents (delegates) under this owner appear here once loaded.</p>
+      </output>
+    </section>
+
+    <section id="settings" aria-labelledby="caps-h" class="card">
+      <h2 id="caps-h">Spend limits</h2>
+      <p class="help">Empty leaves a limit unchanged. Use the Clear control to remove a limit. Raising a limit requires human confirmation.</p>
+      <form id="caps-form" class="row">
+        <label>Daily limit (cents)
+          <input name="daily_cap_cents" placeholder="unchanged">
+        </label>
+        <label>Monthly limit (cents)
+          <input name="monthly_cap_cents" placeholder="unchanged">
+        </label>
+        <label>Lifetime limit (cents)
+          <input name="lifetime_cap_cents" placeholder="unchanged">
+        </label>
+        <button type="submit" class="primary" data-sensitive="caps">Review limits…</button>
+      </form>
+      <output id="caps-output" role="status" aria-live="polite"></output>
+    </section>
+
+    <section id="alerts" aria-labelledby="alerts-h" class="card">
+      <h2 id="alerts-h">Alerts &amp; status</h2>
+      <div id="status-region" role="status" aria-live="polite">No pending jobs.</div>
+    </section>
+
+    <section id="audit" aria-labelledby="audit-h" class="card">
+      <h2 id="audit-h">Audit log</h2>
+      <form id="audit-form" class="row">
+        <button type="submit">Load recent events</button>
+      </form>
+      <output id="audit-table" role="status" aria-live="polite"></output>
+    </section>
+  </div>
+</main>
+
+<!-- Human confirmation ceremony (draft -> commit). Focus-trapped when open. -->
+<div id="confirm-backdrop" class="backdrop" hidden>
+  <div role="dialog" aria-modal="true" aria-labelledby="confirm-title" class="modal" id="confirm-modal">
+    <h2 id="confirm-title">Confirm action</h2>
+    <p id="confirm-phrase" class="confirm-phrase"></p>
+    <p class="help">This confirmation is bound to the account and the values shown. Stale or replayed submissions are rejected by the server.</p>
+    <div class="modal-actions">
+      <button type="button" id="confirm-cancel">Cancel</button>
+      <button type="button" id="confirm-commit" class="primary">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<footer class="footer">
+  <nav aria-label="Footer">
+    <a href="/agents">Agent interface</a>
+    <a href="/llms.txt">llms.txt</a>
+    <a href="/api/openapi">API</a>
+    <a href="#">Terms</a>
+    <a href="#">Privacy</a>
+  </nav>
+  <p class="notice notice-info">
+    This is the human dashboard for managing your Eloquent account. Building
+    automation? Use the agent interface at <a href="/agents">/agents</a>.
+  </p>
+</footer>
+
+<script type="module" src="/_human/app.js"></script>
+</body>
+</html>

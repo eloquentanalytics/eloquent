@@ -16,6 +16,10 @@
       "types": "./dist/adapters/hono.d.ts",
       "import": "./dist/adapters/hono.js"
     },
+    "./static": {
+      "types": "./dist/adapters/static.d.ts",
+      "import": "./dist/adapters/static.js"
+    },
     "./reference": {
       "types": "./dist/reference/app.d.ts",
       "import": "./dist/reference/app.js"

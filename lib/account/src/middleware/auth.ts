@@ -5,14 +5,13 @@ import { lookupApiKey } from "../lib/api-keys.js";
 declare module "hono" {
   interface ContextVariableMap {
     specialistId: string | null;
-    role: string | null;
-    isAdmin: boolean;
   }
 }
 
 /**
- * Create auth middleware that extracts Bearer token, resolves specialist,
- * and sets specialistId/role/isAdmin on the Hono context.
+ * Bearer-token middleware (SPEC §5.1). Extracts the token, runs the
+ * §5.2 lookup, attaches `specialistId` to the request context. Auth
+ * failures collapse to a single 401 — no detail about why.
  */
 export function createAuthMiddleware(db: postgres.Sql): MiddlewareHandler {
   return async (c, next) => {
@@ -32,35 +31,38 @@ export function createAuthMiddleware(db: postgres.Sql): MiddlewareHandler {
     }
 
     c.set("specialistId", result.specialistId);
-    c.set("role", result.role);
-    c.set("isAdmin", result.role === "admin");
 
     await next();
   };
 }
 
 /**
- * Require admin role for write endpoints.
+ * `requireOwner` (SPEC §5.3): pass iff the caller IS the row OR the caller
+ * OWNS the row (the target's `owner_id` equals the caller's specialistId).
+ * Authority flows downward only — an agent cannot act on its owner.
  */
-export const requireAdmin: MiddlewareHandler = async (c, next) => {
-  if (!c.get("isAdmin")) {
-    return c.json({ error: "Admin access required" }, 403);
-  }
-  await next();
-};
+export function createRequireOwner(db: postgres.Sql): MiddlewareHandler {
+  return async (c, next) => {
+    const callerSpecialistId = c.get("specialistId");
+    if (!callerSpecialistId) return c.json({ error: "Access denied" }, 403);
 
-/**
- * Require that the authenticated specialist is either the owner (matching :id param)
- * or an admin.
- */
-export const requireOwnerOrAdmin: MiddlewareHandler = async (c, next) => {
-  const specialistId = c.get("specialistId");
-  const paramId = c.req.param("id");
-  const isAdmin = c.get("isAdmin");
+    const targetId = c.req.param("id");
+    if (!targetId) return c.json({ error: "Access denied" }, 403);
 
-  if (!isAdmin && specialistId !== paramId) {
+    if (targetId === callerSpecialistId) {
+      await next();
+      return;
+    }
+
+    const [row] = await db`
+      SELECT owner_id FROM specialists WHERE id = ${targetId} LIMIT 1
+    `;
+    if (!row) return c.json({ error: "Access denied" }, 403);
+    if ((row.owner_id as string | null) === callerSpecialistId) {
+      await next();
+      return;
+    }
+
     return c.json({ error: "Access denied" }, 403);
-  }
-
-  await next();
-};
+  };
+}

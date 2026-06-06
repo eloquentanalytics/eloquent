@@ -1,6 +1,6 @@
 import { Hono } from "hono";
+import type { MiddlewareHandler } from "hono";
 import type postgres from "postgres";
-import { requireAdmin, requireOwnerOrAdmin } from "../middleware/auth.js";
 import {
   createApiKey,
   createServiceKey,
@@ -9,73 +9,98 @@ import {
   listServiceKeys,
 } from "../lib/api-keys.js";
 
-export function createKeyRoutes(db: postgres.Sql): Hono {
+export interface KeyRouteDeps {
+  db: postgres.Sql;
+  requireOwner: MiddlewareHandler;
+}
+
+export function createKeyRoutes(deps: KeyRouteDeps): Hono {
+  const { db, requireOwner } = deps;
   const app = new Hono();
 
-  // Issue key for a specialist (owner or admin)
-  app.post("/api/specialists/:id/keys", requireOwnerOrAdmin, async (c) => {
+  // Issue a key for a specialist (owner only). SPEC §6.3.
+  app.post("/api/specialists/:id/keys", requireOwner, async (c) => {
     const specialistId = c.req.param("id");
-    const body = await c.req.json().catch(() => ({}));
+    const body = await c.req.json().catch(() => ({} as { label?: string; expires_in_seconds?: number }));
     const label = typeof body.label === "string" && body.label.trim()
       ? body.label.trim().slice(0, 64)
       : "";
+    const expiresInSeconds = parseExpiresInSeconds(body.expires_in_seconds);
+    if (expiresInSeconds === "BAD") {
+      return c.json({ error: "expires_in_seconds must be >= 10" }, 400);
+    }
 
-    const result = await createApiKey(db, specialistId, label);
+    const result = await createApiKey(
+      db,
+      specialistId,
+      label,
+      expiresInSeconds ?? undefined,
+      c.get("specialistId") ?? null,
+    );
 
     return c.json({
       id: result.id,
       key: result.plaintextKey,
       key_prefix: result.keyPrefix,
       label: result.label,
+      expires_at: result.expiresAt ? result.expiresAt.toISOString() : null,
       created_at: result.createdAt,
       warning: "Store this key securely. It will not be shown again.",
     }, 201);
   });
 
-  // List specialist's keys (owner or admin)
-  app.get("/api/specialists/:id/keys", requireOwnerOrAdmin, async (c) => {
+  // List a specialist's keys (owner only).
+  app.get("/api/specialists/:id/keys", requireOwner, async (c) => {
     const specialistId = c.req.param("id");
     const keys = await listApiKeys(db, specialistId);
     return c.json(keys);
   });
 
-  // Revoke a specialist's key (owner or admin)
-  app.delete("/api/specialists/:id/keys/:keyId", requireOwnerOrAdmin, async (c) => {
+  // Revoke a specialist's key (owner only).
+  app.delete("/api/specialists/:id/keys/:keyId", requireOwner, async (c) => {
     const specialistId = c.req.param("id");
     const keyId = c.req.param("keyId");
-
-    const revoked = await revokeApiKey(db, keyId, specialistId);
+    const revoked = await revokeApiKey(db, keyId, specialistId, c.get("specialistId") ?? null);
     if (!revoked) {
       return c.json({ error: "Key not found or already revoked" }, 404);
     }
-
     return c.json({ revoked: true });
   });
 
-  // Issue service key (admin only)
-  app.post("/api/keys", requireAdmin, async (c) => {
-    const body = await c.req.json().catch(() => ({}));
+  // Issue a service key (authenticated). SPEC §6.3.
+  app.post("/api/keys", async (c) => {
+    const body = await c.req.json().catch(() => ({} as { label?: string; expires_in_seconds?: number }));
     const label = typeof body.label === "string" && body.label.trim()
       ? body.label.trim().slice(0, 64)
       : "";
-
-    const result = await createServiceKey(db, label);
-
+    const expiresInSeconds = parseExpiresInSeconds(body.expires_in_seconds);
+    if (expiresInSeconds === "BAD") {
+      return c.json({ error: "expires_in_seconds must be >= 10" }, 400);
+    }
+    const result = await createServiceKey(db, label, expiresInSeconds ?? undefined);
     return c.json({
       id: result.id,
       key: result.plaintextKey,
       key_prefix: result.keyPrefix,
       label: result.label,
+      expires_at: result.expiresAt ? result.expiresAt.toISOString() : null,
       created_at: result.createdAt,
       warning: "Store this key securely. It will not be shown again.",
     }, 201);
   });
 
-  // List service keys (admin only)
-  app.get("/api/keys", requireAdmin, async (c) => {
+  // List service keys (authenticated).
+  app.get("/api/keys", async (c) => {
     const keys = await listServiceKeys(db);
     return c.json(keys);
   });
 
   return app;
+}
+
+function parseExpiresInSeconds(raw: unknown): number | null | "BAD" {
+  if (raw == null) return null;
+  if (typeof raw !== "number" || !Number.isInteger(raw)) return "BAD";
+  if (raw < 10) return "BAD";
+  return raw;
 }
