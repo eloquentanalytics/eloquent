@@ -18,7 +18,7 @@ files=$(git show --name-only --pretty=format: HEAD 2>/dev/null | grep -v '^$' ||
 # Find buckets that the commit modified.
 buckets=$(printf '%s\n' "$files" \
   | grep -E '^lib/[^/]+/(spec|test|src)/' \
-  | sed -E 's|^lib/([^/]+)/(spec|test|src)/.*|\1\t\2|' \
+  | sed -E 's#^lib/([^/]+)/(spec|test|src)/.*#\1\t\2#' \
   | sort -u || true)
 
 [ -z "$buckets" ] && exit 0
