@@ -366,6 +366,154 @@ describe("Stripe webhook route (§6.5)", () => {
     expect(deleteCall.values).toContain("evt_fail");
   });
 
+  it("rolls back processed_events when the inline specialist lookup throws so a Stripe retry can succeed (F9-bis)", async () => {
+    // SPEC §6.5 step 4 + step 5: the processed_events row is an idempotency
+    // guard. The spec implies that ANY failure after the dedupe insert must
+    // roll back the row so a subsequent Stripe retry can attempt again — the
+    // grant is the side effect we care about, not the bookkeeping row.
+    //
+    // The current source only wraps `createCreditGrant` in a try/catch. The
+    // inline `SELECT id FROM specialists WHERE stripe_customer_id = ...`
+    // lookup is NOT inside that try, so a DB blip there (e.g. an
+    // `undefined_table` / missing-column / connection-reset error) bubbles up
+    // to Hono's `onError`, which returns 500 — BUT leaves the
+    // `processed_events` row committed. The next retry will then 23505 on the
+    // dedupe insert and silently 200 without ever applying the grant. That's
+    // a missed credit.
+    //
+    // This test asserts the fixed behavior: on lookup failure, the handler
+    // MUST issue a `DELETE FROM processed_events WHERE event_id = ...` (or
+    // equivalent rollback) AND respond 5xx so Stripe retries. The retry then
+    // proceeds normally and the grant is applied.
+
+    const { stripe, constructEvent } = fakeStripeWithVerifier();
+
+    // Shared persistent `processed_events` set across the two requests, so a
+    // real-DB UNIQUE constraint is simulated honestly: the retry will 23505
+    // iff the first attempt failed to roll back.
+    const persistedEventIds = new Set<string>();
+
+    const uniqueViolation = (): Error & { code: string } =>
+      Object.assign(
+        new Error("duplicate key value violates unique constraint \"processed_events_pkey\""),
+        { code: "23505" },
+      );
+
+    // ---- Attempt 1: lookup throws, handler should roll back ----------------
+    constructEvent.mockReturnValueOnce(fakeCheckoutEvent({
+      id: "evt_f9bis",
+      sessionId: "cs_test_f9bis",
+      customer: "cus_known",
+      paymentStatus: "paid",
+      amountTotal: 1000,
+    }));
+
+    const { sql: db1, calls: calls1 } = scriptedSql([
+      // INSERT processed_events — succeeds.
+      {
+        kind: "fn",
+        fn: (_strings, values) => {
+          if (persistedEventIds.has("evt_f9bis")) throw uniqueViolation();
+          persistedEventIds.add("evt_f9bis");
+          return [];
+        },
+      },
+      // SELECT id FROM specialists WHERE stripe_customer_id = ... — THROWS.
+      { kind: "throw", err: new Error("undefined_table: \"specialists\"") },
+      // OPTIONAL third step — the rollback DELETE the handler MUST issue. If
+      // the bug is present, this step is never consumed and `calls1.length`
+      // stays at 2; if the fix is in, the DELETE keyed by event_id fires
+      // here, removes the event from `persistedEventIds`, and we consume the
+      // step.
+      {
+        kind: "fn",
+        fn: (_strings, values) => {
+          // The DELETE should carry the event id "evt_f9bis".
+          if (values.includes("evt_f9bis")) persistedEventIds.delete("evt_f9bis");
+          return [];
+        },
+      },
+    ]);
+
+    const app1 = buildApp({ stripe, db: db1, serviceFeeRate: 0 });
+    const res1 = await fetchApp(app1, "/api/webhooks/stripe", {
+      method: "POST",
+      headers: { "Stripe-Signature": "sig" },
+      body: "{}",
+    });
+
+    // Spec implies retry-able failure → 5xx. The app-level onError handler
+    // returns 500 today; the targeted catch in the route also returns 500.
+    // Either way the status is 500 — assert the class, not the exact body.
+    expect(res1.status).toBeGreaterThanOrEqual(500);
+    expect(res1.status).toBeLessThan(600);
+
+    // The handler MUST have issued the rollback DELETE so the event_id is
+    // available again for the retry. With the bug present, only 2 sql calls
+    // happen (INSERT, SELECT-that-threw) and `persistedEventIds` still
+    // contains "evt_f9bis", which will make attempt 2 hit 23505.
+    expect(calls1.length).toBeGreaterThanOrEqual(3);
+    const rollbackCall = calls1[2];
+    expect(rollbackCall.strings.join("?").toLowerCase()).toContain("delete from processed_events");
+    expect(rollbackCall.values).toContain("evt_f9bis");
+    expect(persistedEventIds.has("evt_f9bis")).toBe(false);
+
+    expect(createCreditGrantMock).not.toHaveBeenCalled();
+
+    // ---- Attempt 2: Stripe retries with the same event id ------------------
+    constructEvent.mockReturnValueOnce(fakeCheckoutEvent({
+      id: "evt_f9bis",
+      sessionId: "cs_test_f9bis",
+      customer: "cus_known",
+      paymentStatus: "paid",
+      amountTotal: 1000,
+    }));
+
+    const { sql: db2, calls: calls2 } = scriptedSql([
+      // INSERT processed_events — must NOT 23505 because attempt 1 rolled
+      // back. We simulate the same shared-set semantics.
+      {
+        kind: "fn",
+        fn: (_strings, _values) => {
+          if (persistedEventIds.has("evt_f9bis")) throw uniqueViolation();
+          persistedEventIds.add("evt_f9bis");
+          return [];
+        },
+      },
+      // SELECT id FROM specialists — this time it works.
+      { kind: "rows", rows: [{ id: "spec-id-1" }] },
+    ]);
+
+    const app2 = buildApp({ stripe, db: db2, serviceFeeRate: 0 });
+    const res2 = await fetchApp(app2, "/api/webhooks/stripe", {
+      method: "POST",
+      headers: { "Stripe-Signature": "sig" },
+      body: "{}",
+    });
+
+    expect(res2.status).toBe(200);
+    expect(await res2.json()).toEqual({ received: true });
+
+    // constructEvent was driven twice — once per attempt — confirming the
+    // retry went through the full handler and was NOT silently deduped at
+    // the dedupe insert.
+    expect(constructEvent).toHaveBeenCalledTimes(2);
+
+    // The retry actually applied the grant.
+    expect(createCreditGrantMock).toHaveBeenCalledTimes(1);
+    const [, grantArgs] = createCreditGrantMock.mock.calls[0];
+    expect(grantArgs).toMatchObject({
+      specialistId: "spec-id-1",
+      amountCents: 1000,
+      idempotencyKey: "cs_test_f9bis",
+      category: "paid",
+      source: "checkout",
+    });
+
+    // Attempt 2 only used INSERT + SELECT — no DELETE, no extra calls.
+    expect(calls2).toHaveLength(2);
+  });
+
   it("duplicate grant (idempotency hit) is treated as success — no rollback, 200", async () => {
     const { stripe, constructEvent } = fakeStripeWithVerifier();
     constructEvent.mockReturnValue(fakeCheckoutEvent({
