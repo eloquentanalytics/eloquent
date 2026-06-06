@@ -17,14 +17,18 @@ const ClaimResponseSchema = z.object({
   id: z.string(),
   request: z.record(z.string(), z.unknown()),
   claim_expires_at: z.string(),
+  /** §7.2 fencing token. Workers must echo this on heartbeat + deliver. */
+  claim_epoch: z.number().int().nonnegative(),
 }).nullable();
 
 const HeartbeatBodySchema = z.object({
   claim_specialist_id: z.string().uuid(),
+  claim_epoch: z.number().int().nonnegative(),
 });
 
 const DeliverBodySchema = z.object({
   claim_specialist_id: z.string().uuid(),
+  claim_epoch: z.number().int().nonnegative(),
   result: z.record(z.string(), z.unknown()),
 });
 
@@ -52,7 +56,7 @@ const claimRoute = createRoute({
   responses: {
     200: {
       content: { "application/json": { schema: ClaimResponseSchema } },
-      description: "Claimed a posted job, or null if none available",
+      description: "Claimed a pending job, or null if none available",
     },
     401: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
@@ -129,6 +133,7 @@ export function registerInternalRoutes(
         id: job.id,
         request: job.request_json as unknown as Record<string, unknown>,
         claim_expires_at: job.claim_expires_at!.toISOString(),
+        claim_epoch: job.claim_epoch,
       },
       200,
     );
@@ -140,6 +145,7 @@ export function registerInternalRoutes(
     const row = await heartbeatClaim(deps.pool, {
       jobId: id,
       claimSpecialistId: body.claim_specialist_id,
+      claimEpoch: body.claim_epoch,
       claimWindowMs: deps.claimWindowMs,
     });
     if (!row) {
@@ -157,6 +163,7 @@ export function registerInternalRoutes(
     const row = await deliverJob(deps.pool, {
       jobId: id,
       claimSpecialistId: body.claim_specialist_id,
+      claimEpoch: body.claim_epoch,
       result: body.result as any,
     });
     if (!row) {

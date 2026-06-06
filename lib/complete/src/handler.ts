@@ -39,6 +39,15 @@ export class JobCancelledError extends Error {
   }
 }
 
+export class JobFailedError extends Error {
+  readonly job: JobRow;
+  constructor(job: JobRow) {
+    super("Job failed during worker execution");
+    this.name = "JobFailedError";
+    this.job = job;
+  }
+}
+
 export class JobPendingError extends Error {
   readonly job: JobRow;
   constructor(job: JobRow) {
@@ -100,7 +109,8 @@ export async function handleChatCompletion(
   }
 
   if (final.status === "expired") throw new JobExpiredError(final);
-  if (final.status === "cancelled_by_requestor") throw new JobCancelledError(final);
+  if (final.status === "failed") throw new JobFailedError(final);
+  if (final.status === "cancelled") throw new JobCancelledError(final);
 
   throw new JobPendingError(final);
 }

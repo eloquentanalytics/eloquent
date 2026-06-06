@@ -7,6 +7,7 @@ import {
   handleChatCompletion,
   IdempotencyConflictError,
   JobExpiredError,
+  JobFailedError,
   JobPendingError,
   JobCancelledError,
 } from "./handler.js";
@@ -99,6 +100,10 @@ const chatCompletionRoute = createRoute({
     500: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
       description: "Server error",
+    },
+    502: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "Worker reported a terminal failure (spec §5.2.3, status='failed')",
     },
     504: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
@@ -208,6 +213,18 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
       }
       if (err instanceof JobCancelledError) {
         return c.json(errorEnvelope(err.message, "cancelled"), 410);
+      }
+      if (err instanceof JobFailedError) {
+        // Worker-supplied error_json may not match the strict OpenAI
+        // envelope schema; normalize it so callers see a well-formed body.
+        const raw = err.job.error_json as
+          | { error?: { message?: unknown; type?: unknown } }
+          | null;
+        const message =
+          typeof raw?.error?.message === "string" ? raw.error.message : err.message;
+        const type =
+          typeof raw?.error?.type === "string" ? raw.error.type : "upstream_error";
+        return c.json(errorEnvelope(message, type), 502);
       }
       if (err instanceof JobExpiredError || err instanceof JobPendingError) {
         return c.json(errorEnvelope(err.message, "timeout"), 504);
