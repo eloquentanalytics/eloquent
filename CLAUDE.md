@@ -114,6 +114,16 @@ depends on. Prefer the CLI over surfacing manual steps when you can.
 | Cloudflare API | DNS edits on `eloquentanalytics.com` (zone id `c908fb3e1faf7b4396e783646a17f3ec`) | No `cf` CLI — use `curl -H "Authorization: Bearer $CF_API_TOKEN_ZONE_DNS" https://api.cloudflare.com/client/v4/zones/<zone-id>/dns_records`. Token lives at `/Users/philipodonnell/Projects/eloquentpoll/.env.local` under `CF_API_TOKEN_ZONE_DNS=cfut_…` (scoped to both `eloquentpolls.com` and `eloquentanalytics.com`) |
 | SSH to Droplet | Production host (`161.35.130.140`) | `ssh -i ~/.ssh/eloquent_do root@161.35.130.140` — the **default** agent key is rejected; use this private key explicitly |
 
+> **Always verify auth, not just install.** A CLI being on PATH (`which stripe`, `which doctl`) tells you nothing about whether its session is alive. Tokens expire silently and the first real call fails with a confusing error. Before relying on a CLI for a deploy step, run a cheap authenticated command:
+>
+> - `doctl databases list` (or any `doctl <resource> list`)
+> - `auth0 tenants list` then `auth0 apps list --no-input --json | head -3`
+> - `stripe config --list` then `stripe events list --limit 1` — `config --list` only shows what's on disk, not whether the token is still valid
+> - `curl -s -H "Authorization: Bearer $CF_API_TOKEN_ZONE_DNS" "https://api.cloudflare.com/client/v4/user/tokens/verify" | grep success`
+> - SSH: `ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 hostname`
+>
+> When a call fails, surface that to the user *before* you propose a deploy plan that depends on the CLI. The Stripe CLI, in particular, holds short-lived OAuth tokens; the live API key from `.env.production` is a safer fallback for non-interactive work (`curl -u "$SK:" https://api.stripe.com/v1/...`).
+
 The polls service's `.env.local` at `/Users/philipodonnell/Projects/eloquentpoll/.env.local` also holds working values for `DATABASE_URL`, `AUTH0_DOMAIN`, etc. — useful when you need a known-good reference for a value the account service shares with polls.
 
 Common non-interactive patterns:
