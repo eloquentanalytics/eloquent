@@ -387,7 +387,12 @@ describe("hold lifecycle emits audit rows (SPEC §2.2)", () => {
       identifier,
       ttlSeconds: 60,
     });
-    if (!second.placed) throw new Error("idempotent re-place did not succeed");
+    // Lib signals idempotent re-place via the duplicate branch (placed:false
+    // + reason:"duplicate" + the original holdId). The route layer translates
+    // this to 200 with the existing hold.
+    if (second.placed !== false || second.reason !== "duplicate") {
+      throw new Error(`expected duplicate branch, got ${JSON.stringify(second)}`);
+    }
     expect(second.holdId).toBe(first.holdId);
 
     const [{ count }] = await db`
