@@ -534,11 +534,21 @@ export async function placeHold(
         VALUES (${actorSpecialistId}, ${costMills}, ${identifier}, ${expiresAt})
         RETURNING id, expires_at
       `;
-      return {
-        placed: true,
-        holdId: inserted.id as string,
-        expiresAt: inserted.expires_at as Date,
-      };
+      const holdId = inserted.id as string;
+      const expires = inserted.expires_at as Date;
+      // SPEC §2.2 — audit row for the new hold. Same-tx with the INSERT.
+      await emitAuditEvent(tx, {
+        eventType: "usage.hold_placed",
+        actorSpecialistId,
+        targetSpecialistId: rootId,
+        metadata: {
+          hold_id: holdId,
+          identifier,
+          cost_mills: costMills,
+          expires_at: expires.toISOString(),
+        },
+      });
+      return { placed: true, holdId, expiresAt: expires };
     } catch (err: unknown) {
       if (isUniqueViolation(err)) {
         const [row] = await tx`
@@ -667,11 +677,22 @@ export async function settleHold(
       WHERE id = ${holdId}
     `;
 
-    return {
-      settled: true,
-      eventId,
-      refundedMills: holdMills - finalCostMills,
-    };
+    const refundedMills = holdMills - finalCostMills;
+    // SPEC §2.2 — audit row for the settlement. Same-tx with the UPDATE.
+    await emitAuditEvent(tx, {
+      eventType: "usage.hold_settled",
+      actorSpecialistId: null,
+      targetSpecialistId: rootId,
+      metadata: {
+        hold_id: holdId,
+        event_id: eventId,
+        event_identifier: eventIdentifier,
+        final_cost_mills: finalCostMills,
+        refunded_mills: refundedMills,
+      },
+    });
+
+    return { settled: true, eventId, refundedMills };
   });
 }
 
@@ -735,6 +756,13 @@ export async function releaseHold(
       SET released_at = now()
       WHERE id = ${holdId}
     `;
+    // SPEC §2.2 — audit row for the explicit release. Same-tx with the UPDATE.
+    await emitAuditEvent(tx, {
+      eventType: "usage.hold_released",
+      actorSpecialistId: null,
+      targetSpecialistId: rootId,
+      metadata: { hold_id: holdId },
+    });
     return { released: true, alreadyClosed: false };
   });
 }
