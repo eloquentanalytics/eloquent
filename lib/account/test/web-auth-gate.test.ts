@@ -28,9 +28,18 @@ vi.mock("../src/lib/specialists.js", () => ({
     specialist: { id: "spec-id-1", email: "u@e.co" },
     isNew: false,
   })),
+  getSpecialistById: vi.fn(async (_db: unknown, id: string) => ({
+    id,
+    email: "u@e.co",
+    ownerId: null,
+    auth0UserId: "auth0|u",
+    walletAddress: null,
+    disabledAt: null,
+    createdAt: new Date().toISOString(),
+  })),
 }));
 
-import { buildApp, fetchApp, VALID_BEARER, BAD_BEARER } from "./_setup.js";
+import { buildApp, fetchApp, bake, VALID_BEARER, BAD_BEARER } from "./_setup.js";
 
 describe("web auth gate", () => {
   beforeEach(() => {
@@ -123,6 +132,26 @@ describe("web auth gate", () => {
     expect(res.status).toBe(401);
     const loc = res.headers.get("Location") ?? "";
     expect(loc).not.toContain("/api/auth/login");
+  });
+
+  // Regression for the "SPA bounce after OAuth" bug: the API auth middleware
+  // must accept the same sealed session cookie the web gate accepts, otherwise
+  // the SPA's first /api/* call after sign-in 401s, app.js bounces to login,
+  // and the user goes back to Auth0 — even though the OAuth flow succeeded.
+  it("GET /api/specialists/<id> with a valid session cookie returns 200 (no Bearer required)", async () => {
+    const { TEST_SESSION } = await import("./_setup.js");
+    const app = buildApp({
+      // Real db fake: the requireOwner check after the auth middleware needs
+      // a tagged-template that returns a row matching the session's specialist.
+      // Stub it to return an empty array — the path under test (`target ===
+      // caller`) short-circuits before any SQL is executed.
+      db: ((() => []) as unknown as import("postgres").Sql),
+    });
+    const sealed = await bake(TEST_SESSION);
+    const res = await fetchApp(app, "/api/specialists/spec-id-1", {
+      headers: { Cookie: `eq_account_session=${sealed}` },
+    });
+    expect(res.status).toBe(200);
   });
 
   it("discovery: GET /robots.txt passes the gate (200, no redirect)", async () => {

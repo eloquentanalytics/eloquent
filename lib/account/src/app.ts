@@ -127,8 +127,10 @@ export function createAccountApp(deps: AppDeps): Hono {
   // three exact paths (/, /app, /app/) and lets everything else pass through.
   app.use("*", createWebGateMiddleware({ db, auth0Secret }));
 
-  // (6) Bearer auth for the JSON API — unchanged.
-  const authMiddleware = createAuthMiddleware(db);
+  // (6) API auth: accepts Bearer eqk-… (automation) or a sealed session
+  // cookie (browser shells, per §13.5). Without auth0Secret only the
+  // Bearer path works — the session-cookie branch degrades to 401.
+  const authMiddleware = createAuthMiddleware(db, { auth0Secret });
   app.use("/api/specialists/*", authMiddleware);
   app.use("/api/specialists", authMiddleware);
   app.use("/api/keys/*", authMiddleware);

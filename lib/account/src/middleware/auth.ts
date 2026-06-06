@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import type postgres from "postgres";
 import { lookupApiKey } from "../lib/api-keys.js";
+import { unsealSession, getCookie, SESSION_COOKIE_NAME } from "../lib/session.js";
 
 declare module "hono" {
   interface ContextVariableMap {
@@ -9,30 +10,48 @@ declare module "hono" {
 }
 
 /**
- * Bearer-token middleware (SPEC §5.1). Extracts the token, runs the
- * §5.2 lookup, attaches `specialistId` to the request context. Auth
- * failures collapse to a single 401 — no detail about why.
+ * API auth middleware (SPEC §5.1, §13.5).
+ *
+ * Accepts either path:
+ *   - `Authorization: Bearer eqk-…` → §5.2 lookup against api_keys (the
+ *     primary path for programmatic clients).
+ *   - A valid sealed session cookie set by the OAuth callback → the
+ *     browser-shell path (the human dashboard at /app/* and the agent
+ *     console at / both call /api/* with the cookie).
+ *
+ * Either path attaches `specialistId` to the context. Auth failures
+ * collapse to a single 401 — no detail about why. When BOTH are present
+ * Bearer wins so a key explicitly attached by the agent console's
+ * automation form overrides any leftover session cookie.
  */
-export function createAuthMiddleware(db: postgres.Sql): MiddlewareHandler {
+export function createAuthMiddleware(
+  db: postgres.Sql,
+  opts: { auth0Secret?: string } = {},
+): MiddlewareHandler {
+  const { auth0Secret } = opts;
   return async (c, next) => {
     const authHeader = c.req.header("Authorization");
-    if (!authHeader?.startsWith("Bearer ")) {
-      return c.json({ error: "Authentication required" }, 401);
+    if (authHeader?.startsWith("Bearer ")) {
+      const token = authHeader.slice(7);
+      if (!token) return c.json({ error: "Authentication required" }, 401);
+      const result = await lookupApiKey(db, token);
+      if (!result) return c.json({ error: "Invalid or revoked API key" }, 401);
+      c.set("specialistId", result.specialistId);
+      return next();
     }
 
-    const token = authHeader.slice(7);
-    if (!token) {
-      return c.json({ error: "Authentication required" }, 401);
+    if (auth0Secret) {
+      const sessionCookie = getCookie(c, SESSION_COOKIE_NAME);
+      if (sessionCookie) {
+        const session = await unsealSession(sessionCookie, auth0Secret);
+        if (session) {
+          c.set("specialistId", session.specialistId);
+          return next();
+        }
+      }
     }
 
-    const result = await lookupApiKey(db, token);
-    if (!result) {
-      return c.json({ error: "Invalid or revoked API key" }, 401);
-    }
-
-    c.set("specialistId", result.specialistId);
-
-    await next();
+    return c.json({ error: "Authentication required" }, 401);
   };
 }
 
