@@ -139,6 +139,17 @@ const CATALOG_META: SurfaceMetadata = {
   detection_rule: "GET request to /api/surfaces",
 };
 
+const OPENAPI_META: SurfaceMetadata = {
+  pattern_id: "openapi_document",
+  category: "standard",
+  user_types: ["coding_agent"],
+  description: "Aggregated OpenAPI 3 document covering every registered surface",
+  user_story:
+    "As a coding agent integrating a service, I fetch /api/openapi to get a single OpenAPI document describing every endpoint this process exposes, so I can generate a client without crawling.",
+  artifacts: ["GET /api/openapi"],
+  detection_rule: "GET request to /api/openapi",
+};
+
 export function mountAll(router: SurfaceRouter, opts: MountAllOptions): void {
   const { backend, config } = opts;
   const sink = opts.telemetry ?? defaultSink;
@@ -179,6 +190,26 @@ export function mountAll(router: SurfaceRouter, opts: MountAllOptions): void {
   scopedRouter(router, CATALOG_META, services).get("/api/surfaces", (ctx: RequestContext) =>
     ctx.json(listSurfaces()),
   );
+
+  // Aggregated OpenAPI 3 document — also a traced surface, also unregistered
+  // (the catalog and the openapi doc are intrinsic to mountAll, not optional
+  // surfaces a host can disable). Per-surface `openapi:` fragments contribute
+  // to the `paths` map via collectOpenApiPaths(); we wrap them in a minimal
+  // valid OpenAPI 3 envelope so the response is a usable spec, not just a
+  // bag of operation objects.
+  scopedRouter(router, OPENAPI_META, services).get("/api/openapi", (ctx: RequestContext) => {
+    const base = config.baseUrl.replace(/\/$/, "");
+    return ctx.json({
+      openapi: "3.0.3",
+      info: {
+        title: config.serviceName,
+        version: "1.0.0",
+        ...(config.contact ? { contact: { email: config.contact } } : {}),
+      },
+      servers: [{ url: base }],
+      paths: collectOpenApiPaths(),
+    });
+  });
 
   // Mount each enabled active surface.
   for (const reg of registry.values()) {

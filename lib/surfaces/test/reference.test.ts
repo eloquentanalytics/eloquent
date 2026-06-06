@@ -48,6 +48,33 @@ describe("terminal surfaces", () => {
     expect(list.some((s) => s.pattern_id === "robots_txt")).toBe(true);
   });
 
+  // Regression for the openapi-not-mounted bug:
+  // surfaces declare per-route `openapi:` fragments and the agent_homepage +
+  // human_homepage advertise GET /api/openapi as a discovery endpoint, but no
+  // surface actually mounted that path — agents following the homepage link
+  // got 404. mountAll now mounts the aggregated document next to /api/surfaces.
+  it("serves an OpenAPI document aggregated from every registered surface at /api/openapi", async () => {
+    const { app } = makeApp();
+    const res = await app.request("/api/openapi");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/json");
+
+    const doc = (await res.json()) as {
+      openapi: string;
+      info: { title: string };
+      paths: Record<string, unknown>;
+    };
+    expect(doc.openapi).toMatch(/^3\./);
+    expect(doc.info.title).toBe("Test Service");
+
+    // At minimum, fragments contributed by the builtin discovery surfaces
+    // (robots, sitemap, llms.txt, oauth discovery, api catalog, MCP card,
+    // A2A card) must be present in the aggregated paths map.
+    expect(doc.paths["/robots.txt"]).toBeTruthy();
+    expect(doc.paths["/llms.txt"]).toBeTruthy();
+    expect(doc.paths["/.well-known/mcp/server-card.json"]).toBeTruthy();
+  });
+
   it("includes mirror + llm tools in the MCP server card", async () => {
     const { app } = makeApp();
     const res = await app.request("/.well-known/mcp/server-card.json");
