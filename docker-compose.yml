@@ -87,7 +87,27 @@ services:
     environment:
       ELOQUENT_SERVICE: account
       PORT: "3000"
+      NODE_ENV: production
+      BASE_URL: https://account.eloquentanalytics.com
+      APP_BASE_URL: https://account.eloquentanalytics.com
+      PUBLIC_URL: https://account.eloquentanalytics.com
       DATABASE_URL: ${ACCOUNT_DATABASE_URL}
+      # Auth0: account has its own Auth0 application (callback on account.*),
+      # distinct from polls's app (callback on polls.*). AUTH0_DOMAIN and
+      # AUTH0_SECRET are shared (same tenant, per-service cookie sealing).
+      AUTH0_DOMAIN: ${AUTH0_DOMAIN}
+      AUTH0_CLIENT_ID: ${ACCOUNT_AUTH0_CLIENT_ID}
+      AUTH0_CLIENT_SECRET: ${ACCOUNT_AUTH0_CLIENT_SECRET}
+      AUTH0_SECRET: ${AUTH0_SECRET}
+      # x402 deposit flow (SPEC §6.6).
+      X402_FACILITATOR_URL: ${X402_FACILITATOR_URL}
+      X402_RECEIVE_ADDRESS: ${X402_RECEIVE_ADDRESS}
+      # Internal gate for service-to-service writes (SPEC §5.4).
+      ACCOUNT_INTERNAL_IP_ALLOWLIST: ${ACCOUNT_INTERNAL_IP_ALLOWLIST}
+      ACCOUNT_INTERNAL_SECRET: ${ACCOUNT_INTERNAL_SECRET}
+      # Stripe: shared secret key; account-side webhook endpoint has its own secret.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
+      STRIPE_WEBHOOK_SECRET: ${ACCOUNT_STRIPE_WEBHOOK_SECRET}
 
   redis:
     image: redis:7
