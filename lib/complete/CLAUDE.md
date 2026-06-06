@@ -17,7 +17,7 @@ npm start                   # node --import tsx src/main.ts
 
 ## Local issue tracker
 
-Taskwarrior is available on this machine for lightweight agent-visible issues. Use `task add "..."`, `task list`, and `task <id> done`. Data is stored in `~/.task`.
+Taskwarrior is available on this machine. See repo-root `CLAUDE.md` § Local issue tracker for syntax (especially hyphenated tags and `task help add` vs `task add --help`).
 
 ## Env vars
 
@@ -62,7 +62,7 @@ Complete shares the `eloquent` Postgres instance. Each service owns one schema w
 - `src/queue/` — Redis-backed async job queue
 - `src/transform/` — request/response transforms
 - `src/search/` — synthetic search (Brave backend)
-- `tests/` — see `dev/TESTING.md` for the full testing pyramid
+- `test/` — see `dev/TESTING.md` for the full testing pyramid
 
 ## Testing discipline
 

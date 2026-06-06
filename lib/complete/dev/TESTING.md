@@ -19,10 +19,10 @@ npm run test:integration         # vitest.integration.config.ts
 ```
 
 `npm test` runs everything that does not touch the network:
-`tests/{unit,contract,mocked,snapshot,property}/**`. It should pass
+`test/{unit,contract,mocked,snapshot,property}/**`. It should pass
 offline, on any machine, in a second or two, with no env vars.
 
-`npm run test:integration` runs `tests/integration/**` and needs
+`npm run test:integration` runs `test/integration/**` and needs
 `LITELLM_BASE_URL` and `LITELLM_MASTER_KEY` in `.env.local`. The Brave
 and search-e2e integration tests additionally need `BRAVE_API_KEY` and
 skip themselves silently if it's absent.
@@ -35,21 +35,21 @@ remote availability.
 
 ```
             ┌──────────────────────────────────┐
-            │ tests/integration/               │  live LiteLLM
+            │ test/integration/               │  live LiteLLM
             │ narrow, credentialed             │  live Brave
             ├──────────────────────────────────┤
-            │ tests/mocked/                    │  canned provider bodies
+            │ test/mocked/                    │  canned provider bodies
             │ undici MockAgent                 │  via MockAgent
             ├──────────────────────────────────┤
-            │ tests/snapshot/                  │  locked regression
+            │ test/snapshot/                  │  locked regression
             │ fixture × profile × combo        │  of transform outputs
             ├──────────────────────────────────┤
-            │ tests/property/                  │  fast-check invariants
+            │ test/property/                  │  fast-check invariants
             ├──────────────────────────────────┤
-            │ tests/contract/                  │  outgoing-request shape
+            │ test/contract/                  │  outgoing-request shape
             │ full compatible matrix           │  across profiles
             ├──────────────────────────────────┤
-            │ tests/unit/                      │  no network, no mocks
+            │ test/unit/                      │  no network, no mocks
             │ detection / transforms / helpers │  pure functions
             └──────────────────────────────────┘
 ```
@@ -63,24 +63,24 @@ layer can be exhaustive in its own axis without duplicating work.
 
 | Assertion class | Owning layer | File(s) |
 |---|---|---|
-| Capability **detection** from request fields | unit | `tests/unit/{000…111}.test.ts` |
-| Capability **compatibility** per profile | unit | `tests/unit/{000…111}.test.ts` |
-| `<function_call>` **parser edge cases** (malformed JSON, nested braces, code fences, multiple blocks, missing fields) | unit | `tests/unit/extraction.test.ts` |
-| `<thinking>` extraction edge cases | unit | `tests/unit/response/010-reasoning.test.ts` |
-| Simplified-surface contracts (`tool_choice` stripping, reasoning-level collapse, parallel-call collapse, `search_context_size` drop) | unit | `tests/unit/simplified-surface.test.ts`, `tests/unit/search/simplified-surface.test.ts` |
-| Multi-turn synthetic-tool rewriting (G9) + stable IDs | unit | `tests/unit/multiturn.test.ts` |
-| Message-shape preservation (array content, mixed assistant messages) | unit | `tests/unit/message-shapes.test.ts` |
-| Upstream error → OpenAI envelope mapping | unit + mocked | `tests/unit/upstream-errors.test.ts`, `tests/mocked/upstream-errors.test.ts` |
-| Search executor pipeline (query derivation, cache, Brave backend, formatting, injection safety) | unit | `tests/unit/search/*.test.ts` |
-| §7.4 assertion helpers themselves | unit | `tests/unit/validators.test.ts` |
-| **Outgoing request shape** (model rewrite, synthetic fields gone, `tool_choice` gone, native fields preserved, passthrough keys preserved) **across the full (fixture × compatible-profile) matrix** | contract | `tests/contract/request-shape.test.ts` |
-| **Search pipeline contract** across real profiles | contract | `tests/contract/search-pipeline.test.ts` |
-| **Locked transform outputs** (regression floor) | snapshot | `tests/snapshot/{request,response}-transforms.test.ts` |
-| **Invariants** (round-trip, idempotency, at-most-one tool, extraction determinism) | property | `tests/property/invariants.test.ts` |
-| **Provider response shapes** (Anthropic `tool_use`, DeepSeek `reasoning_content`, OpenAI parallel `tool_calls`, Gemini grounding, Perplexity citations, synthetic variants) via mocked upstream | mocked | `tests/mocked/response-shapes.test.ts` |
-| **Upstream error mapping end-to-end** via mocked upstream | mocked | `tests/mocked/upstream-errors.test.ts` |
-| **Live provider behavior** | integration | `tests/integration/**` |
-| **Provider‑specific native response surface** (o‑series reasoning‑token usage, Perplexity citations, Gemini grounding, DeepSeek `reasoning_content`, Anthropic `tool_use` → `tool_calls`) | integration | `tests/integration/native-assertions.integration.test.ts` |
+| Capability **detection** from request fields | unit | `test/unit/{000…111}.test.ts` |
+| Capability **compatibility** per profile | unit | `test/unit/{000…111}.test.ts` |
+| `<function_call>` **parser edge cases** (malformed JSON, nested braces, code fences, multiple blocks, missing fields) | unit | `test/unit/extraction.test.ts` |
+| `<thinking>` extraction edge cases | unit | `test/unit/response/010-reasoning.test.ts` |
+| Simplified-surface contracts (`tool_choice` stripping, reasoning-level collapse, parallel-call collapse, `search_context_size` drop) | unit | `test/unit/simplified-surface.test.ts`, `test/unit/search/simplified-surface.test.ts` |
+| Multi-turn synthetic-tool rewriting (G9) + stable IDs | unit | `test/unit/multiturn.test.ts` |
+| Message-shape preservation (array content, mixed assistant messages) | unit | `test/unit/message-shapes.test.ts` |
+| Upstream error → OpenAI envelope mapping | unit + mocked | `test/unit/upstream-errors.test.ts`, `test/mocked/upstream-errors.test.ts` |
+| Search executor pipeline (query derivation, cache, Brave backend, formatting, injection safety) | unit | `test/unit/search/*.test.ts` |
+| §7.4 assertion helpers themselves | unit | `test/unit/validators.test.ts` |
+| **Outgoing request shape** (model rewrite, synthetic fields gone, `tool_choice` gone, native fields preserved, passthrough keys preserved) **across the full (fixture × compatible-profile) matrix** | contract | `test/contract/request-shape.test.ts` |
+| **Search pipeline contract** across real profiles | contract | `test/contract/search-pipeline.test.ts` |
+| **Locked transform outputs** (regression floor) | snapshot | `test/snapshot/{request,response}-transforms.test.ts` |
+| **Invariants** (round-trip, idempotency, at-most-one tool, extraction determinism) | property | `test/property/invariants.test.ts` |
+| **Provider response shapes** (Anthropic `tool_use`, DeepSeek `reasoning_content`, OpenAI parallel `tool_calls`, Gemini grounding, Perplexity citations, synthetic variants) via mocked upstream | mocked | `test/mocked/response-shapes.test.ts` |
+| **Upstream error mapping end-to-end** via mocked upstream | mocked | `test/mocked/upstream-errors.test.ts` |
+| **Live provider behavior** | integration | `test/integration/**` |
+| **Provider‑specific native response surface** (o‑series reasoning‑token usage, Perplexity citations, Gemini grounding, DeepSeek `reasoning_content`, Anthropic `tool_use` → `tool_calls`) | integration | `test/integration/native-assertions.integration.test.ts` |
 
 **If you are about to assert something, check this table first.** If
 the assertion already has an owning layer, add it there — or if it
@@ -107,10 +107,10 @@ being *requested* by the caller:
 The suffix `-search`, `-reasoning-tools`, etc. is informational
 only — the bits are the source of truth. This convention is used by:
 
-- `tests/fixtures/requests/{000…111}.ts` — request fixture sets
-- `tests/unit/{000…111}.test.ts` — request-side capability tests
-- `tests/unit/response/{000…111}.test.ts` — response-side combo tests
-- `tests/integration/{000…111}.integration.test.ts` — live tests
+- `test/fixtures/requests/{000…111}.ts` — request fixture sets
+- `test/unit/{000…111}.test.ts` — request-side capability tests
+- `test/unit/response/{000…111}.test.ts` — response-side combo tests
+- `test/integration/{000…111}.integration.test.ts` — live tests
 
 Eight combos × four locations = 32 files. When you add a new fixture
 variant or assertion for a combo, put it in all four places if it
@@ -120,7 +120,7 @@ answer a different question (see "Layer ownership" above).
 ## Fixtures
 
 ```
-tests/fixtures/
+test/fixtures/
   model-profiles.ts            # 10 synthetic profiles covering
                                # constraint combinations
   real-models.ts               # profiles that exist in real LiteLLM
@@ -170,7 +170,7 @@ automatically.
 
 ## Helpers
 
-`tests/helpers/validators.ts` owns the reusable assertion library.
+`test/helpers/validators.ts` owns the reusable assertion library.
 
 - `validateRequestFixture(req)` — minimum structural sanity on a
   request fixture (`model`, `messages`).
@@ -193,13 +193,13 @@ automatically.
   that reused IDs carry identical `(name, arguments)`.
 - `assertOpenAIErrorShape(body)` — error envelope structure.
 
-`tests/helpers/mock-brave.ts` exposes `scriptedBraveBackend(...)`, a
+`test/helpers/mock-brave.ts` exposes `scriptedBraveBackend(...)`, a
 drop-in replacement for `BraveBackend` in unit/contract tests.
 
-`tests/helpers/mock-fetch.ts` + `tests/mocked/helpers/mock-litellm.ts`
-wire undici's `MockAgent` for the `tests/mocked/` layer.
+`test/helpers/mock-fetch.ts` + `test/mocked/helpers/mock-litellm.ts`
+wire undici's `MockAgent` for the `test/mocked/` layer.
 
-`tests/helpers/integration.ts` exposes `sendRequest(req)` which
+`test/helpers/integration.ts` exposes `sendRequest(req)` which
 `fetch`es `${LITELLM_BASE_URL}/v1/chat/completions` and maps non-2xx
 responses through `mapUpstreamError`.
 
@@ -207,44 +207,44 @@ responses through `mapUpstreamError`.
 
 ```
 Is it about a pure function (detect, transform, extraction, helper)?
-├── YES → tests/unit/
+├── YES → test/unit/
 │         ├── Parser/regex edge case for <function_call>?
-│         │   → tests/unit/extraction.test.ts
+│         │   → test/unit/extraction.test.ts
 │         ├── Reasoning extraction edge case?
-│         │   → tests/unit/response/010-reasoning.test.ts
+│         │   → test/unit/response/010-reasoning.test.ts
 │         ├── One of the simplified-surface rules (§1a)?
-│         │   → tests/unit/simplified-surface.test.ts
-│         │     (or tests/unit/search/simplified-surface.test.ts for search)
+│         │   → test/unit/simplified-surface.test.ts
+│         │     (or test/unit/search/simplified-surface.test.ts for search)
 │         ├── Search subsystem (query, cache, backend, format, inject)?
-│         │   → tests/unit/search/*
+│         │   → test/unit/search/*
 │         ├── Multi-turn conversation rewriting (G9)?
-│         │   → tests/unit/multiturn.test.ts
+│         │   → test/unit/multiturn.test.ts
 │         ├── Message shape (array content, mixed roles)?
-│         │   → tests/unit/message-shapes.test.ts
+│         │   → test/unit/message-shapes.test.ts
 │         ├── Error mapping function?
-│         │   → tests/unit/upstream-errors.test.ts
+│         │   → test/unit/upstream-errors.test.ts
 │         └── Behavior of a specific cap combo?
-│             → tests/unit/{combo}.test.ts (request side)
-│               or tests/unit/response/{combo}.test.ts (response side)
+│             → test/unit/{combo}.test.ts (request side)
+│               or test/unit/response/{combo}.test.ts (response side)
 │
 └── NO. Does it care about the outgoing request SHAPE across profiles?
-    ├── YES → tests/contract/
+    ├── YES → test/contract/
     │         ├── General request shape → request-shape.test.ts
     │         └── Search-specific pipeline → search-pipeline.test.ts
     │
     └── NO. Does it care about how we handle a specific UPSTREAM BODY?
-        ├── YES → tests/mocked/
+        ├── YES → test/mocked/
         │         ├── Happy-path provider bodies → response-shapes.test.ts
         │         └── Error-status bodies → upstream-errors.test.ts
         │
         └── NO. Is it an invariant (∀ inputs)?
-            ├── YES → tests/property/invariants.test.ts
+            ├── YES → test/property/invariants.test.ts
             │
             └── NO. Is it a regression-locking snapshot of a transform?
-                ├── YES → tests/snapshot/{request,response}-transforms.test.ts
+                ├── YES → test/snapshot/{request,response}-transforms.test.ts
                 │
                 └── NO. It needs a live LiteLLM (or Brave) call.
-                    → tests/integration/
+                    → test/integration/
 ```
 
 If the test doesn't obviously fit anywhere, stop and re-read the spec
@@ -318,11 +318,11 @@ are not part of the default loop. Run them before landing changes to
 production code paths that touch dispatch, provider normalisation,
 or the search executor's live behaviour.
 
-- `tests/integration/{000…111}.integration.test.ts` — every combo
+- `test/integration/{000…111}.integration.test.ts` — every combo
   against every compatible real profile.
-- `tests/integration/search-brave.integration.test.ts` — Brave API
+- `test/integration/search-brave.integration.test.ts` — Brave API
   only; skipped without `BRAVE_API_KEY`.
-- `tests/integration/search-e2e.integration.test.ts` — Brave +
+- `test/integration/search-e2e.integration.test.ts` — Brave +
   LiteLLM; skipped without both credentials.
 
 Expect occasional flakes from provider-side latency or rate limits.
@@ -337,9 +337,9 @@ Rerun; investigate if it persists.
   (the combo unit tests and snapshot grid auto-enumerate).
 - Snapshot churn after a refactor? Diff carefully. Don't `-u` without
   reading every hunk.
-- New provider quirk? It belongs in `tests/mocked/response-shapes.test.ts`
-  with a fixture under `tests/fixtures/responses/native/`, and a
-  sibling live assertion in `tests/integration/native-assertions.*`
+- New provider quirk? It belongs in `test/mocked/response-shapes.test.ts`
+  with a fixture under `test/fixtures/responses/native/`, and a
+  sibling live assertion in `test/integration/native-assertions.*`
   (spec §7.2.7) once that file exists.
 - Never rewrite a unit test to escape a failure by loosening the
   assertion. If the behaviour genuinely changed, update the spec
