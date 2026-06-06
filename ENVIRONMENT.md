@@ -154,6 +154,20 @@ ssh -i ~/.ssh/eloquent_do root@161.35.130.140 \
 
 A malformed line keeps the next-restarted container in a crash loop — always `docker compose logs <svc> --tail 30` after `up -d`.
 
+### Suffixed env-var naming pattern
+
+Many env keys are **namespaced by which service is meant to consume them**, then re-mapped into the unprefixed name inside the container. Three suffix styles are in use:
+
+| Suffix | Example | Means |
+|---|---|---|
+| `__<SVC>` | `ACCOUNT_AUTH0_CLIENT_ID` | The value the **`<svc>`** service should see as `AUTH0_CLIENT_ID`. Lets account + polls hold distinct Auth0 apps without overwriting each other. |
+| `__<SVC>__POLLS` / `__COMPLETE` / `__ACCOUNT` | `ELOQUENT_API_KEY__COMPLETE`, `ACCOUNT_API_KEY__POLLS` | A bearer key by which **the named consumer** authenticates to **the named producer**. `ACCOUNT_API_KEY__POLLS` is the key polls uses when calling account. |
+| `__INJECT_FOR_USE_BY_<SVC>_SERVICE` | `ELOQUENT_API_KEY__INJECT_FOR_USE_BY_POLLS_SERVICE` | Same logical key as the bare name, but explicitly injected into one service's container. Used when the bare name `ELOQUENT_API_KEY` is reserved for a different purpose or when the deployer wants the compose file to read self-documenting. |
+
+The bare un-suffixed name (e.g. `ELOQUENT_API_KEY`, `AUTH0_DOMAIN`) is always also present, and is shared by every service that consumes the SAME logical value. When a suffixed alias exists, the compose file maps the suffix → unsuffixed name at the container boundary.
+
+**Operational consequence:** if docker-compose.yml references `${ELOQUENT_API_KEY__INJECT_FOR_USE_BY_POLLS_SERVICE}` but `.env` only has the bare `ELOQUENT_API_KEY=` (or no value at all), polls boots with an empty string and crashes at `required()` in `config.ts`. Docker Compose only emits a *warning* — never a fatal — for the un-interpolated variable, so a stale `.env` can crash-restart-loop a container for hours before anyone notices. Run `bash scripts/audit-prod-env.sh` after every `.env` edit to catch this proactively.
+
 ## Deploy mechanism
 
 `/opt/eloquent` is not a git working tree. Deploys are an `rsync` from this checkout:
