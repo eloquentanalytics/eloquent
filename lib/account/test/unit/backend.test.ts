@@ -57,8 +57,8 @@ vi.mock("../../src/lib/api-keys.js", () => ({
   revokeApiKey: vi.fn(),
 }));
 
-// `billing.js` may grow `placeUsageHold` / `settleUsageHold` /
-// `releaseUsageHold` later. We pre-declare them on the mock so the handler
+// `billing.js` may grow `placeHold` / `settleHold` /
+// `releaseHold` later. We pre-declare them on the mock so the handler
 // can import them once the implementation lands. They are referenced by the
 // handler under those names per the natural carrying of SPEC §7.5–§7.7 naming.
 vi.mock("../../src/lib/billing.js", () => ({
@@ -66,9 +66,9 @@ vi.mock("../../src/lib/billing.js", () => ({
   getEffectiveBalance: vi.fn(),
   recordUsageEvent: vi.fn(),
   createCreditGrant: vi.fn(),
-  placeUsageHold: vi.fn(),
-  settleUsageHold: vi.fn(),
-  releaseUsageHold: vi.fn(),
+  placeHold: vi.fn(),
+  settleHold: vi.fn(),
+  releaseHold: vi.fn(),
 }));
 
 vi.mock("../../src/lib/audit.js", () => ({
@@ -105,10 +105,10 @@ describe("backend §8: place_hold", () => {
     expect(typeof backend.place_hold).toBe("function");
   });
 
-  it("forwards args to placeUsageHold and returns the result", async () => {
+  it("forwards args to placeHold and returns the result", async () => {
     const backend = makeBackend();
-    const placeFn = (billingMod as unknown as { placeUsageHold: ReturnType<typeof vi.fn> })
-      .placeUsageHold;
+    const placeFn = (billingMod as unknown as { placeHold: ReturnType<typeof vi.fn> })
+      .placeHold;
     placeFn.mockResolvedValueOnce({
       placed: true,
       holdId: "hold-1",
@@ -140,8 +140,8 @@ describe("backend §8: place_hold", () => {
 
   it("returns the lib's rejection shape unchanged (insufficient_balance)", async () => {
     const backend = makeBackend();
-    const placeFn = (billingMod as unknown as { placeUsageHold: ReturnType<typeof vi.fn> })
-      .placeUsageHold;
+    const placeFn = (billingMod as unknown as { placeHold: ReturnType<typeof vi.fn> })
+      .placeHold;
     placeFn.mockResolvedValueOnce({
       placed: false,
       reason: "insufficient_balance",
@@ -167,10 +167,10 @@ describe("backend §8: settle_hold", () => {
     expect(typeof backend.settle_hold).toBe("function");
   });
 
-  it("forwards args to settleUsageHold and returns the result", async () => {
+  it("forwards args to settleHold and returns the result", async () => {
     const backend = makeBackend();
-    const settleFn = (billingMod as unknown as { settleUsageHold: ReturnType<typeof vi.fn> })
-      .settleUsageHold;
+    const settleFn = (billingMod as unknown as { settleHold: ReturnType<typeof vi.fn> })
+      .settleHold;
     settleFn.mockResolvedValueOnce({
       settled: true,
       eventId: "evt-1",
@@ -200,8 +200,8 @@ describe("backend §8: settle_hold", () => {
 
   it("returns the lib's rejection shape unchanged (over_spend)", async () => {
     const backend = makeBackend();
-    const settleFn = (billingMod as unknown as { settleUsageHold: ReturnType<typeof vi.fn> })
-      .settleUsageHold;
+    const settleFn = (billingMod as unknown as { settleHold: ReturnType<typeof vi.fn> })
+      .settleHold;
     settleFn.mockResolvedValueOnce({ settled: false, reason: "over_spend" });
 
     const out = await backend.settle_hold({
@@ -224,10 +224,10 @@ describe("backend §8: release_hold", () => {
     expect(typeof backend.release_hold).toBe("function");
   });
 
-  it("forwards holdId to releaseUsageHold and returns the result", async () => {
+  it("forwards holdId to releaseHold and returns the result", async () => {
     const backend = makeBackend();
-    const releaseFn = (billingMod as unknown as { releaseUsageHold: ReturnType<typeof vi.fn> })
-      .releaseUsageHold;
+    const releaseFn = (billingMod as unknown as { releaseHold: ReturnType<typeof vi.fn> })
+      .releaseHold;
     releaseFn.mockResolvedValueOnce({ released: true, alreadyClosed: false });
 
     const out = await backend.release_hold({ holdId: "hold-1" });
@@ -248,8 +248,8 @@ describe("backend §8: release_hold", () => {
 
   it("returns the lib's settled-state rejection unchanged", async () => {
     const backend = makeBackend();
-    const releaseFn = (billingMod as unknown as { releaseUsageHold: ReturnType<typeof vi.fn> })
-      .releaseUsageHold;
+    const releaseFn = (billingMod as unknown as { releaseHold: ReturnType<typeof vi.fn> })
+      .releaseHold;
     releaseFn.mockResolvedValueOnce({ released: false, reason: "settled" });
 
     const out = await backend.release_hold({ holdId: "hold-1" });
