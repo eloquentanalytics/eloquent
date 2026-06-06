@@ -12,7 +12,7 @@
 <title>Eloquent Account — Agent Console</title>
 <meta name="description" content="Agent-operable console for an Eloquent account: balance, API keys, usage, spend caps, deposits, and audit log. Every control maps to a documented JSON endpoint.">
 <meta name="robots" content="index,follow">
-<link rel="canonical" href="/?view=agent">
+<link rel="canonical" href="/">
 <style>
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }
@@ -57,7 +57,7 @@
       <li><a href="#caps">Spend caps</a></li>
       <li><a href="#audit">Audit log</a></li>
       <li><a href="#capabilities">Capabilities</a></li>
-      <li><a href="/?view=human">Human view</a></li>
+      <li><a href="/app">Human view</a></li>
     </ul>
   </nav>
   <div class="toolbar">
@@ -176,14 +176,15 @@
       <li><a href="/api/surfaces">/api/surfaces</a> — surface catalog (JSON)</li>
       <li><a href="/api/openapi">/api/openapi</a> — OpenAPI specification</li>
       <li><a href="/.well-known/agent.json">/.well-known/agent.json</a> — A2A card</li>
-      <li><a href="/.well-known/mcp/server-card.json">/.well-known/mcp/server-card.json</a> — MCP server card</li>
+      <li><a href="/.well-known/mcp.json">/.well-known/mcp.json</a> — MCP server card (SEP-1649 alias)</li>
+      <li><a href="/.well-known/mcp/server-card.json">/.well-known/mcp/server-card.json</a> — MCP server card (canonical)</li>
       <li><a href="/.well-known/oauth-protected-resource">/.well-known/oauth-protected-resource</a> — OAuth protected-resource metadata</li>
     </ul>
   </section>
 </main>
 
 <footer>
-  <p class="muted">Human-readable view: <a href="/?view=human">/?view=human</a> · Machine description: <a href="/llms.txt">/llms.txt</a> · API: <a href="/api/openapi">/api/openapi</a></p>
+  <p class="muted">Human-readable view: <a href="/app">/app</a> · Machine description: <a href="/llms.txt">/llms.txt</a> · API: <a href="/api/openapi">/api/openapi</a></p>
 </footer>
 
 <script type="module" src="/_agent/app.js"></script>

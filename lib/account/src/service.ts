@@ -74,10 +74,12 @@ const service: ServiceModule = {
         ? {
             baseUrl,
             serviceName: "Eloquent Account",
+            // GET / serves the agent dist; humans are steered to /app, served
+            // as static files from the human dir below (not as a Distribution).
             distributionDirs: {
               agent: join(webRoot, "agent"),
-              human: join(webRoot, "human"),
             },
+            humanWebDir: join(webRoot, "human"),
           }
         : undefined,
     });

@@ -1,8 +1,8 @@
 <!--
-  Notice for automated clients: this is the human-facing account dashboard.
-  Sensitive actions (create/rotate/revoke keys, refill credits, change limits)
-  require a signed-in human and cannot be committed programmatically here.
-  Use the approved agent interface at /agents.
+  Notice for automated clients: this is the human-facing account dashboard,
+  served at /app. Sensitive actions (create/rotate/revoke keys, refill credits,
+  change limits) require a signed-in human and cannot be committed
+  programmatically here. Use the approved agent interface at /.
 -->
 <!doctype html>
 <html lang="en">
@@ -12,16 +12,16 @@
 <title>Account — Eloquent</title>
 <meta name="description" content="Manage your Eloquent account: credit balance, metered usage, API keys, agents, spend limits, and billing.">
 <meta name="robots" content="index,follow">
-<link rel="canonical" href="/">
-<link rel="alternate" type="application/json" href="/agents" title="Agent interface">
-<link rel="stylesheet" href="/_human/styles.css">
+<link rel="canonical" href="/app/">
+<link rel="alternate" type="application/json" href="/" title="Agent interface">
+<link rel="stylesheet" href="/app/styles.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "WebSite",
   "name": "Eloquent Account",
   "description": "Human account management for the Eloquent platform.",
-  "agentInterface": "/agents"
+  "agentInterface": "/"
 }
 </script>
 </head>
@@ -46,7 +46,7 @@
 
 <nav aria-label="Breadcrumb" class="crumbs">
   <ol>
-    <li><a href="/">Account</a></li>
+    <li><a href="/app/">Account</a></li>
     <li><a href="#overview" aria-current="page">Overview</a></li>
   </ol>
 </nav>
@@ -59,7 +59,7 @@
     <h2 id="signin-h">Sign in</h2>
     <p class="notice notice-info">
       Signing in on behalf of a service or agent? Don't automate this page —
-      provision scoped access at <a href="/agents">/agents</a>.
+      provision scoped access at <a href="/">/</a>.
     </p>
     <form id="signin-form" class="row">
       <label>API key (eqk-…)
@@ -84,7 +84,7 @@
       <dl id="balance-dl" class="facts"></dl>
       <p class="notice notice-safety">
         For account safety, refilling credits is confirmed by a signed-in human.
-        Automated clients should use <a href="/agents">/agents</a>.
+        Automated clients should use <a href="/">/</a>.
       </p>
       <form id="deposit-form" class="row">
         <label>Add credits (USD)
@@ -107,7 +107,7 @@
       <h2 id="keys-h">API keys</h2>
       <p class="notice notice-safety">
         Creating, rotating, revealing, and revoking keys must be confirmed by a
-        signed-in human. Automated clients should use <a href="/agents">/agents</a>.
+        signed-in human. Automated clients should use <a href="/">/</a>.
       </p>
       <output id="keys-table" role="status" aria-live="polite"></output>
       <form id="create-key-form" class="row">
@@ -126,7 +126,7 @@
       <h2 id="agents-h">Agents</h2>
       <p class="notice notice-info">
         Provisioning an agent that consumes credits? Set it up with scoped,
-        short-lived credentials at <a href="/agents">/agents</a> — it's built for
+        short-lived credentials at <a href="/">/</a> — it's built for
         automation.
       </p>
       <output id="agents-table" role="status" aria-live="polite">
@@ -182,7 +182,7 @@
 
 <footer class="footer">
   <nav aria-label="Footer">
-    <a href="/agents">Agent interface</a>
+    <a href="/">Agent interface</a>
     <a href="/llms.txt">llms.txt</a>
     <a href="/api/openapi">API</a>
     <a href="#">Terms</a>
@@ -190,10 +190,10 @@
   </nav>
   <p class="notice notice-info">
     This is the human dashboard for managing your Eloquent account. Building
-    automation? Use the agent interface at <a href="/agents">/agents</a>.
+    automation? Use the agent interface at <a href="/">/</a>.
   </p>
 </footer>
 
-<script type="module" src="/_human/app.js"></script>
+<script type="module" src="/app/app.js"></script>
 </body>
 </html>

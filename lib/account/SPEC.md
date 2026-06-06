@@ -1535,60 +1535,92 @@ Single place to find every idempotency boundary:
 ## 13. Web surfaces (human and agent)
 
 The account service is not only a JSON API; it also serves two browser-reachable
-web front-ends from the *same* origin. Both are mounted with the
-`eloquentsurfaces` library — the service does **not** hand-roll discovery
-endpoints, homepage view resolution, static-asset serving, or the surface
-catalog. Everything the library already provides is imported from it.
+web front-ends from the *same* origin, split by path (not by user agent). The
+three-face shape — agent/discovery at `/`, JSON API at `/api/*`, human SPA at
+`/app` — is the canonical pattern in `dev/SERVICE_ACTIVATION.md`. Discovery,
+the agent homepage, the static-asset adapter, and the surface catalog are all
+imported from the `eloquentsurfaces` library; the service does **not** hand-roll
+them. The human SPA is mounted directly by the account process under `/app`.
 
 ### 13.1 What the library provides (imported, not re-implemented)
 
 The account service registers `builtinSurfaces` from `eloquentsurfaces` and mounts
 them onto its Hono app. That single import supplies, for free:
 
-- `GET /` — homepage with **view resolution**: real browsers resolve to the
-  *human* view; bots / coding agents / unknown clients resolve to the *agent*
-  view. `?view=human` and `?view=agent` force a view. (`agent_homepage`,
-  `human_homepage` surfaces.)
+- `GET /` — the stock **agent homepage** (no user-agent sniffing). Every visitor,
+  human or agent, who hits `/` gets the same agent/discovery surface. The
+  homepage advertises the human path via `humanAppPath` (default `/app`) so
+  real users can follow a visible link into the dashboard. `?view=agent` and
+  `?view=human` may still be honored as a stock fallback when no human
+  distribution is mounted; on this service the canonical human path is `/app`.
 - `GET /robots.txt`, `GET /sitemap.xml`, `GET /llms.txt` — discovery + a
   machine-readable service description.
-- `GET /.well-known/agent.json` (A2A card), `GET /.well-known/mcp.json` (MCP
-  card), `GET /.well-known/oauth-authorization-server` (OAuth discovery).
+- `GET /.well-known/agent.json` (A2A card), `GET /.well-known/mcp/server-card.json`
+  (canonical MCP card, SEP-1649), `GET /.well-known/mcp.json` (shorthand alias
+  for the same card), `GET /.well-known/oauth-authorization-server` (OAuth
+  discovery).
 - `GET /api/surfaces` (the surface catalog) and `GET /api/openapi`.
 - `link_headers` — a pass-through that stamps `Link: rel="alternate"` /
-  service-discovery headers on every response.
+  service-discovery headers on every response, including a pointer to
+  `humanAppPath` so machine consumers learn the human entry without parsing
+  HTML.
 
 The service supplies a **`ServiceProfile`** (the structured decision object from
-`SurfacesConfig`) describing what the account service is for. The library renders
-it into the stock agent homepage and `llms.txt` so the visible page and the
-machine layer derive from one source and cannot disagree.
+`SurfacesConfig`) describing what the account service is for, and sets
+`SurfacesConfig.humanAppPath = "/app"`. The library renders both into the stock
+agent homepage and `llms.txt` so the visible page, the discovery layer, and the
+human entry point all derive from one source and cannot disagree.
 
-### 13.2 Distributions (the two web apps)
+### 13.2 The two web faces (path-split, one origin)
 
-The two front-ends are shipped as prebuilt **distributions** — each a directory
-containing an `index.html` plus namespaced assets — and are served verbatim at
-`GET /` for the resolved view via the library's distribution mechanism
-(`SurfacesConfig.distributions` + the `eloquentsurfaces/static` adapter:
-`loadDistributions` + `mountDistributionAssets`). Assets are namespaced so the
-two SPAs never collide:
+The account service wears two browser-reachable faces from one process. The
+split is by path; there is no user-agent sniffing.
 
-| View  | Source dir          | Served at `/` for         | Assets under |
-|-------|---------------------|---------------------------|--------------|
-| agent | `web/agent/`        | bots, coding agents, `?view=agent` | `/_agent/*`  |
-| human | `web/human/`        | browsers, `?view=human`   | `/_human/*`  |
+| Face  | Path                  | Source dir   | How it's mounted                       | Assets under |
+|-------|-----------------------|--------------|----------------------------------------|--------------|
+| agent | `GET /`               | `web/agent/` | `eloquentsurfaces` `Distributions.agent` mechanism (`loadDistributions` + `mountDistributionAssets`) | `/_agent/*`  |
+| human | `GET /app`, `/app/*`  | `web/human/` | the account process's own static handler (`@hono/node-server/serve-static`) | `/app/<file>` |
 
-When a distribution directory is absent, the library falls back to the stock
-renderer derived from the `ServiceProfile`, so the service is never broken by a
-missing build.
+The **agent distribution** at `/` is the only thing the surfaces distribution
+mechanism serves. Its assets stay under the namespaced `/_agent/*` prefix the
+library has always used. When the `web/agent/` distribution directory is absent,
+the library falls back to the stock renderer derived from `ServiceProfile`, so
+the service is never broken by a missing build.
 
-### 13.3 The `/agents` agent interface
+The **human SPA** at `/app` is mounted by the account process itself, following
+the complete-service pattern in `dev/SERVICE_ACTIVATION.md`:
 
-In the human-facing surface (§13.4), the approved interface for automation is
-advertised as **`/agents`**. The account service exposes `/agents` as a stable
-alias for the agent view (`302 → /?view=agent`). This is the canonical,
-machine-readable pointer used by the human page's steering signals (`Link`
-headers, `llms.txt`, visible notices). The agent interface is the union of: the
-agent web app, the discovery endpoints (§13.1), the documented JSON API (§6),
-and the in-process tool handlers (§8).
+```ts
+// account createApp(), before mountAll() runs the surfaces mount at /
+app.use("/app/*", serveStatic({
+  root: "./web/human",
+  rewriteRequestPath: (p) => p.replace(/^\/app/, ""),
+}));
+app.get("/app", (c) => c.redirect("/app/"));
+```
+
+This serves `web/human/index.html` at `GET /app/` and `web/human/<file>` at
+`GET /app/<file>`, with an SPA-shell fallback so client-side routes
+(`/app/keys`, `/app/billing`, etc.) resolve to `index.html`. The HTML and its
+script/link refs use the `/app/` base — there is no `/_human/*` namespace.
+
+Same-origin by construction: the human SPA's `fetch("/api/...")` calls land on
+the same process, so no CORS rule, no reverse-proxy hop, and no extra Caddy
+configuration is needed.
+
+### 13.3 The agent interface is `/`
+
+The agent interface is **`/` itself**. There is no `/agents` route, no
+`/agents` → `/?view=agent` redirect, and no `/agents` alias. The human page's
+steering copy and machine-readable hints point automation at `/`, not at a
+separate path.
+
+The `link_headers` pass-through still stamps `Link: rel="alternate"` headers
+that advertise the human path at `humanAppPath` (`/app`) and the agent/discovery
+face at `/`. `llms.txt`, the A2A card, the MCP card, and the JSON-LD on the
+agent homepage all reference the same `/` agent entry. The agent interface as a
+whole is the union of: the agent web app at `/`, the discovery endpoints
+(§13.1), the documented JSON API (§6), and the in-process tool handlers (§8).
 
 ### 13.4 Design authority lives with each site
 
@@ -1597,19 +1629,84 @@ API, the billing semantics, and the fact that two web front-ends exist. It does
 **not** specify the design of either web app. Each web app is its own website
 with its own root spec, and is developed in that context:
 
-- `web/agent/SPEC.md` — the **agent-facing** account console. A deliberately
-  simple, semantic, accessible, screenshot- and DOM-legible surface where every
-  control maps 1:1 to a documented JSON endpoint. Optimized per
-  `dev/DESIGNING_WEB_PAGES_FOR_AGENTS.md`.
-- `web/human/SPEC.md` — the **human-facing** account dashboard. A rich, polished
-  human UI that *also* steers automation toward `/agents` using clean,
-  standards-based, non-deceptive signals and a server-side read/draft/commit
-  boundary for sensitive actions. Optimized per
-  `dev/DESIGNING_WEB_PAGES_FOR_HUMANS.md`.
+- `web/agent/SPEC.md` — the **agent-facing** account console served at `GET /`.
+  A deliberately simple, semantic, accessible, screenshot- and DOM-legible
+  surface where every control maps 1:1 to a documented JSON endpoint. Optimized
+  per `dev/DESIGNING_WEB_PAGES_FOR_AGENTS.md`.
+- `web/human/SPEC.md` — the **human-facing** account dashboard served at
+  `GET /app/` (and `GET /app/*` for client-side routes). A rich, polished human
+  UI that *also* steers automation toward `/` using clean, standards-based,
+  non-deceptive signals and a server-side read/draft/commit boundary for
+  sensitive actions. Optimized per `dev/DESIGNING_WEB_PAGES_FOR_HUMANS.md`.
 
 Treat each `web/<view>/SPEC.md` as the authoritative root of that website.
 Changes to a site's layout, copy, controls, or behavior are specified there, not
 here.
+
+### 13.5 Web auth (OAuth for browsers, Bearer bypass for automation)
+
+The two browser-reachable shells at `/` (agent) and `/app/*` (human) are gated
+by a **web auth** middleware that runs before the surfaces mount and before the
+human static handler. The JSON API at `/api/*` keeps its existing bearer
+middleware (§5.1) unchanged.
+
+The gate's behavior is:
+
+| Request                                                 | Result                                            |
+|---------------------------------------------------------|---------------------------------------------------|
+| `GET /` or `GET /app/*` — no session, no Bearer         | `302` → OAuth login (Auth0)                       |
+| Same — valid `Authorization: Bearer eqk-…` (per §5.2)   | `200` — serve shell (automation bypass)           |
+| Same — invalid / expired / revoked Bearer               | `401`                                             |
+| OAuth callback succeeds                                 | Session cookie set; web app calls `/api/*` with the session cookie |
+| `GET /api/*`                                            | Bearer middleware (§5.1) — unchanged              |
+| Discovery: `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/.well-known/*`, `/api/surfaces`, `/api/openapi` | **Public** — no OAuth gate, no bearer required |
+
+**Static assets** under `/app/*` and `/_agent/*` are served **publicly** (no
+OAuth gate, no bearer required). The HTML shell already requires auth; the JS,
+CSS, and other static assets that the shell pulls in are not sensitive on their
+own and are typical CDN-eligible files. Implementations follow this choice
+without further conditional logic.
+
+**OAuth/OIDC**: the gate uses Auth0 via OIDC. The flow is
+`/api/auth/login` → Auth0 → `/api/auth/callback` → set sealed session cookie
+→ redirect back to the originally requested path. The callback handler upserts
+the owner specialist via `upsertSpecialist` (§5.3 / `internals`), so first-time
+sign-in lands a row in `account.specialists` with `auth0_sub` populated. The
+session cookie carries only the specialist id and minimal claims; sensitive
+state lives server-side.
+
+**Session vs bearer in browsers**: human and agent shells, once loaded, call
+`/api/*` either with the session cookie (`credentials: "include"`) when the
+user authenticated via OAuth, or with the `Authorization: Bearer eqk-…` header
+when the agent console's explicit "Connect with API key" form was used. The
+two paths are independent; the API treats either as a valid principal.
+
+**Mount order** in `createAccountApp`:
+
+1. Health (`/api/health`) — public, no middleware.
+2. Webhooks (`/api/webhooks/*`) — Stripe signature verification, no auth gate.
+3. Discovery endpoints (mounted by `eloquentsurfaces` — public).
+4. Web auth gate — guards `/` (HTML) and `/app/*` (HTML); lets static asset
+   requests pass through.
+5. API bearer auth (§5.1) for `/api/*` (excluding the public endpoints above).
+6. Routes and the static handler for `/app/*` (and `web/agent/`'s assets at
+   `/_agent/*`).
+7. The surfaces mount that owns `GET /` — runs after the gate, so an unauth'd
+   browser hitting `/` is redirected before the agent shell HTML is composed.
+
+**Environment variables** (added to the account `.env.example`):
+
+- `AUTH0_DOMAIN` — the Auth0 tenant (e.g. `eloquent.us.auth0.com`).
+- `AUTH0_CLIENT_ID` — the Auth0 application's client id.
+- `AUTH0_CLIENT_SECRET` — the Auth0 application's client secret.
+- `AUTH0_SECRET` — the secret used to seal the session cookie.
+- `APP_BASE_URL` — the canonical base URL of this account deployment, used to
+  build the OAuth `redirect_uri` and post-login return targets.
+
+The detailed shape of the login, callback, logout, and `me` endpoints, and the
+client-side handling of session vs bearer, are specified in `web/agent/SPEC.md`
+§3 and `web/human/SPEC.md` §7. The rules in this section are the boundary
+contract those specs build on.
 
 ---
 

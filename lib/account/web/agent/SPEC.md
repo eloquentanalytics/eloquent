@@ -1,23 +1,30 @@
 # Agent Console — Website Spec
 
 The root of the **agent-facing** account website. This directory (`web/agent/`)
-is the website: its `index.html` is served verbatim at `GET /` whenever the
-homepage view resolves to *agent* (bots, coding agents, unknown clients, or an
-explicit `?view=agent` / `/agents`). Its assets are served under `/_agent/*`.
+is the website: its `index.html` is served verbatim at `GET /` for every
+visitor (no user-agent sniffing). Real browsers and automated clients alike
+land here; humans follow the visible "Switch to human view" link to `/app`.
+The site is also reachable via an explicit `?view=agent` (the default anyway).
+Its assets are served under `/_agent/*` via the `eloquentsurfaces`
+distribution mechanism.
 
 This spec governs the design of *this site*. The generic account surface (data
 model, API, billing) lives in `../../SPEC.md`; the design principles this site
 optimizes for live in `dev/DESIGNING_WEB_PAGES_FOR_AGENTS.md`. Where the two
-disagree about layout or copy, this file wins for this site.
+disagree about layout or copy — including paths (the generic doc references
+`/agents`, but on this service the agent interface *is* `/`) — this file wins
+for this site.
 
 ---
 
 ## 1. Purpose and stance
 
-The agent console is the **approved interface for automation** (`/agents`). Its
-single job: let a coding agent or browser agent operate an Eloquent account —
-read balance and usage, manage API keys, inspect the audit log, set spend caps,
-and fund the balance — with the least possible ambiguity.
+The agent console is the **approved interface for automation** and is served
+at `/` (there is no `/agents` route on this service; see `../../SPEC.md`
+§13.3). Its single job: let a coding agent or browser agent operate an
+Eloquent account — read balance and usage, manage API keys, inspect the audit
+log, set spend caps, and fund the balance — with the least possible
+ambiguity.
 
 Design stance, in priority order:
 
@@ -37,8 +44,8 @@ Design stance, in priority order:
 This site does **not** re-implement anything the `eloquentsurfaces` library
 provides. Discovery (`robots.txt`, `sitemap.xml`, `llms.txt`), the A2A/MCP
 cards, OAuth discovery, the `/api/surfaces` catalog, `/api/openapi`,
-`link_headers`, view resolution, and static serving all come from the library
-(see `../../SPEC.md` §13.1). The console only links to them.
+`link_headers`, and the agent-distribution static serving all come from the
+library (see `../../SPEC.md` §13.1). The console only links to them.
 
 ## 2. The four questions
 
@@ -55,20 +62,37 @@ quickly and redundantly, in source order, near the top of `<main>`:
 
 ## 3. Authentication model
 
-The account API authenticates with a bearer API key (`eqk-…`, `../../SPEC.md`
-§4–5). The console therefore opens with a single **Connect** form:
+The agent console is gated by the web auth middleware described in
+`../../SPEC.md` §13.5: any browser hitting `GET /` without a session or a
+valid `Authorization: Bearer eqk-…` header is redirected to Auth0 before this
+shell is ever composed. The console therefore opens in one of two states:
 
-- `API key` (`<input type="password">`, label "API key (eqk-…)").
-- `Specialist ID` (`<input>`, the UUID the key acts for — owner or agent).
+1. **Session (default for humans landing here).** The visitor completed Auth0
+   OIDC; the gate set a session cookie; the shell loads and calls
+   `GET /api/auth/me` to discover the signed-in specialist (id, kind from
+   `ownerId`, email). Subsequent calls to `/api/*` use the cookie
+   (`credentials: "include"`). The header shows the email and a **Sign out**
+   control that hits `POST /api/auth/logout` and reloads.
+2. **Bearer (for explicit programmatic / automation use).** A coding agent that
+   already holds an API key may hit `/` with `Authorization: Bearer eqk-…`
+   and the gate lets the shell render directly. For interactive use from
+   inside an existing session, the console also exposes an optional
+   **Connect with API key** form so an operator can run the page against a
+   specific key without signing out of Auth0:
 
-On connect the console calls `GET /api/specialists/:id` to validate and to learn
-the row's kind (`ownerId` null ⇒ owner). The key is held **in memory only**
-(`sessionStorage`), never written to the DOM after entry, never logged. A
-visible "Disconnect" control clears it. The console never persists the key to
-`localStorage`.
+   - `API key` (`<input type="password">`, label "API key (eqk-…)").
+   - `Specialist ID` (`<input>`, the UUID the key acts for — owner or agent).
 
-There is no OAuth/session login here — that is the human site's concern. An
-agent that holds a key is already the trust boundary the API enforces.
+   On connect the console calls `GET /api/specialists/:id` to validate and to
+   learn the row's kind. The key is held **in memory only** (`sessionStorage`),
+   never written to the DOM after entry, never logged. A visible "Disconnect"
+   control clears it and returns the page to session mode. The console never
+   persists the key to `localStorage`.
+
+In both states the API is the trust boundary — the read-only toggle (§4) is a
+client convenience, not a security control. Sensitive `/api/*` calls are
+enforced by the bearer middleware (`../../SPEC.md` §5.1) regardless of how the
+shell was loaded.
 
 ## 4. Page structure (single document, server-rendered shell)
 
@@ -79,7 +103,7 @@ GET /                       agent index.html (this site)
     purpose paragraph
     <nav aria-label="Primary">     in-page anchors + view toggle + discovery
   <main id="main">
-    §Connect       (form: api key + specialist id)        [pre-auth]
+    §Identity      (signed-in email + Sign out; or Connect-with-key form)
     §Context       (dl: id, kind, status, email)          [post-auth]
     §Balance       (balance / held / 30-day usage; Deposit)
     §API keys      (table of keys + Create + Revoke)
@@ -87,7 +111,7 @@ GET /                       agent index.html (this site)
     §Audit log     (table, paginated by ?before cursor)
     §Capabilities  (the documented endpoints this page calls)
     §Discovery     (links to library-provided machine endpoints)
-  <footer>         link to human view, llms.txt, openapi
+  <footer>         "Switch to human view" → /app, llms.txt, openapi
 ```
 
 Rules:
@@ -157,15 +181,22 @@ cursor and `limit`; a "Load older" button uses `next_before`. Optional
 A static, screenshot-legible list of the exact endpoints the page calls (method,
 path, what it does, whether it costs money / is destructive) — the "operational
 completeness" signal agents reward. The discovery list links to the
-library-provided endpoints (`/api/surfaces`, `/api/openapi`, `/llms.txt`,
-`/.well-known/*`) rather than duplicating them.
+library-provided endpoints rather than duplicating them. Preferred paths,
+where multiple are valid:
+
+- `/api/surfaces`, `/api/openapi`, `/llms.txt`, `/robots.txt`, `/sitemap.xml`.
+- `/.well-known/agent.json` (A2A card).
+- `/.well-known/mcp.json` (shorthand; `eloquentsurfaces` also serves the
+  SEP-1649 canonical `/.well-known/mcp/server-card.json` — both resolve to the
+  same MCP card, so the shorthand is what the page advertises).
+- `/.well-known/oauth-authorization-server`.
 
 ## 6. Files
 
 ```
 web/agent/
   SPEC.md        this file (website root spec)
-  index.html     server-rendered semantic shell (served at / for agents)
+  index.html     server-rendered semantic shell (served verbatim at /)
   app.js         progressive enhancement; one fetch wrapper per endpoint
 ```
 
@@ -193,9 +224,12 @@ not emit metadata that contradicts the visible page (visible-equivalence rule).
 
 - The JSON API itself, billing math, the internal gate, webhooks — all in
   `../../SPEC.md`.
-- Discovery endpoints, the catalog, cards, static serving, view resolution —
-  all imported from `eloquentsurfaces`.
-- Human sign-in, step-up auth, agent-steering/deflection — those belong to
-  `web/human/SPEC.md`.
+- Discovery endpoints, the catalog, cards, and the agent-distribution static
+  serving — all imported from `eloquentsurfaces`.
+- The web auth gate (OAuth + Bearer bypass) at the boundary of `/` — specified
+  in `../../SPEC.md` §13.5 and implemented in the account process before this
+  shell loads.
+- Step-up auth, draft→commit ceremonies, and human agent-steering/deflection —
+  those belong to `web/human/SPEC.md`.
 - Signing x402 payments on-chain (the agent's wallet does that; the console only
   relays the paywall and the result).
