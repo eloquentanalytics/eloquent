@@ -1683,7 +1683,7 @@ two paths are independent; the API treats either as a valid principal.
 
 **Mount order** in `createAccountApp`:
 
-1. Health (`/api/health`) — public, no middleware.
+1. Health (`GET /health`) — public, no middleware.
 2. Webhooks (`/api/webhooks/*`) — Stripe signature verification, no auth gate.
 3. Discovery endpoints (mounted by `eloquentsurfaces` — public).
 4. Web auth gate — guards `/` (HTML) and `/app/*` (HTML); lets static asset
