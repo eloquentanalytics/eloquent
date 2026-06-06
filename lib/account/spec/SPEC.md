@@ -299,6 +299,9 @@ must never be renamed or repurposed):
 | `caps.updated`            | Any `*_cap_cents` column on `specialists` changes                                                  | the affected specialist       | `{before: {...}, after: {...}}`                                         |
 | `credit.granted`          | A row is inserted into `credit_grants` (positive amount)                                           | the grant's specialist        | `{grant_id, amount_cents, category, source}`                            |
 | `credit.reversed`         | A row is inserted into `credit_grants` with `category = 'reversal'`                                | the grant's specialist        | `{grant_id, amount_cents, source, original_grant_id?}`                  |
+| `usage.hold_placed`       | A row is inserted into `usage_holds` (idempotent re-place does NOT re-emit)                        | the hold's billing-root specialist | `{hold_id, identifier, cost_mills, expires_at?: ISO}`               |
+| `usage.hold_settled`      | A hold transitions to `settled` and a corresponding row is inserted into `usage_events`            | the hold's billing-root specialist | `{hold_id, event_id, identifier, event_identifier, final_cost_mills, refunded_mills}` |
+| `usage.hold_released`     | A hold transitions to `released` (not settled, not expired) via an explicit release                | the hold's billing-root specialist | `{hold_id, already_closed?: boolean}`                              |
 
 Implementations may add more types (e.g. for x402 deposits, agent
 disabling) but must keep the above ones intact for cross-version log
