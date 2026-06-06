@@ -24,6 +24,18 @@ const service: ServiceModule = {
     const stripeWebhookSecret = env.STRIPE_WEBHOOK_SECRET;
     if (!stripeWebhookSecret) throw new Error("Missing STRIPE_WEBHOOK_SECRET");
 
+    // Auth0 / web session — required so the web gate (SPEC §13.5) has
+    // something to redirect to. Headless deployments that don't serve the
+    // web shells could relax these, but the canonical service runs both.
+    const auth0Domain = env.AUTH0_DOMAIN;
+    if (!auth0Domain) throw new Error("Missing AUTH0_DOMAIN");
+    const auth0ClientId = env.AUTH0_CLIENT_ID;
+    if (!auth0ClientId) throw new Error("Missing AUTH0_CLIENT_ID");
+    const auth0ClientSecret = env.AUTH0_CLIENT_SECRET;
+    if (!auth0ClientSecret) throw new Error("Missing AUTH0_CLIENT_SECRET");
+    const auth0Secret = env.AUTH0_SECRET;
+    if (!auth0Secret) throw new Error("Missing AUTH0_SECRET");
+
     const internalIpAllowlist = env.ACCOUNT_INTERNAL_IP_ALLOWLIST ?? "";
     const internalSecret = env.ACCOUNT_INTERNAL_SECRET ?? "";
     if (!internalIpAllowlist) {
@@ -54,8 +66,12 @@ const service: ServiceModule = {
     // web/ sits beside src/ (dev) and dist/ (prod): from src/service.ts or
     // dist/service.js, "../web" resolves to lib/account/web in both layouts.
     const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "web");
-    const baseUrl = env.PUBLIC_URL ?? env.ACCOUNT_BASE_URL ?? `http://localhost:${env.PORT ?? "3000"}`;
+    // APP_BASE_URL is the canonical Auth0-registered URL. Falls back to the
+    // older PUBLIC_URL / ACCOUNT_BASE_URL env names so existing deployments
+    // don't break before this var is set.
+    const baseUrl = env.APP_BASE_URL ?? env.PUBLIC_URL ?? env.ACCOUNT_BASE_URL ?? `http://localhost:${env.PORT ?? "3000"}`;
     const serveWeb = (env.ACCOUNT_SERVE_WEB ?? "true") !== "false";
+    const secureCookies = env.NODE_ENV === "production";
 
     return createAccountApp({
       db: sql,
@@ -70,6 +86,12 @@ const service: ServiceModule = {
       x402ReceiveAddress,
       x402Network: env.X402_NETWORK ?? "base",
       x402Asset: env.X402_ASSET ?? "USDC",
+      auth0Domain,
+      auth0ClientId,
+      auth0ClientSecret,
+      auth0Secret,
+      appBaseUrl: baseUrl,
+      secureCookies,
       web: serveWeb
         ? {
             baseUrl,

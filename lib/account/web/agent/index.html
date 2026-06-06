@@ -72,18 +72,29 @@
 <main id="main">
   <section id="connect" aria-labelledby="connect-h">
     <h2 id="connect-h">Connect</h2>
-    <p class="muted">Provide an API key (<code>eqk-…</code>) and the specialist ID it acts for. The key is held in memory for this session only and never persisted or logged.</p>
-    <form id="connect-form">
-      <label>API key (eqk-…)
-        <input type="password" name="apiKey" autocomplete="off" required aria-describedby="connect-help">
-      </label>
-      <label>Specialist ID
-        <input name="specialistId" placeholder="uuid" required>
-      </label>
-      <button type="submit">Connect</button>
-      <button type="button" id="disconnect" hidden>Disconnect</button>
-    </form>
-    <p id="connect-help" class="consequence">Calls <code>GET /api/specialists/:id</code> to validate the key and load account state. No write occurs.</p>
+    <p class="muted">Two ways in. Browser users sign in with Auth0; automation uses an API key (<code>eqk-…</code>).</p>
+
+    <div class="row">
+      <a href="/api/auth/login?returnTo=/" class="primary" role="button" style="display:inline-block;padding:.5rem .75rem;background:#0b5cad;color:#fff;text-decoration:none;border-radius:4px;font-weight:600">Sign in with Auth0</a>
+      <button type="button" id="disconnect" hidden>Sign out</button>
+    </div>
+    <p class="consequence">Auth0 sign-in lands a sealed session cookie and upserts the owning specialist. The console then runs against that session — no key pasting required.</p>
+
+    <details>
+      <summary>Use an API key (programmatic / automation)</summary>
+      <p class="muted">For non-browser clients (CI runners, scripts, agent loops) that can't complete an interactive OAuth flow. The key is held in memory for this session only and never persisted or logged.</p>
+      <form id="connect-form">
+        <label>API key (eqk-…)
+          <input type="password" name="apiKey" autocomplete="off" required aria-describedby="connect-help">
+        </label>
+        <label>Specialist ID
+          <input name="specialistId" placeholder="uuid" required>
+        </label>
+        <button type="submit">Connect with API key</button>
+      </form>
+      <p id="connect-help" class="consequence">Calls <code>GET /api/specialists/:id</code> to validate the key and load account state. No write occurs.</p>
+    </details>
+
     <output id="connect-output" aria-live="polite"></output>
   </section>
 

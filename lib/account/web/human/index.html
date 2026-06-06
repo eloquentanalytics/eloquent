@@ -38,9 +38,9 @@
     <a href="#billing">Billing</a>
     <a href="#settings">Settings</a>
   </nav>
-  <div class="account-menu">
-    <span id="account-email" class="muted">Not signed in</span>
-    <button type="button" id="signout" hidden>Sign out</button>
+  <div class="account-menu" id="account-menu">
+    <span id="account-email" class="muted">Loading…</span>
+    <button type="button" id="signout">Sign out</button>
   </div>
 </header>
 
@@ -54,26 +54,7 @@
 <main id="main">
   <h1>Account overview</h1>
 
-  <!-- Sign-in (stand-in for the session + step-up model in SPEC §7). -->
-  <section id="signin" aria-labelledby="signin-h" class="card">
-    <h2 id="signin-h">Sign in</h2>
-    <p class="notice notice-info">
-      Signing in on behalf of a service or agent? Don't automate this page —
-      provision scoped access at <a href="/">/</a>.
-    </p>
-    <form id="signin-form" class="row">
-      <label>API key (eqk-…)
-        <input type="password" name="apiKey" autocomplete="off" required>
-      </label>
-      <label>Specialist ID
-        <input name="specialistId" placeholder="uuid" required>
-      </label>
-      <button type="submit" class="primary">Sign in</button>
-    </form>
-    <output id="signin-output" role="status" aria-live="polite"></output>
-  </section>
-
-  <div id="dashboard" hidden>
+  <div id="dashboard">
     <section id="overview" aria-labelledby="context-h" class="card">
       <h2 id="context-h">Current context</h2>
       <dl id="context-dl" class="facts"></dl>

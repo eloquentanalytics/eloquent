@@ -3,11 +3,13 @@ import type postgres from "postgres";
 import type Stripe from "stripe";
 import { createAuthMiddleware, createRequireOwner } from "./middleware/auth.js";
 import { createInternalGate } from "./middleware/internal-gate.js";
+import { createWebGateMiddleware } from "./middleware/web-gate.js";
 import { createHealthRoutes } from "./routes/health.js";
 import { createSpecialistRoutes } from "./routes/specialists.js";
 import { createKeyRoutes } from "./routes/keys.js";
 import { createBillingRoutes } from "./routes/billing.js";
 import { createWebhookRoutes } from "./routes/webhooks.js";
+import { createAuthRoutes } from "./routes/auth.js";
 import { mountAccountWeb, type AccountWebOptions } from "./web/mount.js";
 
 export interface AppDeps {
@@ -23,6 +25,18 @@ export interface AppDeps {
   x402ReceiveAddress: string;
   x402Network: string;
   x402Asset: string;
+  /** Auth0 tenant domain (e.g. `eloquent.us.auth0.com`). */
+  auth0Domain: string;
+  /** Auth0 application client id. */
+  auth0ClientId: string;
+  /** Auth0 application client secret. */
+  auth0ClientSecret: string;
+  /** Secret used to seal the session cookie (iron-webcrypto). */
+  auth0Secret: string;
+  /** Canonical base URL of this deployment; must match Auth0 callback. */
+  appBaseUrl: string;
+  /** When true, Set-Cookie includes `; Secure`. Defaults to true. */
+  secureCookies?: boolean;
   /**
    * When set, the agent + human web surfaces are mounted on the same app via
    * eloquentsurfaces (SPEC §13). Omit to run a headless JSON-only service.
@@ -40,6 +54,12 @@ export function createAccountApp(deps: AppDeps): Hono {
     internalSecret,
     internalClockSkewSeconds,
     internalTrustProxy,
+    auth0Domain,
+    auth0ClientId,
+    auth0ClientSecret,
+    auth0Secret,
+    appBaseUrl,
+    secureCookies = true,
   } = deps;
 
   const app = new Hono();
@@ -63,14 +83,44 @@ export function createAccountApp(deps: AppDeps): Hono {
   });
   const requireOwner = createRequireOwner(db);
 
-  // Health (public, no auth).
+  // ---- Mount order (SPEC §13.5) -------------------------------------------
+  //
+  //   1. onError (above)
+  //   2. Health         — public
+  //   3. Webhooks       — Stripe signature, no auth
+  //   4. Auth routes    — public OAuth login / callback / me / logout
+  //   5. Web gate       — guards /, /app, /app/ only (HTML shells)
+  //   6. API bearer     — guards /api/specialists/*, /api/keys/*, /api/billing/*
+  //   7. API routes
+  //   8. mountAccountWeb — surfaces at /, static /app/* and /_agent/*
+  //
+  // The web gate sits between the auth routes and the static handler so an
+  // unauthenticated browser request to /app/ is redirected to /api/auth/login
+  // before the static handler ever has a chance to serve index.html.
+
+  // (2) Health (public, no auth).
   app.route("/", createHealthRoutes(db));
 
-  // Webhooks (Stripe signature, no bearer auth — mounted before the bearer
-  // middleware applies).
+  // (3) Webhooks (Stripe signature, no bearer auth — mounted before the
+  // bearer middleware applies).
   app.route("/", createWebhookRoutes({ db, stripe, stripeWebhookSecret, serviceFeeRate }));
 
-  // Bearer auth for everything below.
+  // (4) Auth routes — public so unauthenticated browsers can complete OAuth.
+  app.route("/", createAuthRoutes({
+    db,
+    auth0Domain,
+    auth0ClientId,
+    auth0ClientSecret,
+    auth0Secret,
+    appBaseUrl,
+    secureCookies,
+  }));
+
+  // (5) Web gate for the HTML shells. The middleware itself filters to the
+  // three exact paths (/, /app, /app/) and lets everything else pass through.
+  app.use("*", createWebGateMiddleware({ db, auth0Secret }));
+
+  // (6) Bearer auth for the JSON API — unchanged.
   const authMiddleware = createAuthMiddleware(db);
   app.use("/api/specialists/*", authMiddleware);
   app.use("/api/specialists", authMiddleware);
@@ -78,13 +128,17 @@ export function createAccountApp(deps: AppDeps): Hono {
   app.use("/api/keys", authMiddleware);
   app.use("/api/billing/*", authMiddleware);
 
+  // (7) API routes.
   app.route("/", createSpecialistRoutes({ db, internalGate, requireOwner }));
   app.route("/", createKeyRoutes({ db, requireOwner }));
   app.route("/", createBillingRoutes({ db, stripe, internalGate, requireOwner }));
 
-  // Web surfaces (homepage view resolution, discovery, distributions) — mounted
-  // last so they decorate only their own routes and never the JSON API (§6).
-  // All discovery/catalog/static logic is imported from eloquentsurfaces.
+  // (8) Web surfaces (homepage view resolution, discovery, distributions) —
+  // mounted last so they decorate only their own routes and never the JSON
+  // API (§6). All discovery/catalog/static logic is imported from
+  // eloquentsurfaces. The gate above has already redirected unauthenticated
+  // requests to /, /app, and /app/, so this mount only serves them when the
+  // request is authenticated (or carries a valid Bearer key).
   if (deps.web) mountAccountWeb(app, deps.web);
 
   return app;
