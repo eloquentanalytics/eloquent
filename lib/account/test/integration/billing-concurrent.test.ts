@@ -26,7 +26,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import postgres from "postgres";
 import { ensureSchema } from "../../src/schema.js";
-import { recordUsageEvent } from "../../src/lib/billing.js";
+import {
+  placeHold,
+  recordUsageEvent,
+  releaseHold,
+  settleHold,
+} from "../../src/lib/billing.js";
 
 const DATABASE_URL =
   process.env.DATABASE_URL ?? "postgresql://smsbot:smsbot@localhost:5432/dial";
@@ -315,5 +320,159 @@ describe("recordUsageEvent — real-PG concurrent contention (SPEC §7.3)", () =
       SELECT id FROM usage_events WHERE identifier = ${identifier} LIMIT 1
     `;
     expect(winRow.id).toBe(winner.value.eventId);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC §2.2 audit emission for hold lifecycle (task 31)
+// ---------------------------------------------------------------------------
+
+describe("hold lifecycle emits audit rows (SPEC §2.2)", () => {
+  it("placeHold writes a usage.hold_placed audit row in the same tx", async () => {
+    if (!sql) {
+      console.warn(`[skip] ${skipReason ?? "no DB"}`);
+      return;
+    }
+    const db = sql;
+    const ownerId = await seedOwnerWithGrant(db, 1000);
+    const identifier = `place-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+
+    const result = await placeHold(db, {
+      actorSpecialistId: ownerId,
+      costMills: 1000,
+      identifier,
+      ttlSeconds: 60,
+    });
+    if (!result.placed) throw new Error(`expected place, got ${JSON.stringify(result)}`);
+
+    const rows = await db`
+      SELECT event_type, target_specialist_id, metadata
+      FROM audit_events
+      WHERE event_type = ${"usage.hold_placed"}
+        AND target_specialist_id = ${ownerId}
+    `;
+    expect(rows).toHaveLength(1);
+    const meta = rows[0].metadata as {
+      hold_id: string;
+      identifier: string;
+      cost_mills: number;
+      expires_at?: string;
+    };
+    expect(meta.hold_id).toBe(result.holdId);
+    expect(meta.identifier).toBe(identifier);
+    expect(meta.cost_mills).toBe(1000);
+    expect(typeof meta.expires_at).toBe("string");
+  });
+
+  it("idempotent re-place does NOT emit a second usage.hold_placed row", async () => {
+    if (!sql) {
+      console.warn(`[skip] ${skipReason ?? "no DB"}`);
+      return;
+    }
+    const db = sql;
+    const ownerId = await seedOwnerWithGrant(db, 1000);
+    const identifier = `place-idem-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+
+    const first = await placeHold(db, {
+      actorSpecialistId: ownerId,
+      costMills: 1000,
+      identifier,
+      ttlSeconds: 60,
+    });
+    if (!first.placed) throw new Error("first place failed");
+
+    const second = await placeHold(db, {
+      actorSpecialistId: ownerId,
+      costMills: 1000,
+      identifier,
+      ttlSeconds: 60,
+    });
+    if (!second.placed) throw new Error("idempotent re-place did not succeed");
+    expect(second.holdId).toBe(first.holdId);
+
+    const [{ count }] = await db`
+      SELECT COUNT(*)::int AS count
+      FROM audit_events
+      WHERE event_type = ${"usage.hold_placed"}
+        AND target_specialist_id = ${ownerId}
+    `;
+    expect(count).toBe(1);
+  });
+
+  it("settleHold writes a usage.hold_settled audit row in the same tx", async () => {
+    if (!sql) {
+      console.warn(`[skip] ${skipReason ?? "no DB"}`);
+      return;
+    }
+    const db = sql;
+    const ownerId = await seedOwnerWithGrant(db, 1000);
+    const identifier = `settle-place-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    const eventIdentifier = `settle-event-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+
+    const placed = await placeHold(db, {
+      actorSpecialistId: ownerId,
+      costMills: 2000,
+      identifier,
+      ttlSeconds: 60,
+    });
+    if (!placed.placed) throw new Error("place failed");
+
+    const settled = await settleHold(db, {
+      holdId: placed.holdId,
+      eventIdentifier,
+      finalCostMills: 1500,
+    });
+    if (!settled.settled) throw new Error(`expected settle, got ${JSON.stringify(settled)}`);
+
+    const rows = await db`
+      SELECT metadata
+      FROM audit_events
+      WHERE event_type = ${"usage.hold_settled"}
+        AND target_specialist_id = ${ownerId}
+    `;
+    expect(rows).toHaveLength(1);
+    const meta = rows[0].metadata as {
+      hold_id: string;
+      event_id: string;
+      event_identifier: string;
+      final_cost_mills: number;
+      refunded_mills: number;
+    };
+    expect(meta.hold_id).toBe(placed.holdId);
+    expect(meta.event_id).toBe(settled.eventId);
+    expect(meta.event_identifier).toBe(eventIdentifier);
+    expect(meta.final_cost_mills).toBe(1500);
+    expect(meta.refunded_mills).toBe(500);
+  });
+
+  it("releaseHold writes a usage.hold_released audit row in the same tx", async () => {
+    if (!sql) {
+      console.warn(`[skip] ${skipReason ?? "no DB"}`);
+      return;
+    }
+    const db = sql;
+    const ownerId = await seedOwnerWithGrant(db, 1000);
+    const identifier = `release-place-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+
+    const placed = await placeHold(db, {
+      actorSpecialistId: ownerId,
+      costMills: 500,
+      identifier,
+      ttlSeconds: 60,
+    });
+    if (!placed.placed) throw new Error("place failed");
+
+    const released = await releaseHold(db, { holdId: placed.holdId });
+    if (!released.released) throw new Error(`expected release, got ${JSON.stringify(released)}`);
+
+    const rows = await db`
+      SELECT metadata
+      FROM audit_events
+      WHERE event_type = ${"usage.hold_released"}
+        AND target_specialist_id = ${ownerId}
+    `;
+    expect(rows).toHaveLength(1);
+    const meta = rows[0].metadata as { hold_id: string; already_closed?: boolean };
+    expect(meta.hold_id).toBe(placed.holdId);
   });
 });
