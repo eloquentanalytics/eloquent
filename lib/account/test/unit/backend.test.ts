@@ -116,7 +116,7 @@ describe("backend §8: place_hold", () => {
     });
 
     const out = await backend.place_hold({
-      specialistId: "spec-1",
+      actorSpecialistId: "spec-1",
       costMills: 500,
       identifier: "ident-1",
       ttlSeconds: 120,
@@ -132,7 +132,7 @@ describe("backend §8: place_hold", () => {
     expect(placeFn.mock.calls[0][0]).toBe(fakeDb);
     // The args object should carry the handler input verbatim.
     const argObj = placeFn.mock.calls[0][1] as Record<string, unknown>;
-    expect(argObj.specialistId).toBe("spec-1");
+    expect(argObj.actorSpecialistId).toBe("spec-1");
     expect(argObj.costMills).toBe(500);
     expect(argObj.identifier).toBe("ident-1");
     expect(argObj.ttlSeconds).toBe(120);
@@ -148,7 +148,7 @@ describe("backend §8: place_hold", () => {
     });
 
     const out = await backend.place_hold({
-      specialistId: "spec-1",
+      actorSpecialistId: "spec-1",
       costMills: 99999,
       identifier: "ident-broke",
     });
@@ -179,7 +179,7 @@ describe("backend §8: settle_hold", () => {
 
     const out = await backend.settle_hold({
       holdId: "hold-1",
-      identifier: "event-ident-1",
+      eventIdentifier: "event-ident-1",
       finalCostMills: 400,
       metadata: { foo: "bar" },
     });
@@ -193,7 +193,7 @@ describe("backend §8: settle_hold", () => {
     expect(settleFn.mock.calls[0][0]).toBe(fakeDb);
     const argObj = settleFn.mock.calls[0][1] as Record<string, unknown>;
     expect(argObj.holdId).toBe("hold-1");
-    expect(argObj.identifier).toBe("event-ident-1");
+    expect(argObj.eventIdentifier).toBe("event-ident-1");
     expect(argObj.finalCostMills).toBe(400);
     expect(argObj.metadata).toEqual({ foo: "bar" });
   });
@@ -206,7 +206,7 @@ describe("backend §8: settle_hold", () => {
 
     const out = await backend.settle_hold({
       holdId: "hold-1",
-      identifier: "event-ident-2",
+      eventIdentifier: "event-ident-2",
       finalCostMills: 9_999_999,
     });
 
