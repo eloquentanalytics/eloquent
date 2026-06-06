@@ -3,7 +3,7 @@
  *
  * Boots the dev server with `E2E_TEST_MODE=true` so the `/dev-login` and
  * `/api/auth/test-login` routes are mounted (see src/routes/auth.ts), then
- * runs the specs under tests/e2e against `http://localhost:${PORT}` (default
+ * runs the specs under test/e2e against `http://localhost:${PORT}` (default
  * 3300 — distinct from the polls dev port so both can run side-by-side).
  *
  * The webServer block reuses an already-running server if one is detected
@@ -25,7 +25,7 @@ const DATABASE_URL =
   process.env.DATABASE_URL ?? "postgresql://smsbot:smsbot@localhost:5432/dial";
 
 export default defineConfig({
-  testDir: "tests/e2e",
+  testDir: "test/e2e",
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

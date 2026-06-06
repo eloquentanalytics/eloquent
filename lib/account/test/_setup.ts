@@ -28,10 +28,10 @@ export const TEST_APP_BASE = "http://localhost:3000";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** Absolute path to the real `lib/account/web/agent` directory. */
-export const AGENT_DIST_DIR = resolve(HERE, "..", "web", "agent");
-/** Absolute path to the real `lib/account/web/human` directory. */
-export const HUMAN_WEB_DIR = resolve(HERE, "..", "web", "human");
+/** Absolute path to the real `lib/account/src/web/agent` directory. */
+export const AGENT_DIST_DIR = resolve(HERE, "..", "src", "web", "agent");
+/** Absolute path to the real `lib/account/src/web/human` directory. */
+export const HUMAN_WEB_DIR = resolve(HERE, "..", "src", "web", "human");
 
 /** Default no-op tagged-template that satisfies the postgres.Sql type. */
 function makeFakeDb(): postgres.Sql {
