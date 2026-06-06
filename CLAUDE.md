@@ -100,82 +100,22 @@ CI does not run this — it requires a real human sign-in once. Use the **vitest
 
 Full docs: `lib/account/scripts/README.md`.
 
-## Infra CLIs you can use
+## Infra and external services
 
-This machine is auth'd into the production-facing CLIs the eloquent stack
-depends on. Prefer the CLI over surfacing manual steps when you can.
+Read **`ENVIRONMENT.md`** at the repo root for the canonical inventory of
+DigitalOcean, Auth0, Stripe, Cloudflare, GitHub, the managed Postgres cluster,
+SSH to the Droplet, where secrets live on disk, and the rsync deploy
+mechanism. Two rules from there worth keeping in your head while planning:
 
-| CLI | What | Auth |
-|---|---|---|
-| `doctl` | DigitalOcean (droplets, managed Postgres) | `DIGITALOCEAN_ACCESS_TOKEN` in `.env.local` at the repo root. Set inline: `DIGITALOCEAN_ACCESS_TOKEN=$(grep DIGITALOCEAN_ACCESS_TOKEN .env.local | cut -d= -f2) doctl databases list` |
-| `auth0` | Auth0 tenant + applications | `auth0 tenants list` shows the active tenant (`dev-ymbupn5ncfbvxu3j.us.auth0.com`, served as the custom domain `auth.eloquentanalytics.com`). Use `--no-input --json` everywhere — interactive mode hangs in this harness |
-| `stripe` | Stripe (webhooks, products, events) | `stripe config --list` shows the active account (`acct_1SMhZOF3rZgZ4Ssj`, live mode). Use `--api-key` if you need a different mode |
-| `gh` | GitHub | already configured for the `eloquentanalytics/eloquentmonorepo` repo |
-| Cloudflare API | DNS edits on `eloquentanalytics.com` (zone id `c908fb3e1faf7b4396e783646a17f3ec`) | No `cf` CLI — use `curl -H "Authorization: Bearer $CF_API_TOKEN_ZONE_DNS" https://api.cloudflare.com/client/v4/zones/<zone-id>/dns_records`. Token lives at `/Users/philipodonnell/Projects/eloquentpoll/.env.local` under `CF_API_TOKEN_ZONE_DNS=cfut_…` (scoped to both `eloquentpolls.com` and `eloquentanalytics.com`) |
-| SSH to Droplet | Production host (`161.35.130.140`) | `ssh -i ~/.ssh/eloquent_do root@161.35.130.140` — the **default** agent key is rejected; use this private key explicitly |
-
-> **Always verify auth, not just install.** A CLI being on PATH (`which stripe`, `which doctl`) tells you nothing about whether its session is alive. Tokens expire silently and the first real call fails with a confusing error. Before relying on a CLI for a deploy step, run a cheap authenticated command:
->
-> - `doctl databases list` (or any `doctl <resource> list`)
-> - `auth0 tenants list` then `auth0 apps list --no-input --json | head -3`
-> - `stripe config --list` then `stripe events list --limit 1` — `config --list` only shows what's on disk, not whether the token is still valid
-> - `curl -s -H "Authorization: Bearer $CF_API_TOKEN_ZONE_DNS" "https://api.cloudflare.com/client/v4/user/tokens/verify" | grep success`
-> - SSH: `ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 hostname`
->
-> When a call fails, surface that to the user *before* you propose a deploy plan that depends on the CLI.
->
-> **Prefer the REST API over the CLI when a long-lived service key is at hand.** CLIs like `stripe` and `auth0` cache device-flow tokens that expire on their own clock. If a `.env*` already gives you a `sk_live_…` (Stripe), Management API token (Auth0), API key (DO), etc., skip the CLI and `curl` the REST API directly — the call won't break a week from now when the cached OAuth token rolls over. Examples:
->
-> ```
-> # Stripe REST instead of stripe CLI
-> SK=$(grep ^STRIPE_SECRET_KEY /Users/philipodonnell/Projects/eloquentpoll/.env.production | cut -d= -f2)
-> curl -s -u "$SK:" https://api.stripe.com/v1/webhook_endpoints
->
-> # Cloudflare REST instead of any cf tool
-> CF=$(grep CF_API_TOKEN_ZONE_DNS /Users/philipodonnell/Projects/eloquentpoll/.env.local | cut -d= -f2)
-> curl -s -H "Authorization: Bearer $CF" "https://api.cloudflare.com/client/v4/zones/<id>/dns_records"
-> ```
-
-The polls service's `.env.local` at `/Users/philipodonnell/Projects/eloquentpoll/.env.local` also holds working values for `DATABASE_URL`, `AUTH0_DOMAIN`, etc. — useful when you need a known-good reference for a value the account service shares with polls.
-
-Common non-interactive patterns:
-
-```
-# List Auth0 apps (always pipe through grep — the JSON output has a header line)
-auth0 apps list --no-input --json | tail -n +2
-
-# Auth0 patch a field the CLI doesn't expose directly
-auth0 api patch "clients/<client-id>" --data '{"is_first_party": true}'
-
-# Create DO Postgres user
-DIGITALOCEAN_ACCESS_TOKEN=$(grep DIGITALOCEAN_ACCESS_TOKEN .env.local | cut -d= -f2) \
-  doctl databases user create <db-id> <username>
-
-# Create Stripe webhook endpoint
-stripe webhook_endpoints create \
-  --url https://account.eloquentanalytics.com/api/webhooks/stripe \
-  --enabled-events checkout.session.completed
-
-# Cloudflare DNS A record
-CF=cfut_…
-curl -X POST -H "Authorization: Bearer $CF" -H "Content-Type: application/json" \
-  "https://api.cloudflare.com/client/v4/zones/<zone-id>/dns_records" \
-  --data '{"type":"A","name":"sub","content":"1.2.3.4","ttl":300,"proxied":false}'
-```
-
-## Auth0 management via CLI
-
-Auth0 CLI is logged into the `dev-ymbupn5ncfbvxu3j.us.auth0.com` tenant, which serves `auth.eloquentanalytics.com` as its custom domain — so both polls and account run against the **same** tenant. Each service has its own application:
-
-- `Eloquent Analytics` — polls (client `F44ZgZrk...`)
-- `Eloquent Account` — account (client `yzmpfwwt...`), `is_first_party: true`, callbacks for both prod (`https://account.eloquentanalytics.com/api/auth/callback`) and dev (`http://localhost:3300/api/auth/callback`)
-
-Useful commands (non-interactive, do not hang on the TUI):
-
-```
-auth0 apps list --no-input --json
-auth0 apps show <client-id> --no-input --json
-auth0 api patch "clients/<client-id>" --data '{"is_first_party": true}'
-```
-
-The CLI does not expose `is_first_party` directly — use the raw `auth0 api patch clients/...` route.
+- **Verify auth before depending on a CLI.** A CLI on PATH tells you nothing
+  about whether its token is still alive. Run a cheap authenticated probe
+  (`doctl databases list`, `auth0 tenants list`,
+  `curl -u "$SK:" https://api.stripe.com/v1/charges?limit=1`,
+  `curl -H "Authorization: Bearer $CF" https://api.cloudflare.com/client/v4/user/tokens/verify`,
+  `ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 hostname`)
+  before you propose a deploy plan that depends on it.
+- **Prefer the REST API over the CLI when a long-lived service key is at
+  hand.** CLIs like `stripe` and `auth0` cache device-flow tokens that expire
+  on their own clock. If a `.env*` already gives you a `sk_live_…`, a
+  Management API token, a DO PAT, etc., `curl` the REST API directly — the
+  call won't break a week later when the cached OAuth token rolls over.
