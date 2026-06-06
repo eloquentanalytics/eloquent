@@ -441,3 +441,300 @@ export async function createCreditGrant(
     }
   });
 }
+
+// ---------------------------------------------------------------------------
+// §7.5 Place hold — atomic against concurrent calls on the same billing root
+// ---------------------------------------------------------------------------
+
+export type PlaceHoldResult =
+  | { placed: true; holdId: string; expiresAt: Date }
+  | { placed: false; reason: "duplicate"; holdId: string; expiresAt: Date }
+  | { placed: false; reason: "identifier_closed" }
+  | { placed: false; reason: "insufficient_balance" }
+  | { placed: false; reason: "cap_exceeded"; cap: CapName };
+
+/**
+ * SPEC §7.5. ATOMIC against concurrent placements on the same billing root:
+ * we lock the root specialist row for the duration of the tx so that the
+ * idempotency lookup, cap check, balance check, and insert observe a
+ * consistent snapshot.
+ *
+ * NOTE on audit vocabulary: SPEC §2.2 does not name a hold-specific audit
+ * event; this implementation does not emit one for placement (matches the
+ * §7.5 step list which mentions no audit emission). If/when the spec adds
+ * `usage.hold_placed`, wire it in here.
+ */
+export async function placeHold(
+  sql: SqlOrTx,
+  args: {
+    actorSpecialistId: string;
+    costMills: number;
+    identifier: string;
+    ttlSeconds?: number;
+  },
+): Promise<PlaceHoldResult> {
+  const { actorSpecialistId, costMills, identifier } = args;
+  const ttlSeconds = args.ttlSeconds ?? 300;
+
+  return runInTx(sql, async (tx) => {
+    const [actorRow] = await tx`
+      SELECT id, owner_id FROM specialists WHERE id = ${actorSpecialistId} LIMIT 1
+    `;
+    if (!actorRow) throw new Error("SPECIALIST_NOT_FOUND");
+    const rootId = ((actorRow.owner_id as string | null) ?? actorRow.id) as string;
+    await tx`SELECT 1 FROM specialists WHERE id = ${rootId} FOR UPDATE`;
+
+    // Idempotency lookup: any existing hold with this identifier?
+    const [existing] = await tx`
+      SELECT id, expires_at, settled_event_id, released_at
+      FROM usage_holds
+      WHERE identifier = ${identifier}
+      LIMIT 1
+    `;
+    if (existing) {
+      const expiresAt = existing.expires_at as Date;
+      const settled = existing.settled_event_id != null;
+      const released = existing.released_at != null;
+      const expired = expiresAt.getTime() <= Date.now();
+      const active = !settled && !released && !expired;
+      if (active) {
+        return {
+          placed: false,
+          reason: "duplicate",
+          holdId: existing.id as string,
+          expiresAt,
+        };
+      }
+      logUsageRejected(actorSpecialistId, "duplicate", costMills);
+      return { placed: false, reason: "identifier_closed" };
+    }
+
+    // Cap check against the actor's own caps. Same algorithm as §7.3.
+    const capFailure = await checkActorCaps(tx, actorSpecialistId, BigInt(costMills));
+    if (capFailure) {
+      logUsageRejected(actorSpecialistId, capFailure.reason, costMills, capFailure.cap);
+      return { placed: false, reason: "cap_exceeded", cap: capFailure.cap };
+    }
+
+    // Balance check against the root.
+    const bal = await getEffectiveBalance(tx, rootId);
+    const costCents = ceilMillsToCents(BigInt(costMills));
+    if (bal.balanceCents < costCents) {
+      logUsageRejected(actorSpecialistId, "insufficient_balance", costMills);
+      return { placed: false, reason: "insufficient_balance" };
+    }
+
+    // Insert. UNIQUE on identifier — concurrent placers that lost the
+    // race surface 23505. Resolve by re-reading the winning row and
+    // returning the "duplicate" or "identifier_closed" branch accordingly.
+    try {
+      const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+      const [inserted] = await tx`
+        INSERT INTO usage_holds (specialist_id, cost_mills, identifier, expires_at)
+        VALUES (${actorSpecialistId}, ${costMills}, ${identifier}, ${expiresAt})
+        RETURNING id, expires_at
+      `;
+      return {
+        placed: true,
+        holdId: inserted.id as string,
+        expiresAt: inserted.expires_at as Date,
+      };
+    } catch (err: unknown) {
+      if (isUniqueViolation(err)) {
+        const [row] = await tx`
+          SELECT id, expires_at, settled_event_id, released_at
+          FROM usage_holds WHERE identifier = ${identifier} LIMIT 1
+        `;
+        if (row) {
+          const expiresAt = row.expires_at as Date;
+          const active = row.settled_event_id == null
+            && row.released_at == null
+            && expiresAt.getTime() > Date.now();
+          if (active) {
+            return {
+              placed: false,
+              reason: "duplicate",
+              holdId: row.id as string,
+              expiresAt,
+            };
+          }
+        }
+        return { placed: false, reason: "identifier_closed" };
+      }
+      throw err;
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// §7.6 Settle hold — atomically convert an active hold into a usage_events row
+// ---------------------------------------------------------------------------
+
+export type SettleHoldResult =
+  | { settled: true; eventId: string; refundedMills: number }
+  | { settled: false; reason: "not_found" }
+  | { settled: false; reason: "settled" }
+  | { settled: false; reason: "released" }
+  | { settled: false; reason: "expired" }
+  | { settled: false; reason: "over_spend" }
+  | { settled: false; reason: "duplicate_event_identifier" };
+
+/**
+ * SPEC §7.6. Looks up the hold, locks its billing root, verifies state,
+ * inserts the resulting usage_events row, points the hold at it.
+ *
+ * NOTE on audit vocabulary: SPEC §2.2 does not name a hold-specific audit
+ * event; if/when the spec adds `usage.hold_settled` wire it in here.
+ */
+export async function settleHold(
+  sql: SqlOrTx,
+  args: {
+    holdId: string;
+    eventIdentifier: string;
+    finalCostMills?: number;
+    metadata?: Record<string, unknown> | null;
+  },
+): Promise<SettleHoldResult> {
+  const { holdId, eventIdentifier, metadata } = args;
+
+  return runInTx(sql, async (tx) => {
+    const [hold] = await tx`
+      SELECT id, specialist_id, cost_mills, expires_at,
+             settled_event_id, released_at
+      FROM usage_holds WHERE id = ${holdId} LIMIT 1
+    `;
+    if (!hold) return { settled: false, reason: "not_found" };
+
+    // Lock the billing root before mutating.
+    const [actorRow] = await tx`
+      SELECT id, owner_id FROM specialists WHERE id = ${hold.specialist_id} LIMIT 1
+    `;
+    if (!actorRow) throw new Error("SPECIALIST_NOT_FOUND");
+    const rootId = ((actorRow.owner_id as string | null) ?? actorRow.id) as string;
+    await tx`SELECT 1 FROM specialists WHERE id = ${rootId} FOR UPDATE`;
+
+    // State checks (§7.6 step 2). Re-read after the lock to avoid races.
+    const [locked] = await tx`
+      SELECT id, specialist_id, cost_mills, expires_at,
+             settled_event_id, released_at
+      FROM usage_holds WHERE id = ${holdId} LIMIT 1
+    `;
+    if (!locked) return { settled: false, reason: "not_found" };
+
+    if (locked.settled_event_id != null) {
+      return { settled: false, reason: "settled" };
+    }
+    if (locked.released_at != null) {
+      return { settled: false, reason: "released" };
+    }
+    const expiresAt = locked.expires_at as Date;
+    if (expiresAt.getTime() <= Date.now()) {
+      return { settled: false, reason: "expired" };
+    }
+
+    const holdMills = Number(locked.cost_mills as number | bigint);
+    const finalCostMills = args.finalCostMills ?? holdMills;
+
+    // §7.6 step 3 — over-spend rejection.
+    if (finalCostMills > holdMills) {
+      return { settled: false, reason: "over_spend" };
+    }
+
+    // Insert usage_events row.
+    let eventId: string;
+    try {
+      const [inserted] = await tx`
+        INSERT INTO usage_events (specialist_id, cost_mills, identifier, metadata)
+        VALUES (
+          ${locked.specialist_id as string},
+          ${finalCostMills},
+          ${eventIdentifier},
+          ${metadata ? tx.json(metadata as postgres.JSONValue) : null}
+        )
+        RETURNING id
+      `;
+      eventId = inserted.id as string;
+    } catch (err: unknown) {
+      if (isUniqueViolation(err)) {
+        return { settled: false, reason: "duplicate_event_identifier" };
+      }
+      throw err;
+    }
+
+    await tx`
+      UPDATE usage_holds
+      SET settled_event_id = ${eventId}
+      WHERE id = ${holdId}
+    `;
+
+    return {
+      settled: true,
+      eventId,
+      refundedMills: holdMills - finalCostMills,
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// §7.7 Release hold — close without spending
+// ---------------------------------------------------------------------------
+
+export type ReleaseHoldResult =
+  | { released: true; alreadyClosed: boolean }
+  | { released: false; reason: "not_found" }
+  | { released: false; reason: "settled" };
+
+/**
+ * SPEC §7.7. Settlement is terminal (reject); already-released or already-
+ * expired are idempotent successes (alreadyClosed=true); otherwise stamp
+ * released_at = now() (alreadyClosed=false).
+ *
+ * NOTE on audit vocabulary: SPEC §2.2 does not name a hold-specific audit
+ * event; if/when the spec adds `usage.hold_released` wire it in here.
+ */
+export async function releaseHold(
+  sql: SqlOrTx,
+  args: { holdId: string },
+): Promise<ReleaseHoldResult> {
+  const { holdId } = args;
+
+  return runInTx(sql, async (tx) => {
+    const [hold] = await tx`
+      SELECT id, specialist_id, expires_at, settled_event_id, released_at
+      FROM usage_holds WHERE id = ${holdId} LIMIT 1
+    `;
+    if (!hold) return { released: false, reason: "not_found" };
+
+    // Lock the billing root before mutating.
+    const [actorRow] = await tx`
+      SELECT id, owner_id FROM specialists WHERE id = ${hold.specialist_id} LIMIT 1
+    `;
+    if (!actorRow) throw new Error("SPECIALIST_NOT_FOUND");
+    const rootId = ((actorRow.owner_id as string | null) ?? actorRow.id) as string;
+    await tx`SELECT 1 FROM specialists WHERE id = ${rootId} FOR UPDATE`;
+
+    const [locked] = await tx`
+      SELECT id, expires_at, settled_event_id, released_at
+      FROM usage_holds WHERE id = ${holdId} LIMIT 1
+    `;
+    if (!locked) return { released: false, reason: "not_found" };
+
+    if (locked.settled_event_id != null) {
+      return { released: false, reason: "settled" };
+    }
+    if (locked.released_at != null) {
+      return { released: true, alreadyClosed: true };
+    }
+    const expiresAt = locked.expires_at as Date;
+    if (expiresAt.getTime() <= Date.now()) {
+      return { released: true, alreadyClosed: true };
+    }
+
+    await tx`
+      UPDATE usage_holds
+      SET released_at = now()
+      WHERE id = ${holdId}
+    `;
+    return { released: true, alreadyClosed: false };
+  });
+}

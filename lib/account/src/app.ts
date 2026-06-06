@@ -8,6 +8,7 @@ import { createHealthRoutes } from "./routes/health.js";
 import { createSpecialistRoutes } from "./routes/specialists.js";
 import { createKeyRoutes } from "./routes/keys.js";
 import { createBillingRoutes } from "./routes/billing.js";
+import { createDepositRoutes } from "./routes/deposit.js";
 import { createWebhookRoutes } from "./routes/webhooks.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { mountAccountWeb, type AccountWebOptions } from "./web/mount.js";
@@ -59,6 +60,10 @@ export function createAccountApp(deps: AppDeps): Hono {
     internalSecret,
     internalClockSkewSeconds,
     internalTrustProxy,
+    x402FacilitatorUrl,
+    x402ReceiveAddress,
+    x402Network,
+    x402Asset,
     auth0Domain,
     auth0ClientId,
     auth0ClientSecret,
@@ -136,11 +141,20 @@ export function createAccountApp(deps: AppDeps): Hono {
   app.use("/api/keys/*", authMiddleware);
   app.use("/api/keys", authMiddleware);
   app.use("/api/billing/*", authMiddleware);
+  app.use("/api/deposit", authMiddleware);
 
   // (7) API routes.
   app.route("/", createSpecialistRoutes({ db, internalGate, requireOwner }));
   app.route("/", createKeyRoutes({ db, requireOwner }));
   app.route("/", createBillingRoutes({ db, stripe, internalGate, requireOwner }));
+  app.route("/", createDepositRoutes({
+    db,
+    x402FacilitatorUrl,
+    x402ReceiveAddress,
+    x402Network,
+    x402Asset,
+    serviceFeeRate,
+  }));
 
   // (8) Web surfaces (homepage view resolution, discovery, distributions) —
   // mounted last so they decorate only their own routes and never the JSON

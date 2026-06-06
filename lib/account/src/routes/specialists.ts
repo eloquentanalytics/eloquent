@@ -9,6 +9,7 @@ import {
   createAgentSpecialist,
   disableSpecialist,
   enableSpecialist,
+  setSpendCaps,
 } from "../lib/specialists.js";
 import { createCreditGrant } from "../lib/billing.js";
 import { listAuditEvents } from "../lib/audit.js";
@@ -153,6 +154,60 @@ export function createSpecialistRoutes(deps: SpecialistRouteDeps): Hono {
         createdAt: e.createdAt.toISOString(),
       })),
       next_before: result.nextBefore,
+    });
+  });
+
+  // Patch per-specialist spend caps (owner only). SPEC §6.4 + §7.8.
+  app.patch("/api/specialists/:id/limits", requireOwner, async (c) => {
+    const id = c.req.param("id");
+    const callerId = c.get("specialistId");
+
+    // §7.8: an agent cannot modify its own caps. `requireOwner` admits
+    // self-targeted calls, so the route does the extra check itself: read the
+    // target row and, if the caller IS the target and the target has an
+    // owner (i.e. is an agent), reject. Only the owner may set agent caps.
+    const target = await getSpecialistById(db, id);
+    if (target && target.ownerId !== null && callerId === target.id) {
+      return c.json({ error: "agents cannot modify their own caps" }, 403);
+    }
+
+    const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+
+    const fieldMap = [
+      ["daily_cap_cents", "dailyCapCents"],
+      ["monthly_cap_cents", "monthlyCapCents"],
+      ["lifetime_cap_cents", "lifetimeCapCents"],
+    ] as const;
+
+    const caps: {
+      dailyCapCents?: number | null;
+      monthlyCapCents?: number | null;
+      lifetimeCapCents?: number | null;
+    } = {};
+
+    for (const [snake, camel] of fieldMap) {
+      if (!(snake in body)) continue;
+      const v = body[snake];
+      if (v === null) {
+        caps[camel] = null;
+        continue;
+      }
+      // Booleans must be rejected explicitly — `typeof true !== "number"` but
+      // be defensive; `Number.isInteger` already rejects non-numbers and
+      // floats. Negative ints also fail.
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+        return c.json({
+          error: `${snake} must be a non-negative integer or null`,
+        }, 400);
+      }
+      caps[camel] = v;
+    }
+
+    const result = await setSpendCaps(db, id, caps);
+    return c.json({
+      daily_cap_cents: result.dailyCapCents,
+      monthly_cap_cents: result.monthlyCapCents,
+      lifetime_cap_cents: result.lifetimeCapCents,
     });
   });
 

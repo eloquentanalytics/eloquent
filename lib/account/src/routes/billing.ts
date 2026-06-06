@@ -7,6 +7,9 @@ import {
   getEffectiveBalance,
   recordUsageEvent,
   createCreditGrant,
+  placeHold,
+  settleHold,
+  releaseHold,
 } from "../lib/billing.js";
 import { getSpecialistById } from "../lib/specialists.js";
 
@@ -105,5 +108,110 @@ export function createBillingRoutes(deps: BillingRouteDeps): Hono {
     return c.json({ granted: false, reason: "duplicate", grant_id: result.grantId });
   });
 
+  // Place hold (authenticated + internal gate). SPEC §6.4 + §7.5.
+  app.post("/api/billing/holds", internalGate, async (c) => {
+    const body = await c.req.json<{
+      specialist_id: string;
+      cost_mills: number;
+      identifier: string;
+      ttl_seconds?: number;
+    }>();
+    if (!body.specialist_id || body.cost_mills == null || !body.identifier) {
+      return c.json({ error: "specialist_id, cost_mills, and identifier are required" }, 400);
+    }
+    if (!Number.isInteger(body.cost_mills) || body.cost_mills < 0) {
+      return c.json({ error: "cost_mills must be a non-negative integer" }, 400);
+    }
+    const result = await placeHold(db, {
+      actorSpecialistId: body.specialist_id,
+      costMills: body.cost_mills,
+      identifier: body.identifier,
+      ttlSeconds: body.ttl_seconds,
+    });
+    if (result.placed) {
+      return c.json({
+        placed: true,
+        hold_id: result.holdId,
+        expires_at: toIso(result.expiresAt),
+      });
+    }
+    if (result.reason === "duplicate") {
+      // Idempotent re-hit on an active hold — 200.
+      return c.json({
+        placed: false,
+        reason: "duplicate",
+        hold_id: result.holdId,
+        expires_at: toIso(result.expiresAt),
+      });
+    }
+    if (result.reason === "insufficient_balance") {
+      return c.json({ placed: false, reason: "insufficient_balance" }, 409);
+    }
+    if (result.reason === "cap_exceeded") {
+      return c.json({ placed: false, reason: "cap_exceeded", cap: result.cap }, 409);
+    }
+    // identifier_closed
+    return c.json({ placed: false, reason: "identifier_closed" }, 409);
+  });
+
+  // Settle hold (authenticated + internal gate). SPEC §6.4 + §7.6.
+  app.post("/api/billing/holds/:id/settle", internalGate, async (c) => {
+    const holdId = c.req.param("id");
+    const body = await c.req.json<{
+      identifier: string;
+      final_cost_mills?: number;
+      metadata?: Record<string, unknown>;
+    }>();
+    if (!body.identifier) {
+      return c.json({ error: "identifier is required" }, 400);
+    }
+    if (body.final_cost_mills != null) {
+      if (!Number.isInteger(body.final_cost_mills) || body.final_cost_mills < 0) {
+        return c.json({ error: "final_cost_mills must be a non-negative integer" }, 400);
+      }
+    }
+    const result = await settleHold(db, {
+      holdId,
+      eventIdentifier: body.identifier,
+      finalCostMills: body.final_cost_mills,
+      metadata: body.metadata ?? null,
+    });
+    if (result.settled) {
+      return c.json({
+        settled: true,
+        event_id: result.eventId,
+        refunded_mills: result.refundedMills,
+      });
+    }
+    if (result.reason === "not_found") {
+      return c.json({ settled: false, reason: "not_found" }, 404);
+    }
+    return c.json({ settled: false, reason: result.reason }, 409);
+  });
+
+  // Release hold (authenticated + internal gate). SPEC §6.4 + §7.7.
+  app.post("/api/billing/holds/:id/release", internalGate, async (c) => {
+    const holdId = c.req.param("id");
+    // Body is `{}`; tolerate missing/empty/invalid JSON gracefully.
+    try {
+      await c.req.json();
+    } catch {
+      // empty body is fine.
+    }
+    const result = await releaseHold(db, { holdId });
+    if (result.released) {
+      return c.json({ released: true, already_closed: result.alreadyClosed });
+    }
+    if (result.reason === "not_found") {
+      return c.json({ released: false, reason: "not_found" }, 404);
+    }
+    // settled (terminal)
+    return c.json({ released: false, reason: "settled" }, 409);
+  });
+
   return app;
+}
+
+function toIso(d: Date | string): string {
+  return typeof d === "string" ? d : d.toISOString();
 }
