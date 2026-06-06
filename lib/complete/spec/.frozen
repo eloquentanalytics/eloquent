@@ -1,0 +1,3 @@
+Marker: this directory is a frozen unit.
+See scripts/git-hooks/pre-commit and scripts/git-hooks/README.md.
+A single commit may touch at most one frozen unit.
