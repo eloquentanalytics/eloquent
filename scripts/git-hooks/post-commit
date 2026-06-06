@@ -38,7 +38,7 @@ printf '%s\n' "$buckets" | while IFS=$'\t' read -r svc bucket; do
     "$svc" "$(echo "$others" | sed 's/^ //; s/ /, /g')"
 done
 echo ""
-echo "  (audit: git log --oneline -5; trinity: ls lib/${svc}/{spec,test,src} | head)"
+echo "  (audit: git log --oneline -5; trinity: ls lib/<svc>/{spec,test,src})"
 echo ""
 
 exit 0
