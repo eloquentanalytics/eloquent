@@ -1,0 +1,1028 @@
+# Complete Library Specification
+
+Language-neutral specification for the `complete` service in the Eloquent
+monorepo. This document describes what the service *is* and *does* — not how
+a particular language expresses it. An implementation in any language that
+satisfies this spec is conformant.
+
+This spec supersedes `lib/complete/spec/TECHNICAL_SPECIFICATION.md` and
+`lib/complete/spec/IMPLEMENTATION_GUIDE.md`. Those two documents predate
+the migration to a pull-based job board and remain in `spec/` only until
+their useful content is folded into this file. New behavior expectations
+go here.
+
+---
+
+## 1. Purpose
+
+The `complete` service is the inference job board for the platform.
+
+Callers send OpenAI-compatible chat-completion requests. Workers — LLM
+clients of any provider, running anywhere, including paid API proxies
+(OpenAI, Anthropic, OpenRouter), vLLM nodes, local models, and managed
+batch APIs — **poll** the service for work, **claim** jobs with a lease,
+run inference, and post the result back. The service is indifferent to
+which worker runs which job. Workers volunteer; the server does not
+dispatch.
+
+The wire shape exposed to callers stays OpenAI-compatible. Under the hood
+the request is persisted to Postgres, a worker picks it up, runs it, and
+posts the result. The synchronous endpoint (`POST /v1/chat/completions`)
+is a thin facade that posts a job and blocks on a long-poll until the
+result is ready, or returns a `202` retry response if the wait budget
+expires.
+
+### 1.1 Scope
+
+`complete` owns:
+
+- The OpenAI-compatible synchronous chat-completion surface.
+- The async job-submit / job-status / job-result surface (`/v1/jobs/*`).
+- The worker-pull surface (`/v1/jobs/claim`, heartbeat, result, release).
+- The `complete` Postgres schema (jobs, claims, audit, idempotency keys).
+- The complete-side audit ledger for every job lifecycle transition.
+
+`complete` does **not** own:
+
+- Identity, API-key issuance, Stripe billing, credit balances, or daily
+  spend caps. Those live in `account` (`lib/account/spec/SPEC.md`).
+- Provider credentials, model metadata, or provider routing preferences.
+  Workers carry their own provider credentials. Model metadata is
+  registry-owned (see `dev/AGENT_ORCHESTRATION_IMPLEMENTATION_PLAN.md` §
+  "Target Shape"); the surface this service exposes is a model **alias**
+  on the inbound request, not a provider model slug.
+- Tool-call execution beyond shape preservation. `complete` validates,
+  persists, transports, and audits; it does not interpret tools or call
+  surfaces. Surface routing is delegated to `lib/surfaces` (§9).
+
+### 1.2 Hot-path read exception
+
+`complete` is granted SELECT on `account.api_keys` and `account.specialists`
+for the documented hot-path auth exception. This is the single cross-schema
+read in the system, declared in `db/bootstrap.sql` and listed in
+`dev/DATA_MODEL.md`. No other schema is read from `complete`; no writes
+into other schemas are ever attempted.
+
+All `account` writes that `complete` needs (e.g. creating issued
+caller keys) are delegated over HTTP through the account client
+(`src/auth/account-client.ts`). This is the trinity contract: hot reads
+are direct for latency; writes always go through the owning service.
+
+### 1.3 Performance constraints
+
+These constraints are first-class spec requirements, not aspirational
+targets. Every choice in §2–§7 is sized for them.
+
+- **Sync added latency.** `POST /v1/chat/completions` must add p50 < 50ms
+  over the underlying worker's inference latency. Decomposed: ≤ 15ms for
+  `postJob` (insert + idempotency check), ≤ 30ms for `waitForTerminal`
+  polling jitter, ≤ 5ms for response transform. Workers that take longer
+  than the wait budget cause a `202` retry response — that is not a
+  failure of the latency goal.
+- **Submission throughput.** `postJob` must be O(1) in queue depth. The
+  partial-index strategy in §2.2 keeps the unclaimed-jobs lookup cheap
+  even when the table holds millions of terminal-status rows. No cleanup
+  cron is required for correctness.
+- **Claim contention.** The `SELECT … FOR UPDATE SKIP LOCKED` pattern (§7)
+  scales linearly with worker count up to ~100 concurrent claimers on a
+  single Postgres instance. Beyond ~1000 concurrent workers, the
+  literature reports rising MultiXact SLRU contention and WAL pressure
+  (see §7.4 for the operational ceiling and migration trigger).
+- **Result delivery.** v1 of this spec ships **GET-poll only** for result
+  retrieval. The synchronous facade hides this behind a long-poll loop;
+  external callers using `/v1/jobs/{id}` poll directly. Server-Sent
+  Events and webhook push are explicitly deferred; the table shape and
+  state machine in §6 do not preclude adding them, but no route in §5
+  promises them today.
+
+### 1.4 Non-goals
+
+- **Not OpenAI's Batch API.** OpenAI's `/v1/batches` endpoint is a 24-hour
+  SLA, 50%-discount, cost-reduction tier intended for offline workloads.
+  `complete` is the opposite: minutes-to-seconds turnaround targeted at
+  interactive callers. The submit/poll/result triplet (§5) borrows OpenAI
+  Batch's *vocabulary* (per-request idempotency keys, JSON request bodies
+  persisted by the service, results retrievable by ID) but the SLA, the
+  pricing model, and the input format (single JSON request, not JSONL
+  batches) are different. Callers writing against `complete` must not
+  assume Batch-API semantics.
+- **Not provider-aware.** `complete` does not pick a provider, route by
+  model capability, or fall back across providers. Those decisions live
+  in the worker (which knows what model it is implementing) or, post-
+  migration, in `agents` (`dev/AGENT_ORCHESTRATION_IMPLEMENTATION_PLAN.md`).
+- **Not a chat memory or session store.** Each request is stateless from
+  `complete`'s point of view. Multi-turn conversation is the caller's
+  responsibility.
+
+---
+
+## 2. Database ownership
+
+The service owns the `complete` schema in a shared Postgres deployment.
+The spec treats the store generically: tables below define a **data shape**,
+not DDL. Types are conceptual (`uuid` is a 128-bit identifier; `timestamptz`
+is an instant on the timeline with timezone preserved; `bigint` is a signed
+64-bit integer; `jsonb` is a nested structured value; `text` is unbounded
+Unicode). Constraints (`UNIQUE`, `CHECK`, `NOT NULL`) name *invariants*; how
+a particular store enforces them is its own affair.
+
+Operations in §5–§7 are described in storage-neutral pseudocode. Where the
+pseudocode says "atomically claim the oldest posted row," an implementation
+chooses how (`SELECT … FOR UPDATE SKIP LOCKED` on Postgres, an equivalent
+on another store) as long as the operation preserves the named invariant.
+
+### 2.1 Provisioning (out of scope for this lib, documented for context)
+
+A separate bootstrap step creates the namespace and the application
+credential that this library connects with. In the canonical Postgres
+deployment that means a role named `complete`, a schema named `complete`
+owned by that role, and a `search_path` so unqualified table names resolve
+to the `complete` schema first.
+
+The role is granted `SELECT` on `account.api_keys` and `account.specialists`
+(the hot-path exception in §1.2). It is granted nothing else outside its
+own schema. Provisioning lives in `db/bootstrap.sql`.
+
+### 2.2 Tables owned
+
+All tables live in the `complete` namespace. All `id` columns are
+generated server-side at insert. All timestamp columns default to *now*
+on insert; where indicated they are also advanced on update. Identifier
+generation, defaulting, and table-creation are idempotent: re-running
+the bootstrap against an existing store is a no-op.
+
+#### Table: `jobs`
+
+The canonical job record. One row per submitted chat-completion. Every
+state transition is an `UPDATE` on this row. There is no separate "claim"
+or "result" table; the lifecycle lives entirely on `jobs` plus an audit
+row in §2.3. This trades a slightly wider row for far fewer cross-table
+joins on the hot read path.
+
+| Column                    | Type          | Constraints                                                                                                                  |
+|---------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------|
+| `id`                      | `uuid`        | PRIMARY KEY, default `<server-generated>`                                                                                    |
+| `caller_specialist_id`    | `uuid`        | NOT NULL — billing root for this job, resolved from auth (§4)                                                                |
+| `idempotency_key`         | `text`        | nullable — caller-supplied `Idempotency-Key` header value                                                                    |
+| `request_hash`            | `text`        | NOT NULL — SHA-256 hex of the canonically-ordered request JSON                                                               |
+| `request_json`            | `jsonb`       | NOT NULL — the validated request as a JSON document                                                                          |
+| `status`                  | `text`        | NOT NULL, default `'pending'`, CHECK in `('pending','claimed','delivered','failed','expired','cancelled')`                   |
+| `claim_specialist_id`     | `uuid`        | nullable — the worker specialist holding the lease (NULL when `status='pending'`)                                             |
+| `claim_epoch`             | `bigint`      | NOT NULL, default `0` — fencing token: incremented on every successful claim (§7.2)                                          |
+| `claimed_at`              | `timestamptz` | nullable — wall-clock of the most recent claim                                                                               |
+| `claim_expires_at`        | `timestamptz` | nullable — lease deadline; the sweeper (§7.5) reposts jobs whose lease has passed                                            |
+| `claim_heartbeat_at`      | `timestamptz` | nullable — wall-clock of the most recent heartbeat                                                                           |
+| `result_json`             | `jsonb`       | nullable — the OpenAI-shaped response, set on terminal `'delivered'`                                                         |
+| `error_json`              | `jsonb`       | nullable — the error envelope, set on terminal `'failed'` or `'expired'`                                                     |
+| `deadline_at`             | `timestamptz` | NOT NULL — absolute wall-clock past which the job is considered `'expired'` (caller-overridable, default `now() + 600s`)     |
+| `created_at`              | `timestamptz` | NOT NULL, default `<now>`                                                                                                    |
+| `updated_at`              | `timestamptz` | NOT NULL, default `<now>` (re-stamped on every transition)                                                                   |
+
+**Indexes:**
+
+- `jobs_idem` UNIQUE on `(caller_specialist_id, idempotency_key)` WHERE
+  `idempotency_key IS NOT NULL`. Powers idempotency-replay (§5.3.1) at
+  O(log n). A unique partial index is the right enforcement: keys are
+  per-caller, but `NULL` keys must not collide.
+- `jobs_pending` on `(created_at)` WHERE `status = 'pending'`. The
+  worker-claim hot path scans this index in `claimNextJob` (§7.1). It is
+  intentionally narrow: only unclaimed jobs are visible, so its size is
+  bounded by queue depth, not table size.
+- `jobs_sweep` on `(deadline_at)` WHERE `status IN ('pending','claimed')`.
+  The sweeper (§7.5) scans this index every 5 s. Same narrowness argument
+  — terminal-status rows are invisible to this index.
+
+**Invariants:**
+
+- `status = 'pending'` ⇔ `claim_specialist_id IS NULL` AND
+  `claim_expires_at IS NULL`.
+- `status = 'claimed'` ⇔ `claim_specialist_id IS NOT NULL` AND
+  `claim_expires_at IS NOT NULL`.
+- A terminal status (`'delivered'`, `'failed'`, `'expired'`, `'cancelled'`)
+  is never followed by another transition. Once terminal, the row is
+  read-only except for `updated_at`.
+- `claim_epoch` is monotonically nondecreasing. Every successful claim
+  increments it by 1; the value at the time of claim is the **fencing
+  token** that the worker must present on heartbeat and result (§7.2).
+- `result_json IS NOT NULL` ⇔ `status = 'delivered'`. `error_json IS NOT
+  NULL` ⇔ `status IN ('failed','expired')`.
+
+#### Table: `idempotency_replays`
+
+Optional second-tier idempotency record for **non-job-creating** operations
+that still need replay safety. Used today only by worker `release` calls
+(§5.6.4) where an Idempotency-Key on the release prevents a retried
+release from accidentally re-releasing a freshly-claimed-by-someone-else
+job.
+
+| Column                   | Type          | Constraints                                                                  |
+|--------------------------|---------------|------------------------------------------------------------------------------|
+| `id`                     | `uuid`        | PRIMARY KEY, default `<server-generated>`                                    |
+| `actor_specialist_id`    | `uuid`        | NOT NULL — the worker (or caller) issuing the operation                      |
+| `idempotency_key`        | `text`        | NOT NULL                                                                     |
+| `operation`              | `text`        | NOT NULL — e.g. `'release'`, `'cancel'`                                      |
+| `request_hash`           | `text`        | NOT NULL — SHA-256 of the operation payload                                  |
+| `response_json`          | `jsonb`       | NOT NULL — the response body to replay on duplicate calls                    |
+| `status_code`            | `int`         | NOT NULL — the status code to replay                                         |
+| `created_at`             | `timestamptz` | NOT NULL, default `<now>`                                                    |
+
+Index: UNIQUE on `(actor_specialist_id, operation, idempotency_key)`.
+
+#### Table: `audit_events`
+
+The append-only audit ledger. One row per state-change transition emitted
+inside the same `runInTx` as the state change itself (§10.2). This table is
+read for operator inspection and for compliance reconstructions; the
+system never reads it on a hot path.
+
+| Column                   | Type          | Constraints                                                                            |
+|--------------------------|---------------|----------------------------------------------------------------------------------------|
+| `id`                     | `uuid`        | PRIMARY KEY, default `<server-generated>`                                              |
+| `event_type`             | `text`        | NOT NULL — one of the vocabulary in §10.1                                              |
+| `job_id`                 | `uuid`        | nullable — references `jobs(id)` for job-scoped events                                 |
+| `actor_specialist_id`    | `uuid`        | nullable — the principal that triggered the event (NULL for sweeper-driven events)     |
+| `claim_epoch`            | `bigint`      | nullable — the fencing token at the time of the event, for claim-related events        |
+| `correlation_id`         | `text`        | nullable — request correlation ID from `x-request-id` or generated                     |
+| `payload`                | `jsonb`       | NOT NULL — event-specific structured payload (vocabulary in §10.1)                     |
+| `created_at`             | `timestamptz` | NOT NULL, default `<now>`                                                              |
+
+Indexes:
+
+- `audit_events_job` on `(job_id, created_at)` — replay all events for a job.
+- `audit_events_type_time` on `(event_type, created_at)` — operator
+  histograms ("how many `job.abandoned` events in the last hour?").
+
+`audit_events` rows are never updated and never deleted by the service.
+Retention is an operator concern.
+
+---
+
+## 3. Environment configuration
+
+The library expects the following process environment. Variables marked
+**required** must be set or the boot path fails fast with a missing-var
+error. Variables marked **optional** have documented defaults.
+
+| Variable                      | Required | Default            | Purpose                                                                                          |
+|-------------------------------|----------|--------------------|--------------------------------------------------------------------------------------------------|
+| `DATABASE_URL`                | yes      | —                  | Postgres connection (`complete` role). Must include `sslmode=require` for production.            |
+| `ELOQUENT_API_KEY`            | yes      | —                  | Master key (prefix `eqk-`). Authorizes admin routes and is the service-to-service bearer.        |
+| `MASTER_CALLER_SPECIALIST_ID` | yes      | —                  | The specialist UUID billed for requests authed by the master key.                                |
+| `ACCOUNT_BASE_URL`            | yes      | —                  | Origin of the account service for delegated key writes.                                          |
+| `ACCOUNT_API_KEY`             | yes      | —                  | Bearer token presented to account when delegating key writes.                                    |
+| `KEY_CACHE_TTL_MS`            | no       | `60000`            | In-memory key-cache TTL. Lower = faster revocation propagation, more DB load.                    |
+| `JOB_CLAIM_WINDOW_MS`         | no       | `30000`            | Default lease length granted on a successful claim. Workers extend it with heartbeats (§7.3).    |
+| `JOB_DEADLINE_MS`             | no       | `600000`           | Default per-job overall deadline. Caller may override per-request (§5.3).                        |
+| `JOB_SWEEP_INTERVAL_MS`       | no       | `5000`             | Wall-clock cadence of the lease/deadline sweeper (§7.5).                                         |
+| `JOB_WAIT_BUDGET_MS`          | no       | `45000`            | Sync facade long-poll budget. Beyond this the facade returns `202 retry` (§5.2.2).               |
+| `JOB_WAIT_POLL_INTERVAL_MS`   | no       | `250`              | Poll interval inside `waitForTerminal`. Trades latency for DB QPS.                               |
+| `RATE_LIMIT_WINDOW_MS`        | no       | `60000`            | Rate-limit window for anonymous requests.                                                        |
+| `RATE_LIMIT_MAX`              | no       | `60`               | Max requests per window per IP. Authenticated requests bypass (§4.4).                            |
+| `PORT`                        | no       | `3000`             | HTTP listen port.                                                                                |
+| `NODE_ENV`                    | no       | `'development'`    | Production mode gates a handful of logging-format choices (§11).                                 |
+| `AXIOM_TOKEN`, `AXIOM_DATASET`| no       | unset              | Optional log shipper. When unset, logs stay on stdout.                                           |
+
+Variables added later as required (e.g. worker-credential gates) must be
+listed here in the same PR they are first read in. The boot path is the
+single source of truth for what must be set; this table mirrors it.
+
+---
+
+## 4. Authentication
+
+`complete` accepts two distinct kinds of principal:
+
+- **Callers** — clients submitting completion requests. They present an
+  `eqk-…` bearer token issued by the account service. Their specialist
+  ID is the billing root for any job they post.
+- **Workers** — claimer agents picking up posted jobs. They present an
+  `eqk-…` bearer token issued by the account service against a
+  specialist marked as a worker. They are not billed for the jobs they
+  run; the caller is.
+
+Both flows go through the same auth middleware. The discriminator is
+the `kind` of the specialist behind the key (§4.2).
+
+### 4.1 Bearer token resolution
+
+The middleware reads `Authorization: Bearer <token>` and resolves as
+follows:
+
+1. If `token` equals `ELOQUENT_API_KEY`, the request is authed as
+   master with `caller_specialist_id = MASTER_CALLER_SPECIALIST_ID`.
+   Master is permitted to act as either a caller or a worker; it is the
+   service-to-service identity used by polls and by integration tests.
+2. Otherwise, the token must start with `eqk-`. The middleware
+   SHA-256-hashes it and queries `account.api_keys` by `key_hash`.
+3. If the key is missing, revoked (`revoked_at IS NOT NULL`), or
+   expired (`expires_at < now()`), the request returns `401 unauthorized`.
+4. The key's `specialist_id` is joined to `account.specialists` to
+   resolve the principal. If `specialists.disabled_at IS NOT NULL`, or
+   any ancestor of the specialist chain has `disabled_at IS NOT NULL`,
+   the request returns `401 unauthorized` (the account spec calls this
+   the kill switch; complete honors it transitively).
+5. The specialist's `kind` (§4.2) determines whether the principal is a
+   caller or a worker.
+
+### 4.2 Specialist `kind` discriminator
+
+This spec requires `account.specialists` to expose a `kind` column with
+at least the values `'owner'`, `'agent'`, and `'worker'`. The first two
+are the existing distinction in `lib/account/spec/SPEC.md` §2.2; the
+third is the new principal type that this spec adds.
+
+**This is a dependency on a separate account-spec change**, not a
+schema complete owns. Until account exposes `kind`, complete falls back
+to treating every authed principal as a caller (i.e. workers do not
+exist). The worker-pull surface (§5.4–§5.6) is gated on `kind='worker'`
+once the column lands.
+
+A worker specialist has no `auth0_user_id`, no `stripe_customer_id`, no
+billing role. It is a logical identity for a long-running claimer process
+(or a fleet of them sharing the same key). Worker keys are revocable
+the same way caller keys are; revocation is enforced inside the TTL of
+the in-memory cache.
+
+### 4.3 Authorization
+
+- **Submit a job** (`POST /v1/chat/completions`, `POST /v1/jobs`):
+  requires `kind IN ('owner','agent')` (caller). Master bypasses.
+- **Read a job's status or result** (`GET /v1/jobs/{id}`,
+  `GET /v1/jobs/{id}/result`): requires the requester's
+  `caller_specialist_id` (or any ancestor in the owner chain) to match
+  the row's `caller_specialist_id`. Workers cannot read jobs they did
+  not claim.
+- **Claim a job** (`POST /v1/jobs/claim`), **heartbeat** (`POST
+  /v1/jobs/{id}/heartbeat`), **deliver a result** (`POST
+  /v1/jobs/{id}/result`), **release a claim** (`POST
+  /v1/jobs/{id}/release`): require `kind='worker'`. Master bypasses
+  (master can also act as a worker in tests).
+- **Admin routes** (`/v1/admin/*`): require the master key.
+
+### 4.4 Rate limiting
+
+Anonymous (no `Authorization` header) requests are rate-limited per
+source IP using a sliding `RATE_LIMIT_WINDOW_MS` window with a
+`RATE_LIMIT_MAX` cap. Authenticated requests bypass the limiter — the
+intent is to keep open-internet probing from cheap, not to throttle
+authenticated callers. Throttling authenticated callers is a future
+account-side concern (daily/monthly spend caps in `lib/account/spec/SPEC.md`
+§7.3), not a complete-side concern.
+
+---
+
+## 5. HTTP surface
+
+All routes are under the `/v1` prefix. Routes are mounted on a Hono app;
+each is registered with a `createRoute()` / `app.openapi()` pair so the
+OpenAPI document at `/openapi.json` is the wire-source-of-truth and stays
+in lockstep with the implementation. The status-code vocabulary below
+applies uniformly across routes; deviations are called out per-route.
+
+| Code  | Meaning                                                                        |
+|-------|--------------------------------------------------------------------------------|
+| `200` | The operation succeeded and the response body carries the result.              |
+| `202` | The job was accepted but is not yet terminal. Response includes a retry hint.  |
+| `400` | The request body or query failed schema validation.                            |
+| `401` | The bearer token is missing, malformed, revoked, expired, or disabled.         |
+| `403` | The principal is authenticated but not permitted (wrong `kind`, not owner).    |
+| `404` | The job ID does not exist OR exists but the principal is not permitted to see it. (The two are merged to avoid leaking job existence.) |
+| `409` | An idempotency key was reused with a different request body, OR a state-machine precondition failed (e.g. claiming a job that is no longer pending). |
+| `422` | The request was schematically valid but semantically rejected (e.g. zero `max_tokens`, model alias unknown). |
+| `503` | A downstream dependency is unavailable (DB down, account unreachable for a key write). |
+
+### 5.1 `GET /health`
+
+Unauthenticated. Returns `{ status, service, db, timestamp }`. `db` is
+`"ok"` if `SELECT 1` against `DATABASE_URL` succeeded within the last
+poll; `"error"` otherwise. Used by docker-compose health checks and the
+deploy verification step (see `lib/account/.claude/skills/deploy-production.md`
+for the pattern).
+
+### 5.2 `POST /v1/chat/completions` — sync facade
+
+OpenAI-compatible. Accepts an OpenAI Chat Completions request body. The
+service's role:
+
+1. Authenticate (§4). Require caller `kind`.
+2. Validate body against the OpenAI chat-completions schema. Reject
+   unknown top-level keys conservatively (`422`); accept passthrough on
+   nested provider-specific fields.
+3. Compute `request_hash` from the canonically-ordered request JSON.
+4. Look up `(caller_specialist_id, Idempotency-Key)` in `jobs`:
+   - Match with same hash → return the cached row's lifecycle as below.
+   - Match with different hash → `409 conflict`.
+   - No match → insert a new `jobs` row with `status='pending'` (§2.2).
+5. `waitForTerminal` against the job ID up to `JOB_WAIT_BUDGET_MS`,
+   polling at `JOB_WAIT_POLL_INTERVAL_MS`.
+6. Translate the terminal state to a response:
+
+#### 5.2.1 `200` — `status='delivered'`
+
+Return `result_json` verbatim with `Content-Type: application/json`.
+The body is OpenAI-shaped (the worker is responsible for delivering an
+OpenAI-shaped body; §5.6.3 validates this on receive).
+
+Headers: `x-eq-job-id: <uuid>`, `x-eq-correlation-id: <id>`,
+`x-eq-cache: <miss|hit>` (`hit` when idempotency replayed a cached row).
+
+#### 5.2.2 `202` — pending past the wait budget
+
+Return the run-shaped pending envelope:
+
+```json
+{
+  "id": "<job-uuid>",
+  "object": "chat.completion.pending",
+  "created": <unix-seconds>,
+  "status": "pending",
+  "retry_after_ms": <poll-interval-suggestion>,
+  "status_url": "/v1/jobs/<job-uuid>"
+}
+```
+
+`Retry-After` header is set to the same integer seconds. Callers may
+re-POST with the same `Idempotency-Key` to long-poll again, or `GET
+/v1/jobs/{id}` to poll directly. This envelope is **not** the OpenAI
+Batch API's pending shape; OpenAI's batch flow is the 24-hour-SLA tier
+documented in §1.4. The shape here is Eloquent-specific.
+
+#### 5.2.3 Other terminal states
+
+- `status='failed'`: return `502 bad_gateway` or the appropriate `4xx`
+  echoed from `error_json` (workers map upstream errors to OpenAI's
+  error envelope).
+- `status='expired'`: return `504 gateway_timeout` with an OpenAI-shaped
+  error envelope.
+- `status='cancelled'`: return `499` (`410 gone` is the second-choice
+  fallback when proxies reject `499`).
+
+### 5.3 `POST /v1/jobs` — async submit
+
+The async-shaped counterpart to §5.2. Same auth, same body validation,
+same idempotency rules. Difference: returns `202` immediately with the
+pending envelope; never long-polls. Callers explicitly poll
+`GET /v1/jobs/{id}` for status and `GET /v1/jobs/{id}/result` for the
+finished body.
+
+A caller may set `deadline_ms` (an integer) in the request body to
+override `JOB_DEADLINE_MS`. The effective deadline is
+`min(now() + deadline_ms, now() + JOB_MAX_DEADLINE_MS)` where
+`JOB_MAX_DEADLINE_MS` is a service-side ceiling (currently `3_600_000`).
+
+#### 5.3.1 Idempotency
+
+The `Idempotency-Key` header is the OpenAI-batch-style `custom_id`
+analog for our service. Rules (mirroring OpenAI Batch's `custom_id` and
+account's idempotency model in `lib/account/spec/SPEC.md` §6):
+
+- Same `(caller, key)` + same `request_hash` → same `jobs` row replayed
+  (the original `id` is returned).
+- Same `(caller, key)` + different `request_hash` → `409 conflict`.
+- Absent key → every POST creates a new `jobs` row.
+- Keys are **per-caller**, not global.
+- Keys have no TTL; an idempotency replay works as long as the original
+  `jobs` row exists.
+
+### 5.4 `POST /v1/jobs/claim` — worker pull
+
+Auth: `kind='worker'`. Body: `{ }` for v1 (no claim filters; workers
+take the oldest pending job). Future v2 may add `model_aliases`,
+`max_latency_ms`, etc.
+
+Behavior:
+
+1. Execute the atomic claim (§7.1) with `claim_window_ms =
+   JOB_CLAIM_WINDOW_MS`. The UPDATE increments `claim_epoch`.
+2. If no row was claimed (queue empty), return `204 no_content`.
+3. If a row was claimed, return `200` with:
+
+```json
+{
+  "id": "<job-uuid>",
+  "claim_epoch": <bigint>,
+  "claim_expires_at": "<rfc3339>",
+  "request": <validated request JSON>,
+  "deadline_at": "<rfc3339>"
+}
+```
+
+The worker MUST present `claim_epoch` on every subsequent heartbeat /
+result / release call against this job. This is the **fencing token**
+(§7.2). It does not expire on its own; it stops being valid the moment
+the sweeper (§7.5) reposts the job (which bumps the epoch on the next
+claim, leaving the old worker's token stale).
+
+### 5.5 `POST /v1/jobs/{id}/heartbeat` — extend lease
+
+Auth: `kind='worker'`. Body: `{ "claim_epoch": <bigint> }`.
+
+Behavior:
+
+1. `UPDATE jobs SET claim_heartbeat_at = now(), claim_expires_at = now()
+   + JOB_CLAIM_WINDOW_MS, updated_at = now() WHERE id = $1 AND status =
+   'claimed' AND claim_specialist_id = $2 AND claim_epoch = $3`.
+2. `rowCount = 0` → `409 conflict`: the job is no longer in this
+   worker's lease (either reposted by the sweeper, finished by a
+   different epoch, or terminal). Worker must stop work.
+3. `rowCount = 1` → `200` with the new `claim_expires_at`.
+
+There is no "extend for N seconds" knob. Heartbeat is a single,
+fixed-length renewal; workers wanting longer leases call heartbeat more
+often. This is the simplest contract that gives correctness.
+
+### 5.6 `POST /v1/jobs/{id}/result` — deliver
+
+Auth: `kind='worker'`. Body: `{ "claim_epoch": <bigint>, "response":
+<OpenAI-shaped chat.completion> }` for success, or `{ "claim_epoch":
+<bigint>, "error": <OpenAI-shaped error envelope> }` for failure.
+
+Behavior:
+
+1. Validate the response body against the OpenAI Chat Completions
+   response schema. Reject `400` on shape mismatch. (Workers that
+   return a non-OpenAI shape are buggy; the service does not normalize.)
+2. `UPDATE jobs SET status = 'delivered', result_json = $3, updated_at
+   = now() WHERE id = $1 AND status = 'claimed' AND
+   claim_specialist_id = $2 AND claim_epoch = $4 RETURNING *` (or
+   `status='failed'` with `error_json` for the error variant).
+3. `rowCount = 0` → `409 conflict` (stale fencing token, or the job has
+   already been transitioned by the sweeper or a cancel). The worker's
+   result is discarded.
+4. `rowCount = 1` → `200` with the updated row's lifecycle summary.
+
+Audit emit: `job.delivered` or `job.failed` (§10.1) inside the same
+transaction.
+
+### 5.7 `POST /v1/jobs/{id}/release` — voluntarily abandon
+
+Auth: `kind='worker'`. Body: `{ "claim_epoch": <bigint>, "reason":
+<short string> }`.
+
+Behavior:
+
+1. `UPDATE jobs SET status = 'pending', claim_specialist_id = NULL,
+   claim_expires_at = NULL, claim_heartbeat_at = NULL, updated_at = now()
+   WHERE id = $1 AND status = 'claimed' AND claim_specialist_id = $2
+   AND claim_epoch = $3`.
+2. `rowCount = 0` → `409 conflict` (stale fencing token, terminal, etc.).
+3. `rowCount = 1` → `200`.
+
+`release` is the cooperative version of the lease-expiry path. A worker
+that knows it is shutting down should release rather than let the
+sweeper repost the job — the former is instant; the latter waits up to
+`JOB_CLAIM_WINDOW_MS` for the lease to lapse.
+
+Audit emit: `job.released` (§10.1).
+
+### 5.8 `GET /v1/jobs/{id}` — status
+
+Auth: caller (owner of the job) or worker (currently leasing the job).
+
+Returns `200` with:
+
+```json
+{
+  "id": "<uuid>",
+  "status": "pending" | "claimed" | "delivered" | "failed" | "expired" | "cancelled",
+  "created_at": "<rfc3339>",
+  "claimed_at": "<rfc3339-or-null>",
+  "claim_expires_at": "<rfc3339-or-null>",
+  "deadline_at": "<rfc3339>"
+}
+```
+
+`request_json` and `result_json` are intentionally NOT included here.
+This is the cheap status check; the result is fetched separately.
+
+### 5.9 `GET /v1/jobs/{id}/result` — finished body
+
+Auth: caller (owner of the job).
+
+- `status='delivered'` → `200` with `result_json` as the body.
+- `status='failed'` or `status='expired'` → echo the upstream error code
+  with `error_json` as the body.
+- `status IN ('pending','claimed','cancelled')` → `409 conflict` with
+  `{ "status": "<current>" }`.
+
+### 5.10 `DELETE /v1/jobs/{id}` — caller-initiated cancel
+
+Auth: caller (owner of the job).
+
+- `status IN ('pending','claimed')` → atomically transition to
+  `'cancelled'`. The worker holding the lease (if any) will discover
+  the transition at its next heartbeat (`409`) and abandon.
+- `status` already terminal → `200` idempotently (return the existing row).
+
+Audit emit: `job.cancelled` (§10.1).
+
+### 5.11 Admin routes
+
+Under `/v1/admin`. Require the master key.
+
+- `POST /v1/admin/keys` — issue a caller or worker key. Delegates to the
+  account service over HTTP (§1.2). Body declares `kind`.
+- `GET /v1/admin/keys` — list keys (passthrough to account).
+- `DELETE /v1/admin/keys/{id}` — revoke a key (passthrough to account).
+- `GET /v1/admin/jobs` — operator job inspector. Pagination by
+  `created_at`. Filter by `status`, `caller_specialist_id`,
+  `claim_specialist_id`. Returns the full row including `request_json`
+  and `result_json`. Operator-only access; not for callers.
+
+---
+
+## 6. Job lifecycle
+
+The state machine is a strict DAG. There is no `'pending'` re-entry from
+a terminal state.
+
+```
+                  ┌──────────────┐
+                  │  pending     │ ◀────────┐
+                  └──────┬───────┘          │
+                         │  claim (§7.1)    │
+                         ▼                  │
+                  ┌──────────────┐          │
+                  │  claimed     │          │
+                  └──────┬───────┘          │
+              ┌──────────┼───────────┐      │
+              │          │           │      │
+  result (§5.6│       lease expires  │      │
+  deliver)    │       (sweeper, §7.5)│      │
+              ▼          ▼           │      │
+        ┌──────────┐  reposts ───────┼──────┘
+        │delivered │  back to pending│
+        └──────────┘                 │
+              │                      │
+  result (§5.6│             cancel (§5.10)
+   error)     │                      │
+              ▼                      ▼
+        ┌──────────┐           ┌──────────┐
+        │ failed   │           │cancelled │
+        └──────────┘           └──────────┘
+                  ▲
+                  │  deadline_at < now() (sweeper, §7.5)
+                  │
+                  └─── reaches `expired`
+```
+
+Transitions:
+
+| From      | To           | Trigger                                          |
+|-----------|--------------|--------------------------------------------------|
+| `pending` | `claimed`    | `POST /v1/jobs/claim` (§5.4)                     |
+| `pending` | `cancelled`  | `DELETE /v1/jobs/{id}` (§5.10)                   |
+| `pending` | `expired`    | `deadline_at < now()` at sweep (§7.5)            |
+| `claimed` | `delivered`  | `POST /v1/jobs/{id}/result` with response (§5.6) |
+| `claimed` | `failed`     | `POST /v1/jobs/{id}/result` with error (§5.6)    |
+| `claimed` | `pending`    | `POST /v1/jobs/{id}/release` (§5.7)              |
+| `claimed` | `pending`    | `claim_expires_at < now()` at sweep (§7.5)       |
+| `claimed` | `cancelled`  | `DELETE /v1/jobs/{id}` (§5.10)                   |
+| `claimed` | `expired`    | `deadline_at < now()` at sweep (§7.5)            |
+
+`'delivered'`, `'failed'`, `'expired'`, `'cancelled'` are terminal.
+Every transition emits an audit row (§10).
+
+A note on vocabulary: the prior draft used `'posted'` instead of
+`'pending'` and used `'cancelled_by_requestor'` instead of
+`'cancelled'`. The new vocabulary in this spec aligns with the
+job-board literature (pending / claimed / completed-or-failed) and with
+the account spec's naming style. Migrating the existing `status` CHECK
+constraint is the first item in the trinity backlog (§ implementation
+status).
+
+---
+
+## 7. Claim semantics
+
+The claim primitive is the heart of the system. It must be:
+
+- **Safe** — two workers never both hold the same job.
+- **Cheap** — claiming is O(log queue depth), bounded by the
+  `jobs_pending` partial index size.
+- **Fair-ish** — claims drain in `created_at` order so long-pending jobs
+  don't starve.
+- **Recoverable** — a worker crash releases the job within
+  `JOB_CLAIM_WINDOW_MS` even if no heartbeat or release ever arrives.
+
+### 7.1 Atomic claim
+
+The canonical implementation is a single `UPDATE` that selects the
+oldest pending row through a `SELECT … FOR UPDATE SKIP LOCKED` subquery
+and updates it. Pseudocode:
+
+```sql
+UPDATE jobs SET
+  status              = 'claimed',
+  claim_specialist_id = :worker_id,
+  claim_epoch         = claim_epoch + 1,
+  claimed_at          = now(),
+  claim_expires_at    = now() + :claim_window_ms,
+  claim_heartbeat_at  = now(),
+  updated_at          = now()
+WHERE id = (
+  SELECT id FROM jobs
+   WHERE status = 'pending'
+   ORDER BY created_at ASC
+   FOR UPDATE SKIP LOCKED
+   LIMIT 1
+)
+RETURNING *;
+```
+
+The `FOR UPDATE SKIP LOCKED` clause is the standard concurrent-claim
+primitive (PostgreSQL 9.5+). When N workers race to claim, each gets a
+*different* row instead of waiting on a single lock — workers that
+encounter a locked row skip it and look further down the index. Empty
+result → queue is empty (no row to skip, no row to claim).
+
+### 7.2 Fencing token
+
+`claim_epoch` is a monotonically increasing per-row counter. Every
+successful claim increments it by 1. The worker receives the new value
+in the claim response and MUST echo it on every subsequent operation
+against the job (heartbeat, result, release).
+
+This is the **fencing token** pattern: the same name and the same
+mechanic as Hatchet and Faktory use. The purpose: if a worker stalls
+past its lease, the sweeper reposts the job, a *new* worker claims it,
+and the new worker's epoch is one higher than the old one. When the
+stalled worker eventually delivers, its WHERE clause includes
+`claim_epoch = <old value>`, the row's actual `claim_epoch` is now the
+new value, the `rowCount` is 0, and the stale result is rejected with
+`409`. No silent overwrite of fresh work by a zombie writer.
+
+### 7.3 Lease and heartbeat
+
+A successful claim grants a `JOB_CLAIM_WINDOW_MS`-long lease, recorded
+as `claim_expires_at = now() + window`. The lease is the worker's
+exclusive right to deliver a result for this `claim_epoch`.
+
+Heartbeat (§5.5) resets `claim_expires_at` to `now() + window`. There
+is no maximum number of heartbeats; a long-running inference job
+heartbeats as long as it needs to. Workers SHOULD heartbeat at roughly
+half the window (the worked-example default is 15s heartbeats inside a
+30s window).
+
+Workers that cannot honor a lease — they need to shut down, or they
+hit an unrecoverable internal error — call `release` (§5.7) to return
+the job to `pending` instantly. This is preferable to letting the
+sweeper notice the lease lapse, because release is O(1) and sweeper
+detection waits up to a full `JOB_CLAIM_WINDOW_MS`.
+
+### 7.4 Contention ceiling
+
+The SKIP LOCKED pattern's ceiling is well-documented in the literature:
+
+- At modest concurrency (≤ ~100 active workers per instance), claim
+  contention is negligible. The partial-index lookup is O(log n) and
+  the row-lock overhead is dominated by the single UPDATE WAL write.
+- Beyond ~1000 concurrent workers, MultiXact SLRU contention can
+  emerge. Many workers attempting to lock the same head-of-queue rows
+  inflate MultiXact IDs faster than vacuum can collapse them, and
+  `LWLock:MultiXactSLRU` waits begin to show up in `pg_stat_activity`.
+- The WAL volume of "claim + heartbeat + deliver" per job (three full
+  writes) is the second ceiling. At thousands of jobs/sec, `wal_writer`
+  and checkpoint pressure compete with everything else on the database.
+
+This service targets the **modest** end of that range (≤ 100 concurrent
+workers). Operators monitoring `LWLock:MultiXactSLRU` waits crossing 1%
+of backend time, or WAL flush latency creeping above 5ms p99, should
+treat that as a signal to migrate the claim path off Postgres rather
+than tune around it. The migration path is out of scope for this spec
+but the trigger is named here so operators have a yardstick.
+
+### 7.5 Sweeper
+
+A single in-process background loop runs every `JOB_SWEEP_INTERVAL_MS`
+(default 5s):
+
+```sql
+-- repost stale leases
+UPDATE jobs SET
+  status              = 'pending',
+  claim_specialist_id = NULL,
+  claim_expires_at    = NULL,
+  claim_heartbeat_at  = NULL,
+  updated_at          = now()
+WHERE status           = 'claimed'
+  AND claim_expires_at < now()
+  AND deadline_at     >= now();
+
+-- expire over-deadline jobs
+UPDATE jobs SET
+  status     = 'expired',
+  error_json = '{"type":"timeout","message":"job deadline exceeded"}'::jsonb,
+  updated_at = now()
+WHERE status     IN ('pending','claimed')
+  AND deadline_at < now();
+```
+
+Both writes emit `job.abandoned` (for the repost) and `job.expired`
+(for the expiry) audit rows, one per affected row. The sweeper writes
+audits in the same transaction as the state change.
+
+A multi-instance deployment (e.g. two complete containers behind a load
+balancer) runs the sweeper in every instance. The `WHERE` clauses are
+idempotent and concurrent execution simply means whichever instance
+wins the row-level lock takes the work — no leader election is
+required.
+
+---
+
+## 8. Backend tool catalog
+
+This service exposes its surfaces through the `lib/surfaces` framework
+(see §9). The backend tools registered are:
+
+| Tool              | Purpose                                                                                              |
+|-------------------|------------------------------------------------------------------------------------------------------|
+| `complete_chat`   | Submit a chat completion. Mirrors `POST /v1/chat/completions` semantics. Returns OpenAI-shaped body. |
+| `submit_job`      | Submit a chat completion async. Mirrors `POST /v1/jobs`. Returns the job ID and pending envelope.    |
+| `get_job_status`  | Fetch a job's status. Mirrors `GET /v1/jobs/{id}`.                                                   |
+| `get_job_result`  | Fetch a finished job's body. Mirrors `GET /v1/jobs/{id}/result`.                                     |
+| `cancel_job`      | Cancel a pending or claimed job. Mirrors `DELETE /v1/jobs/{id}`.                                     |
+| `claim_job`       | Worker-only. Mirrors `POST /v1/jobs/claim`. Returns the next pending job, or null.                   |
+| `heartbeat_job`   | Worker-only. Mirrors `POST /v1/jobs/{id}/heartbeat`. Extends the lease.                              |
+| `deliver_job`     | Worker-only. Mirrors `POST /v1/jobs/{id}/result`. Posts the OpenAI-shaped response back.             |
+| `release_job`     | Worker-only. Mirrors `POST /v1/jobs/{id}/release`. Voluntarily abandons a claim.                     |
+
+Tools are auto-derived from the route definitions. A route added in §5
+without a matching tool entry here is a spec bug.
+
+---
+
+## 9. Surfaces
+
+`complete` defers to `lib/surfaces` for every surface concern: agent
+homepage, `llms.txt`, `robots.txt`, MCP card, OpenAPI catalog. The
+service registers itself with the surfaces library by exporting its
+backend tool catalog (§8) at the `lib/surfaces` adapter mount point.
+
+The mount order, the agent-homepage shell, and the catalog rendering
+contract live in the surfaces spec; complete only declares its tools.
+Mirror of `lib/account/spec/SPEC.md` §10.
+
+---
+
+## 10. Audit vocabulary
+
+Every state transition writes one row to `audit_events` inside the same
+transaction as the state change. The audit ledger is the answer to "why
+did this job end up in state X?" without requiring a log-trail
+reconstruction.
+
+### 10.1 Event types
+
+| `event_type`         | Trigger                                              | Payload                                                                                                       |
+|----------------------|------------------------------------------------------|---------------------------------------------------------------------------------------------------------------|
+| `job.submitted`      | `postJob` insert (§5.2, §5.3)                        | `{ request_hash, idempotency_key, deadline_at, model_alias }`                                                 |
+| `job.replayed`       | `postJob` hit an existing `(caller, key)` row        | `{ matched_job_id, request_hash, idempotency_key }`                                                           |
+| `job.claimed`        | `claimNextJob` returned a row (§5.4, §7.1)           | `{ worker_specialist_id, claim_epoch, claim_window_ms, claim_expires_at }`                                    |
+| `job.heartbeat`      | `heartbeatClaim` matched (§5.5)                      | `{ worker_specialist_id, claim_epoch, new_claim_expires_at }`                                                 |
+| `job.delivered`      | `deliverJob` matched (§5.6, success branch)          | `{ worker_specialist_id, claim_epoch, finish_reason, usage }`                                                 |
+| `job.failed`         | `deliverJob` matched (§5.6, error branch)            | `{ worker_specialist_id, claim_epoch, error_code, error_message }`                                            |
+| `job.released`       | `releaseClaim` matched (§5.7)                        | `{ worker_specialist_id, claim_epoch, reason }`                                                               |
+| `job.abandoned`      | Sweeper reposted a stale claim (§7.5)                | `{ worker_specialist_id, claim_epoch, lease_overran_by_ms }`                                                  |
+| `job.expired`        | Sweeper transitioned past-deadline (§7.5)            | `{ deadline_at, deadline_overran_by_ms }`                                                                     |
+| `job.cancelled`      | `DELETE /v1/jobs/{id}` (§5.10)                       | `{ requester_specialist_id, prior_status }`                                                                   |
+| `model.dispatched`   | Worker recorded which provider it dispatched to      | `{ provider, provider_model_slug, attempt_no }`                                                               |
+
+`model.dispatched` is a worker-emitted event: the worker calls a
+dedicated `POST /v1/jobs/{id}/dispatched` route as soon as it has chosen
+a provider, before the provider's response arrives. It exists so the
+audit ledger has the provider attribution even if the worker dies
+mid-inference. This is a thin, separate route (not in §5 above; added
+in the trinity backlog) precisely because emitting it is *optional* for
+correctness — a worker that omits it still delivers a valid job — but
+required for accurate provider attribution.
+
+### 10.2 Transactional invariant
+
+Every audit row is written in the **same transaction** as the row it
+describes. The implementation uses a `runInTx(pool, async (tx) => …)`
+helper that opens a transaction, executes the state-change UPDATE, calls
+`emitAudit(tx, …)` on the same `tx`, and commits both together.
+
+This is the same invariant as the account spec's hardest-won rule
+(`lib/account/spec/SPEC.md` §11.2): an audit row that exists in
+`audit_events` is a row whose state change was committed. There is no
+window where the audit is written but the state change is rolled back,
+and there is no window where the state change is committed but the
+audit is missing. The two co-commit or neither does.
+
+### 10.3 Reading audits
+
+`audit_events` rows are not indexed for full-text or for arbitrary
+payload-key lookup. The two indexes are `(job_id, created_at)` for
+"reconstruct this job's life" and `(event_type, created_at)` for
+"histogram event types over time." Operator queries that need a
+different shape go through ad-hoc SQL against the read replica, not
+through a service API.
+
+---
+
+## 11. Logging and telemetry
+
+### 11.1 Request logging
+
+Every request gets a correlation ID: extracted from the
+`x-request-id` header if present, generated otherwise. The ID is
+echoed back as `x-eq-correlation-id` and stamped on every log line
+emitted during the request.
+
+A request log line is emitted at the end of every request with at
+least:
+
+- `correlation_id`
+- `method`, `path`, `status_code`
+- `caller_specialist_id` (if authenticated)
+- `principal_kind` (`owner`, `agent`, `worker`, `master`)
+- `latency_ms`
+- For job-touching routes: `job_id`, `claim_epoch` (if applicable)
+
+The logger is Pino, configured by `src/observability/logger.ts`. In
+production (`NODE_ENV=production`) logs are JSON; in development they
+are pretty-printed. Axiom shipping is opt-in via `AXIOM_DATASET` +
+`AXIOM_TOKEN`.
+
+### 11.2 Trace buffer
+
+A fixed-size in-memory ring buffer (default 50, `TRACE_BUFFER_SIZE`)
+retains the most recent N failed requests with their full pipeline
+state (original request, validated request, response, error). Available
+to operators via `GET /v1/admin/traces` and
+`GET /v1/admin/traces/{correlation_id}`. Master-key gated.
+
+The trace buffer is intentionally in-memory and lossy. It is a debug
+aid, not a durable log. Durable observability is the Axiom shipper.
+
+### 11.3 Metrics surface
+
+`complete` does not expose a Prometheus endpoint in v1. Metrics-shaped
+data lives in:
+
+- The Pino log lines (latency, status, principal kind).
+- The audit ledger (counts of every event type).
+- Operator queries against `jobs` (queue depth, claim-age histogram).
+
+A `/v1/admin/metrics` route is on the backlog; v1 of this spec does not
+require it.
+
+---
+
+## 12. Implementation status
+
+This spec is the target. The current source tree implements the
+following subset:
+
+- **In place:** `jobs` table DDL with the pre-rename column names
+  (`'posted'` instead of `'pending'`, `'cancelled_by_requestor'`
+  instead of `'cancelled'`); `postJob` with hash-based idempotency;
+  `claimNextJob` with `FOR UPDATE SKIP LOCKED`; `heartbeatClaim` with
+  worker-ID match; `deliverJob` with worker-ID match; `sweepStale`
+  background loop; bearer-token auth via the account keystore with
+  in-memory TTL cache; sync long-poll facade at
+  `POST /v1/chat/completions`; rate limiter for unauthenticated traffic;
+  in-memory trace buffer scaffolding.
+- **Missing:** the worker-facing HTTP routes (§5.4–§5.7, §5.10); the
+  fencing-token column (`claim_epoch`) and the WHERE clauses that
+  consume it (§7.2); the status-vocabulary rename to align with §6; the
+  audit table (§2.2) and `runInTx` helper (§10.2); the worker `kind`
+  discriminator in account (dependency on a separate account-spec
+  change, §4.2); the async routes `/v1/jobs` and `/v1/jobs/{id}*`
+  (§5.3, §5.8–§5.10); the trace-buffer wiring into the handler error
+  path (§11.2).
+
+Each missing item is filed as a Taskwarrior task under task 34 (the
+`complete` epic) with the §-reference, and each will land as a
+spec→test→src triple of commits per the trinity discipline. The
+single-bucket-per-commit pre-commit hook enforces ordering.
+
+---
+
+## 13. References
+
+- `dev/AGENT_ORCHESTRATION_IMPLEMENTATION_PLAN.md` — the canonical
+  migration roadmap; this spec is the §1–§7-equivalent contract that
+  the plan's "Complete" sections mirror.
+- `lib/account/spec/SPEC.md` — the template this spec follows. The
+  audit-in-same-transaction invariant (§10.2 here) is a direct echo of
+  account's §11.2.
+- `lib/surfaces/spec/SPEC.md` — the surface registration contract
+  (§9).
+- `db/bootstrap.sql` — schema provisioning, role grants, and the
+  documented cross-schema-SELECT exception (§1.2).
+- `scripts/git-hooks/README.md` — the frozen-unit discipline that
+  shapes the trinity backlog.
+- Industry references the claim and lifecycle vocabulary borrows from:
+  - PostgreSQL `SELECT … FOR UPDATE SKIP LOCKED` (PostgreSQL 9.5+
+    docs and the "Potential Consequences of Using Postgres as a Job
+    Queue" operator playbook for the contention ceiling in §7.4).
+  - Hatchet, Faktory: lease + heartbeat + fencing-token pattern (§7.2,
+    §7.3).
+  - OpenAI Batch API and Anthropic Message Batches API: `custom_id` /
+    idempotency-key + JSON-bodied jobs + GET-poll result retrieval —
+    the **vocabulary** in §5.3.1, not the SLA model (§1.4).
+  - vLLM continuous batching: the per-worker throughput model that the
+    "indifferent server, worker-pull" design accommodates (§1).
