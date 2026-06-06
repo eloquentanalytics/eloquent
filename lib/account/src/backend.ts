@@ -120,41 +120,23 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
     },
 
     async place_hold(args) {
-      const { specialistId, costMills, identifier, ttlSeconds } = args as {
-        specialistId: string;
+      const { actorSpecialistId, costMills, identifier, ttlSeconds } = args as {
+        actorSpecialistId: string;
         costMills: number;
         identifier: string;
         ttlSeconds?: number;
       };
-      // Forward both the SPEC §8 input key (`specialistId`) and the lib's
-      // internal parameter name (`actorSpecialistId`) — the lib reads the
-      // latter while the test inspects the former.
-      return placeHold(db, {
-        specialistId,
-        actorSpecialistId: specialistId,
-        costMills,
-        identifier,
-        ttlSeconds,
-      } as Parameters<typeof placeHold>[1]);
+      return placeHold(db, { actorSpecialistId, costMills, identifier, ttlSeconds });
     },
 
     async settle_hold(args) {
-      const { holdId, identifier, finalCostMills, metadata } = args as {
+      const { holdId, eventIdentifier, finalCostMills, metadata } = args as {
         holdId: string;
-        identifier: string;
+        eventIdentifier: string;
         finalCostMills?: number;
         metadata?: Record<string, unknown>;
       };
-      // SPEC §8 names the field `identifier`; the lib's signature uses
-      // `eventIdentifier`. Forward both so the test sees `identifier` and the
-      // lib sees `eventIdentifier`.
-      return settleHold(db, {
-        holdId,
-        identifier,
-        eventIdentifier: identifier,
-        finalCostMills,
-        metadata,
-      } as Parameters<typeof settleHold>[1]);
+      return settleHold(db, { holdId, eventIdentifier, finalCostMills, metadata });
     },
 
     async release_hold(args) {
