@@ -414,19 +414,34 @@ Random bytes must come from a cryptographically secure source.
 
 ## 5. Authentication & authorization
 
-### 5.1 Bearer-token middleware
+### 5.1 API auth middleware (bearer or session)
 
 Applied to every route under `/api/specialists/*`, `/api/keys`,
 `/api/keys/*`, `/api/billing/*` (but NOT to `/health` or the webhook route).
 
+The middleware accepts **either** of two credentials and treats them as
+equivalent — programmatic callers carry a bearer; browser shells carry a
+sealed session cookie set by the OAuth callback (§13.5).
+
 For each request:
-1. Read the `Authorization` header. If absent or not starting with `Bearer `,
-   respond `401 {"error":"Authentication required"}`.
-2. Strip the `Bearer ` prefix. If the remainder is empty, respond `401`.
-3. Run the API-key lookup (see §5.2). If it returns null, respond
-   `401 {"error":"Invalid or revoked API key"}`.
-4. Otherwise attach to the request-scoped context:
-   - `specialistId` (UUID or null for service keys)
+1. If an `Authorization` header is present and starts with `Bearer `:
+   - Strip the prefix. If the remainder is empty, respond
+     `401 {"error":"Authentication required"}`.
+   - Run the API-key lookup (§5.2). If it returns null, respond
+     `401 {"error":"Invalid or revoked API key"}`.
+   - On success attach `specialistId` to context and `next()`. Bearer
+     wins when both are present so an explicit key always overrides any
+     stale cookie.
+2. Otherwise, if the request carries a sealed `eq_account_session` cookie
+   (§13.5):
+   - Unseal it with `AUTH0_SECRET`. If unseal fails (tamper, expiry,
+     wrong key), fall through to (3).
+   - On success attach `specialistId = session.specialistId` to context
+     and `next()`.
+3. Otherwise, respond `401 {"error":"Authentication required"}`.
+
+The single `401` outcome collapses every rejection reason intentionally;
+the auth surface must not disclose *why* a credential failed.
 
 ### 5.2 API-key lookup (hot path)
 
@@ -1414,55 +1429,31 @@ the tool handlers above:
 
 ---
 
-## 10. Surfaces (catalog)
+## 10. Surfaces (delegated to `eloquentsurfaces`)
 
-The library also exports a static catalog of "surfaces" — declarative
-descriptions of distinct user-facing interaction patterns the service exposes.
-Each surface is a metadata-only record with the following shape:
+The service's discovery and protocol surfaces — `robots.txt`, `sitemap.xml`,
+`llms.txt`, the A2A and MCP cards, OAuth-discovery metadata, the surface
+catalog at `/api/surfaces`, the aggregated OpenAPI document at
+`/api/openapi`, the agent + human homepages, and the `Link: rel="alternate"`
+headers stamped on every response — are owned in full by the
+**`eloquentsurfaces`** library and registered via `mountAll(...)` in the
+account service's web mount (§13.1).
 
-```
-{
-  "pattern_id":      <stable kebab/snake_case id>,
-  "category":        "standard" | "emerging" | "speculative",
-  "user_types":      [ "human" | "coding_agent" | "browser_agent", ... ],
-  "description":     <one-line summary>,
-  "user_story":      <"As a ___, I ___ so I ___, because ___">,
-  "artifacts":       [ <route or event signature>, ... ],
-  "detection_rule":  <how to recognize traffic that exercises the surface>,
-  "standard_refs":   [ <optional list of RFC / spec IDs> ]
-}
-```
+Account contributes:
 
-The exported catalog contains exactly these six entries (order preserved):
+- A **`ServiceProfile`** describing what the service is for, when to use it,
+  and what it returns (§13.1). The library renders this into the agent
+  homepage and `llms.txt` so the visible page and the machine layer derive
+  from one source.
+- Two **prebuilt distributions** (`web/agent`, `web/human`) the library
+  serves at `/` for the resolved view (§13.2).
 
-1. **`siwe_wallet_auth_surface`** — emerging — Sign-In with Ethereum
-   challenge/verify + SIWE-gated key management. Artifacts: `GET
-   /api/wallet/challenge`, `POST /api/wallet/verify`, `POST
-   /api/wallet/revoke-key`, `POST /api/wallet/rotate-key`.
-
-2. **`x402_deposit_surface`** — emerging — x402 USDC deposit via HTTP 402
-   handshake. Artifact: `POST /api/deposit`.
-
-3. **`billing_balance_surface`** — standard — balance/usage queries. Artifact:
-   `GET /api/billing/balance/:id`.
-
-4. **`free_trial_credits_surface`** — standard — new users get $1.00 in
-   credits on first sign-up. Artifact: implicit during Auth0 callback.
-
-5. **`prepaid_api_key_surface`** — speculative — pre-funded API keys
-   (planned). Artifact: planned.
-
-6. **`oauth_discovery_surface`** — emerging — OAuth/OIDC discovery metadata
-   (RFC 8414 + RFC 9728 + OpenID Connect Discovery 1.0). Artifacts: `GET
-   /.well-known/openid-configuration`, `GET
-   /.well-known/oauth-protected-resource`.
-
-The surfaces catalog is data, not behaviour. Implementations expose the same
-six records via whatever export mechanism their language idiomatically uses.
-Some artifacts named in the catalog (wallet challenge/verify, well-known
-discovery) are not currently implemented as routes in this library; the
-catalog is a forward-looking declaration as well as a description. The x402
-deposit (`POST /api/deposit`) **is** implemented — see §6.6.
+Account does **not** maintain its own surface catalog file or local
+`SurfaceRegistration` types — those are canonical inside `lib/surfaces`
+and any duplicate would be drift. Tests for the discovery surfaces
+themselves live in `lib/surfaces/test/`; account's own tests cover only
+account-specific business behavior (the JSON API, the web auth gate, the
+ServiceProfile content).
 
 ---
 
