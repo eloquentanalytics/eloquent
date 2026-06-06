@@ -63,9 +63,10 @@ const service: ServiceModule = {
 
     await ensureSchema(sql);
 
-    // web/ sits beside src/ (dev) and dist/ (prod): from src/service.ts or
-    // dist/service.js, "../web" resolves to lib/account/web in both layouts.
-    const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "web");
+    // web/ is bundled INSIDE src/ (dev) and copied INTO dist/ at build time
+    // (`npm run build` runs tsc then mirrors src/web → dist/web). From either
+    // src/service.ts or dist/service.js the relative path is the same.
+    const webRoot = join(dirname(fileURLToPath(import.meta.url)), "web");
     // APP_BASE_URL is the canonical Auth0-registered URL. Falls back to the
     // older PUBLIC_URL / ACCOUNT_BASE_URL env names so existing deployments
     // don't break before this var is set.
