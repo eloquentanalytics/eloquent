@@ -9,7 +9,7 @@ Its assets are served under `/_agent/*` via the `eloquentsurfaces`
 distribution mechanism.
 
 This spec governs the design of *this site*. The generic account surface (data
-model, API, billing) lives in `../../SPEC.md`; the design principles this site
+model, API, billing) lives in `./SPEC.md`; the design principles this site
 optimizes for live in `dev/DESIGNING_WEB_PAGES_FOR_AGENTS.md`. Where the two
 disagree about layout or copy — including paths (the generic doc references
 `/agents`, but on this service the agent interface *is* `/`) — this file wins
@@ -20,7 +20,7 @@ for this site.
 ## 1. Purpose and stance
 
 The agent console is the **approved interface for automation** and is served
-at `/` (there is no `/agents` route on this service; see `../../SPEC.md`
+at `/` (there is no `/agents` route on this service; see `./SPEC.md`
 §13.3). Its single job: let a coding agent or browser agent operate an
 Eloquent account — read balance and usage, manage API keys, inspect the audit
 log, set spend caps, and fund the balance — with the least possible
@@ -33,7 +33,7 @@ Design stance, in priority order:
    Never encode meaning only in icons, color, layout, or post-load JS state.
 2. **Every control maps 1:1 to a documented JSON endpoint.** A button labeled
    "Revoke key" calls exactly `DELETE /api/specialists/:id/keys/:keyId`. The
-   page is a thin, honest shell over the API in `../../SPEC.md` §6. There is no
+   page is a thin, honest shell over the API in `./SPEC.md` §6. There is no
    hidden client state that the API doesn't also expose.
 3. **Verifiability over persuasion.** State what the service does, when to use
    it, when not to, what it costs, and what each action will do. No marketing.
@@ -45,7 +45,7 @@ This site does **not** re-implement anything the `eloquentsurfaces` library
 provides. Discovery (`robots.txt`, `sitemap.xml`, `llms.txt`), the A2A/MCP
 cards, OAuth discovery, the `/api/surfaces` catalog, `/api/openapi`,
 `link_headers`, and the agent-distribution static serving all come from the
-library (see `../../SPEC.md` §13.1). The console only links to them.
+library (see `./SPEC.md` §13.1). The console only links to them.
 
 ## 2. The four questions
 
@@ -63,7 +63,7 @@ quickly and redundantly, in source order, near the top of `<main>`:
 ## 3. Authentication model
 
 The agent console is gated by the web auth middleware described in
-`../../SPEC.md` §13.5: any browser hitting `GET /` without a session or a
+`./SPEC.md` §13.5: any browser hitting `GET /` without a session or a
 valid `Authorization: Bearer eqk-…` header is redirected to Auth0 before this
 shell is ever composed. The console therefore opens in one of two states:
 
@@ -91,7 +91,7 @@ shell is ever composed. The console therefore opens in one of two states:
 
 In both states the API is the trust boundary — the read-only toggle (§4) is a
 client convenience, not a security control. Sensitive `/api/*` calls are
-enforced by the bearer middleware (`../../SPEC.md` §5.1) regardless of how the
+enforced by the bearer middleware (`./SPEC.md` §5.1) regardless of how the
 shell was loaded.
 
 ## 4. Page structure (single document, server-rendered shell)
@@ -137,7 +137,7 @@ Rules:
 
 ## 5. Sections in detail
 
-Each maps to endpoints in `../../SPEC.md`. The console never invents endpoints.
+Each maps to endpoints in `./SPEC.md`. The console never invents endpoints.
 
 ### 5.1 Context — `GET /api/specialists/:id`
 Renders a `<dl>`: `id`, kind (`owner`/`agent` from `ownerId`), `email`,
@@ -147,7 +147,7 @@ Renders a `<dl>`: `id`, kind (`owner`/`agent` from `ownerId`), `email`,
 ### 5.2 Balance & deposit — `GET /api/billing/balance/:id`, `POST /api/deposit`
 Three labeled figures: **Available** (`balance` string), **Held**
 (`held_cents`), **Usage, last 30 days** (`usage_cents`). The deposit control is
-the x402 flow (`POST /api/deposit`, `../../SPEC.md` §6.6): an `amount_usd` field
+the x402 flow (`POST /api/deposit`, `./SPEC.md` §6.6): an `amount_usd` field
 with consequence text "Funds the billing-root balance via on-chain USDC
 (x402). Service fee applies." The console surfaces the `402` paywall JSON
 verbatim for the agent to act on; it does not attempt to sign payments.
@@ -166,7 +166,7 @@ re-rendered.
 Three fields (`daily_cap_cents`, `monthly_cap_cents`, `lifetime_cap_cents`),
 each with the explicit semantics: empty = unchanged, the literal word `null` (or
 a clear "Clear" control) = remove cap, a non-negative integer = set. Consequence
-text explains caps reject usage/holds once exceeded (`../../SPEC.md` §7.3/§7.5).
+text explains caps reject usage/holds once exceeded (`./SPEC.md` §7.3/§7.5).
 The console honors the rule that an agent acting on itself cannot change its own
 caps — if the connected row is an agent and targets itself, the form is disabled
 with the explanation from §6.4.
@@ -217,19 +217,19 @@ The page carries a `<title>` and a single `<h1>` that match its task, a
 `<link rel="canonical">`, and `<meta name="robots" content="index,follow">`.
 Everything else machine-facing — JSON-LD `SoftwareApplication`, `llms.txt`, the
 A2A/MCP cards, OpenAPI, the surface catalog — is produced by `eloquentsurfaces`
-from the service `ServiceProfile` (see `../../SPEC.md` §13.1). The console must
+from the service `ServiceProfile` (see `./SPEC.md` §13.1). The console must
 not emit metadata that contradicts the visible page (visible-equivalence rule).
 
 ## 8. Out of scope for this site
 
 - The JSON API itself, billing math, the internal gate, webhooks — all in
-  `../../SPEC.md`.
+  `./SPEC.md`.
 - Discovery endpoints, the catalog, cards, and the agent-distribution static
   serving — all imported from `eloquentsurfaces`.
 - The web auth gate (OAuth + Bearer bypass) at the boundary of `/` — specified
-  in `../../SPEC.md` §13.5 and implemented in the account process before this
+  in `./SPEC.md` §13.5 and implemented in the account process before this
   shell loads.
 - Step-up auth, draft→commit ceremonies, and human agent-steering/deflection —
-  those belong to `web/human/SPEC.md`.
+  those belong to `./web-human.md`.
 - Signing x402 payments on-chain (the agent's wallet does that; the console only
   relays the paywall and the result).

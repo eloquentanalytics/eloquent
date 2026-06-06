@@ -1629,11 +1629,11 @@ API, the billing semantics, and the fact that two web front-ends exist. It does
 **not** specify the design of either web app. Each web app is its own website
 with its own root spec, and is developed in that context:
 
-- `web/agent/SPEC.md` — the **agent-facing** account console served at `GET /`.
+- `./web-agent.md` — the **agent-facing** account console served at `GET /`.
   A deliberately simple, semantic, accessible, screenshot- and DOM-legible
   surface where every control maps 1:1 to a documented JSON endpoint. Optimized
   per `dev/DESIGNING_WEB_PAGES_FOR_AGENTS.md`.
-- `web/human/SPEC.md` — the **human-facing** account dashboard served at
+- `./web-human.md` — the **human-facing** account dashboard served at
   `GET /app/` (and `GET /app/*` for client-side routes). A rich, polished human
   UI that *also* steers automation toward `/` using clean, standards-based,
   non-deceptive signals and a server-side read/draft/commit boundary for
@@ -1704,8 +1704,8 @@ two paths are independent; the API treats either as a valid principal.
   build the OAuth `redirect_uri` and post-login return targets.
 
 The detailed shape of the login, callback, logout, and `me` endpoints, and the
-client-side handling of session vs bearer, are specified in `web/agent/SPEC.md`
-§3 and `web/human/SPEC.md` §7. The rules in this section are the boundary
+client-side handling of session vs bearer, are specified in `./web-agent.md`
+§3 and `./web-human.md` §7. The rules in this section are the boundary
 contract those specs build on.
 
 ---
