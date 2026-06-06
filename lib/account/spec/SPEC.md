@@ -1361,8 +1361,8 @@ takes a single object of arguments and returns a value (typed per tool).
 | `get_balance`              | `{specialistId}`                                                                                        | `{balanceCents, usageCents}`                             |
 | `record_usage_event`       | `{specialistId, costMills, identifier, metadata?}`                                                      | `{recorded: boolean, eventId?, reason?, cap?}`           |
 | `create_credit_grant`      | `{specialistId, amountCents, idempotencyKey, category?, source?, expiresAt?}`                           | `{granted: boolean, grantId: string}`                    |
-| `place_hold`               | `{specialistId, costMills, identifier, ttlSeconds?}`                                                    | `{placed: boolean, holdId?, expiresAt?, reason?, cap?}`  |
-| `settle_hold`              | `{holdId, identifier, finalCostMills?, metadata?}`                                                      | `{settled: boolean, eventId?, refundedMills?, reason?}`  |
+| `place_hold`               | `{actorSpecialistId, costMills, identifier, ttlSeconds?}`                                               | `{placed: boolean, holdId?, expiresAt?, reason?, cap?}`  |
+| `settle_hold`              | `{holdId, eventIdentifier, finalCostMills?, metadata?}`                                                 | `{settled: boolean, eventId?, refundedMills?, reason?}`  |
 | `release_hold`             | `{holdId}`                                                                                              | `{released: boolean, alreadyClosed?, reason?}`           |
 | `set_spend_caps`           | `{specialistId, dailyCapCents?, monthlyCapCents?, lifetimeCapCents?}`                                   | `{dailyCapCents, monthlyCapCents, lifetimeCapCents}`     |
 | `create_agent`             | `{ownerId, label?, expiresInSeconds?}`                                                                  | `{specialist, apiKey}`                                   |
