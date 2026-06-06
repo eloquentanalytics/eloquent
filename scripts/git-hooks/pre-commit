@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+#
+# pre-commit — enforce the one-frozen-unit-per-commit discipline.
+#
+# A "frozen unit" is any directory containing a `.frozen` marker file. We
+# discover units by reading HEAD (NOT the working tree) so a commit that
+# CREATES a new .frozen marker is not penalized for "touching the new unit"
+# during the same commit it establishes — the marker only takes effect for
+# subsequent commits.
+#
+# Rule: the staged files of a single commit may touch at most ONE frozen
+# unit. Files outside every frozen unit (configs, scripts, top-level docs,
+# package.json, etc.) are unconstrained and may accompany any single-unit
+# commit.
+#
+# To list every tracked unit:
+#   git ls-tree -r --name-only HEAD | grep '/\.frozen$'
+#
+# To make a directory a frozen unit:
+#   touch lib/<svc>/<dir>/.frozen   # optionally add a short description as
+#                                   # comment lines inside the file
+#
+# Bypass (use sparingly, e.g. for emergency reverts):
+#   git commit --no-verify
+
+set -euo pipefail
+
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
+# Frozen units come from HEAD. The hook is a no-op on the very first commit
+# (no HEAD yet) or before any .frozen files are tracked.
+if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+  exit 0
+fi
+
+frozen_dirs=$(git ls-tree -r --name-only HEAD | grep '/\.frozen$' | sed 's|/\.frozen$||' | sort -u || true)
+if [ -z "$frozen_dirs" ]; then
+  exit 0
+fi
+
+# Stash the unit list to a temp file so the inner loop has stable input on
+# every iteration without re-running git.
+units_file=$(mktemp)
+trap 'rm -f "$units_file"' EXIT
+printf '%s\n' "$frozen_dirs" > "$units_file"
+
+# For each staged file (including renames + deletes), find its INNERMOST
+# containing frozen unit. Emit one line per touched unit.
+hits_file=$(mktemp)
+trap 'rm -f "$units_file" "$hits_file"' EXIT
+
+while IFS= read -r f; do
+  [ -z "$f" ] && continue
+  match=""
+  while IFS= read -r d; do
+    [ -z "$d" ] && continue
+    # Match when the file IS the unit dir, OR is a descendant of it.
+    if [ "$f" = "$d" ] || case "$f" in "$d"/*) true;; *) false;; esac; then
+      # Longest match wins (innermost containing unit).
+      if [ ${#d} -gt ${#match} ]; then
+        match="$d"
+      fi
+    fi
+  done < "$units_file"
+  if [ -n "$match" ]; then
+    printf '%s\n' "$match" >> "$hits_file"
+  fi
+done < <(git diff --cached --name-only --diff-filter=ACMRTD)
+
+unique=$(sort -u "$hits_file" | sed '/^$/d')
+count=$(printf '%s\n' "$unique" | sed '/^$/d' | wc -l | tr -d ' ')
+
+if [ "$count" -gt 1 ]; then
+  echo ""
+  echo "✗ pre-commit: this commit spans ${count} frozen units, must touch at most one:" >&2
+  printf '%s\n' "$unique" | sed 's/^/    /' >&2
+  echo "" >&2
+  echo "  Each .frozen-marked directory is a coherent artifact (spec, tests, or src)" >&2
+  echo "  and may only change one unit per commit. Split the staged changes into" >&2
+  echo "  separate commits — one per unit — with explanatory transition messages." >&2
+  echo "" >&2
+  echo "  To bypass for an emergency revert: git commit --no-verify" >&2
+  exit 1
+fi
