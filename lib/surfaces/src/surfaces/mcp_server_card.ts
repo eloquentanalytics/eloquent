@@ -27,7 +27,7 @@ export const mcpServerCardSurface: SurfaceRegistration = {
     },
   },
   mount(router, { config }) {
-    router.get("/.well-known/mcp/server-card.json", (ctx) => {
+    const handler = (ctx: import("../types.js").RequestContext) => {
       const base = config.baseUrl.replace(/\/$/, "");
       const tools = collectTools().map((t) => ({
         name: t.name,
@@ -42,6 +42,11 @@ export const mcpServerCardSurface: SurfaceRegistration = {
         capabilities: { tools: { available: tools.length > 0, listChanges: false } },
         tools,
       });
-    });
+    };
+    router.get("/.well-known/mcp/server-card.json", handler);
+    // Alias for the shorthand SEP-1649 path; mirrors the canonical card so
+    // clients that probe either path get the same content (no redirect, so
+    // CORS-strict callers don't need follow-redirect).
+    router.get("/.well-known/mcp.json", handler);
   },
 };

@@ -251,6 +251,14 @@ export interface SurfacesConfig {
    * object ready to spread into config.
    */
   distributions?: Distributions;
+  /**
+   * Path the human SPA is served at by the host process (e.g. `/app`). The
+   * agent homepage's "switch to human view" link targets this path, the
+   * `link_headers` surface advertises it via `Link: rel="alternate"`, and
+   * `llms.txt` points humans there. The host owns serving the SPA itself —
+   * the library only knows the path. Default: `"/app"`.
+   */
+  humanAppPath?: string;
 }
 
 /** A single prebuilt front-end distribution (the served index document). */

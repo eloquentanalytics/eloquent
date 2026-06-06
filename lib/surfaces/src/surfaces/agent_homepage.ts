@@ -1,22 +1,20 @@
 /**
  * agent_homepage — builtin surface that serves the homepage at GET /.
  *
- * It first resolves a VIEW (agent vs human), then resolves CONTENT for that view
- * through a fallback chain. The view is chosen by, in order:
- *   1. explicit ?view=agent | ?view=human
- *   2. user-agent classification (browser -> human; bot/agent/unknown -> agent)
+ * Per SERVICE_ACTIVATION, `/` is the agent/discovery face — every visitor at /
+ * gets the agent view by default, regardless of user-agent. Humans are steered
+ * to the dedicated SPA at `humanAppPath` (default `/app`). An explicit
+ * `?view=human` is still honored as a stock fallback (useful when no human SPA
+ * is mounted), but the canonical human experience is the host-served app at
+ * `humanAppPath`. There is no user-agent sniffing.
  *
  * Content for the resolved view is resolved by, in order:
  *   1. config.distributions[view] — a prebuilt, purpose-built UI (served verbatim)
  *   2. config.overrides[view_homepage] — a host render function
  *   3. stock renderer — serviceProfile decision object (agent) or styled overview
- *
- * This lets a service ship a full agent-operable app while still degrading to a
- * clean, machine-readable stock page when no build is provided.
  */
 
 import { collectTools, listSurfaces } from "../registry.js";
-import { classifyUserAgent } from "../telemetry.js";
 import type {
   RequestContext,
   SurfaceRegistration,
@@ -31,17 +29,11 @@ const SURFACE_ID = "agent_homepage";
 type HomepageView = "agent" | "human";
 
 /**
- * Resolve which view to serve. An explicit ?view param always wins; otherwise
- * real browsers get the human view and everything else (bots, HTTP clients,
- * unknown) gets the agent view.
+ * Resolve which view to serve. Agent view is the default for every visitor;
+ * `?view=human` is honored only as an explicit stock fallback. No UA sniffing.
  */
 export function resolveHomepageView(ctx: RequestContext): HomepageView {
-  const explicit = ctx.query("view");
-  if (explicit === "human") return "human";
-  if (explicit === "agent") return "agent";
-
-  const classified = classifyUserAgent(ctx.header("user-agent") || "");
-  return classified.type === "browser" ? "human" : "agent";
+  return ctx.query("view") === "human" ? "human" : "agent";
 }
 
 /** Resolve the HTML for a view: prebuilt distribution -> override fn -> stock. */
@@ -116,6 +108,7 @@ export function stockAgentHomepage(config: SurfacesConfig): string {
   const profile = config.serviceProfile;
   const profileSections = profile ? renderServiceProfileSections(profile) : "";
   const profileJsonLd = renderServiceProfileJsonLd(config);
+  const humanAppPath = config.humanAppPath ?? "/app";
 
   const masthead = profile
     ? `<p class="masthead">${escapeHtml(config.serviceName)}</p>
@@ -153,7 +146,7 @@ ${profileJsonLd}
 </head>
 <body>
 ${masthead}
-<p class="view-toggle"><a href="/?view=human">Switch to human-readable view</a></p>
+<p class="view-toggle"><a href="${escapeHtml(humanAppPath)}">Switch to human-readable view</a></p>
 
 <h2>Discovery Endpoints</h2>
 <table>
