@@ -18,6 +18,10 @@
 # MCP config holds a DigitalOcean API token; keep it local-only.
 .cursor/mcp.json
 
+# Playwright storage state captured by `npm run oauth:setup` — contains
+# logged-in Google + Auth0 cookies, NEVER commit.
+**/.auth/
+
 # ── Scope guard (managed by scripts/scope.sh — do not edit by hand) ─
 # When a scope is active, every other lib/* service is ignored so you
 # cannot accidentally commit across service boundaries.
