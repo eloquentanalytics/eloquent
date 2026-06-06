@@ -1,0 +1,3 @@
+# Tests (vitest unit/integration + playwright e2e) for the account service.
+# Tests follow spec changes and lead src changes. When changing this
+# folder, no other frozen folder's files may appear in the same commit.
