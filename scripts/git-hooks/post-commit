@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+#
+# post-commit — soft reminder of the spec/test/src triangulation state.
+#
+# After every commit that touches a frozen unit (lib/<svc>/{spec,test,src}/),
+# print a short hint nudging the next bucket. The hook never blocks or fails;
+# it just nags. Operates on the just-recorded commit (HEAD).
+
+set -euo pipefail
+
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+cd "$repo_root"
+
+# What did HEAD touch?
+files=$(git show --name-only --pretty=format: HEAD 2>/dev/null | grep -v '^$' || true)
+[ -z "$files" ] && exit 0
+
+# Find buckets that the commit modified.
+buckets=$(printf '%s\n' "$files" \
+  | grep -E '^lib/[^/]+/(spec|test|src)/' \
+  | sed -E 's|^lib/([^/]+)/(spec|test|src)/.*|\1\t\2|' \
+  | sort -u || true)
+
+[ -z "$buckets" ] && exit 0
+
+short=$(git rev-parse --short HEAD)
+
+echo ""
+echo "✓ post-commit ${short} touched frozen unit(s):"
+printf '%s\n' "$buckets" | while IFS=$'\t' read -r svc bucket; do
+  others=""
+  for o in spec test src; do
+    [ "$o" = "$bucket" ] && continue
+    others="$others $o"
+  done
+  printf '    lib/%s/%s\n' "$svc" "$bucket"
+  printf '      next: align lib/%s/{%s } so the trinity is back in sync\n' \
+    "$svc" "$(echo "$others" | sed 's/^ //; s/ /, /g')"
+done
+echo ""
+echo "  (audit: git log --oneline -5; trinity: ls lib/${svc}/{spec,test,src} | head)"
+echo ""
+
+exit 0
