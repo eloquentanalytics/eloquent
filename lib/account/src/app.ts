@@ -38,6 +38,11 @@ export interface AppDeps {
   /** When true, Set-Cookie includes `; Secure`. Defaults to true. */
   secureCookies?: boolean;
   /**
+   * When true, exposes `GET /dev-login` and `POST /api/auth/test-login` for
+   * Playwright e2e runs. Always false in production. See routes/auth.ts.
+   */
+  e2eTestMode?: boolean;
+  /**
    * When set, the agent + human web surfaces are mounted on the same app via
    * eloquentsurfaces (SPEC §13). Omit to run a headless JSON-only service.
    */
@@ -60,6 +65,7 @@ export function createAccountApp(deps: AppDeps): Hono {
     auth0Secret,
     appBaseUrl,
     secureCookies = true,
+    e2eTestMode = false,
   } = deps;
 
   const app = new Hono();
@@ -114,6 +120,7 @@ export function createAccountApp(deps: AppDeps): Hono {
     auth0Secret,
     appBaseUrl,
     secureCookies,
+    e2eTestMode,
   }));
 
   // (5) Web gate for the HTML shells. The middleware itself filters to the

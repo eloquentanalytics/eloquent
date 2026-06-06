@@ -40,6 +40,14 @@ export interface AuthRoutesOptions {
   appBaseUrl: string;
   /** When true, Set-Cookie carries `; Secure`. False in local dev (no HTTPS). */
   secureCookies?: boolean;
+  /**
+   * When true, mount `GET /dev-login` and `POST /api/auth/test-login` — both
+   * bypass Auth0 and synthesize a sealed session cookie for a fake specialist.
+   * Gated on the `E2E_TEST_MODE=true` env so the endpoints can never be
+   * reached in a production deployment. When false (the default), both routes
+   * return 403. See lib/polls/src/routes/auth.ts for the parallel pattern.
+   */
+  e2eTestMode?: boolean;
 }
 
 /**
@@ -67,6 +75,7 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
     auth0Secret,
     appBaseUrl,
     secureCookies = true,
+    e2eTestMode = false,
   } = opts;
 
   // Build the JWKS once at construction so id-token verification can reuse the
@@ -229,6 +238,76 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
       ...(user.name ? { name: user.name } : {}),
       ...(user.picture ? { picture: user.picture } : {}),
     });
+  });
+
+  // ---- GET /dev-login -----------------------------------------------------
+  //
+  // Test-only browser shortcut. Synthesizes a sealed session cookie for a
+  // fake specialist (upserted via upsertSpecialist) and 302s to /app/. Gated
+  // on the `e2eTestMode` constructor flag — without the env, returns 403.
+  //
+  // Parallels lib/polls/src/routes/auth.ts: GET /dev-login. The polls version
+  // uses a plaintext JSON cookie; here we go through the same sealSession
+  // helper the real /api/auth/callback uses so the session is byte-identical
+  // to a production session (the gate code does not need a test branch).
+  auth.get("/dev-login", async (c) => {
+    if (!e2eTestMode) {
+      return c.json({ error: "Test mode not enabled" }, 403);
+    }
+    const email = c.req.query("email") || "e2e@localhost.test";
+    const auth0UserId = c.req.query("auth0_user_id") || "auth0|e2e-dev";
+
+    const { specialist } = await upsertSpecialist(db, {
+      auth0UserId,
+      email,
+    });
+
+    const sessionData: SessionData = {
+      specialistId: specialist.id,
+      auth0UserId,
+      email,
+    };
+    const sealed = await sealSession(sessionData, auth0Secret);
+    setSessionCookie(c, sealed, { secure: secureCookies });
+    return c.redirect("/app/");
+  });
+
+  // ---- POST /api/auth/test-login ------------------------------------------
+  //
+  // JSON variant of /dev-login for headless Playwright runs that prefer to
+  // pre-seed a session via APIRequestContext rather than a browser navigation.
+  // Body shape mirrors the polls test-login (`{user_id, email}`) but accepts
+  // the more explicit `{auth0_user_id, email}` form too. Returns the new
+  // specialist id so a caller can pin it in a subsequent API call.
+  auth.post("/api/auth/test-login", async (c) => {
+    if (!e2eTestMode) {
+      return c.json({ error: "Test mode not enabled" }, 403);
+    }
+    let body: { email?: string; auth0_user_id?: string; user_id?: string };
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const email = body.email;
+    const auth0UserId = body.auth0_user_id || body.user_id;
+    if (!email || !auth0UserId) {
+      return c.json({ error: "Missing email or auth0_user_id" }, 400);
+    }
+
+    const { specialist } = await upsertSpecialist(db, {
+      auth0UserId,
+      email,
+    });
+
+    const sessionData: SessionData = {
+      specialistId: specialist.id,
+      auth0UserId,
+      email,
+    };
+    const sealed = await sealSession(sessionData, auth0Secret);
+    setSessionCookie(c, sealed, { secure: secureCookies });
+    return c.json({ ok: true, specialistId: specialist.id });
   });
 
   return auth;

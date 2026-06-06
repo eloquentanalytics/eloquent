@@ -72,6 +72,14 @@ const service: ServiceModule = {
     const baseUrl = env.APP_BASE_URL ?? env.PUBLIC_URL ?? env.ACCOUNT_BASE_URL ?? `http://localhost:${env.PORT ?? "3000"}`;
     const serveWeb = (env.ACCOUNT_SERVE_WEB ?? "true") !== "false";
     const secureCookies = env.NODE_ENV === "production";
+    // E2E_TEST_MODE is the safety boundary for the dev/test login routes
+    // (SPEC §13.5 carve-out). Production deployments must never set this; if
+    // it leaks into prod the worst case is a 403 from a misconfigured shell
+    // — but the comparison below makes accidental "1"/"yes" values inert.
+    const e2eTestMode = env.E2E_TEST_MODE === "true";
+    if (e2eTestMode) {
+      console.warn("account: E2E_TEST_MODE=true — /dev-login and /api/auth/test-login are exposed (do NOT use in production)");
+    }
 
     return createAccountApp({
       db: sql,
@@ -92,6 +100,7 @@ const service: ServiceModule = {
       auth0Secret,
       appBaseUrl: baseUrl,
       secureCookies,
+      e2eTestMode,
       web: serveWeb
         ? {
             baseUrl,
