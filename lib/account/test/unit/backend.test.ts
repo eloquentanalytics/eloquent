@@ -32,7 +32,7 @@
  * cast and the mock factory's structural typing.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type postgres from "postgres";
 import type Stripe from "stripe";
 
@@ -515,5 +515,383 @@ describe("backend §8: list_audit_events", () => {
     await expect(
       backend.list_audit_events({ specialistId: "spec-1" }),
     ).rejects.toThrow("DB unavailable");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// process_x402_deposit (SPEC §6.6 + §8)
+// ---------------------------------------------------------------------------
+//
+// `process_x402_deposit` is the surface-facing tool consumed by
+// `x402_deposit_surface` (lib/surfaces). It composes the x402 protocol's
+// two-phase HTTP handshake — challenge generation, facilitator verify +
+// settle, and credit-grant insertion — and returns an HTTP **envelope**
+// `{status, body, headers}` so the surface can render the right status code
+// and headers without the handler depending on Hono.
+//
+// These tests exercise the handler directly (no HTTP). The adapter in
+// `createAccountApp` is responsible for extracting `specialistId` from
+// `call.principal` and merging it into the args object before invoking the
+// handler — so these tests pass `specialistId` directly in the args, which is
+// the in-process call shape.
+
+// `globalThis.fetch` is replaced per test for the facilitator calls.
+const PROCESS_X402_DEPOSIT_FETCH_BACKUP = globalThis.fetch;
+
+function facilitatorResponse(payload: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function decodeXPaymentResponse(headerValue: string): Record<string, unknown> {
+  const decoded = Buffer.from(headerValue, "base64").toString("utf8");
+  return JSON.parse(decoded) as Record<string, unknown>;
+}
+
+function makeX402Backend(overrides: Record<string, unknown> = {}) {
+  // The handler reads x402 config off AccountBackendDeps, so the test must
+  // construct the backend with these fields supplied. createAccountBackend's
+  // signature is extended in src step to accept them.
+  return createAccountBackend({
+    db: fakeDb,
+    stripe: fakeStripe,
+    x402FacilitatorUrl: "https://facilitator.test",
+    x402ReceiveAddress: "0xReceive",
+    x402Network: "base",
+    x402Asset: "USDC",
+    serviceFeeRate: 0,
+    ...overrides,
+  } as never);
+}
+
+describe("backend §8: process_x402_deposit", () => {
+  beforeEach(() => {
+    // Default mocks for the surface-facing tool's lib touch points.
+    vi.mocked(specialistsMod.resolveBillingRoot).mockImplementation(
+      async (_db: unknown, id: string) => id,
+    );
+    vi.mocked(billingMod.createCreditGrant).mockResolvedValue({
+      granted: true,
+      grantId: "grant-x402-1",
+    });
+    // Silence loud error logs from the §6.6 reconciliation paths.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    globalThis.fetch = vi.fn() as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = PROCESS_X402_DEPOSIT_FETCH_BACKUP;
+  });
+
+  it("is registered on the dispatch table", () => {
+    const backend = makeX402Backend();
+    expect(typeof backend.process_x402_deposit).toBe("function");
+  });
+
+  it("returns 503 envelope when x402 deposit is unconfigured", async () => {
+    const backend = makeX402Backend({ x402FacilitatorUrl: "" });
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      amount_usd: 5,
+      x_payment_header: null,
+    }) as { status: number; body: Record<string, unknown> };
+    expect(out.status).toBe(503);
+    expect(out.body).toEqual({ error: "x402 deposit not configured" });
+  });
+
+  it("returns 400 envelope when amount_usd is missing", async () => {
+    const backend = makeX402Backend();
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      x_payment_header: null,
+    }) as { status: number; body: { error: string } };
+    expect(out.status).toBe(400);
+    expect(out.body.error).toMatch(/amount_usd/);
+  });
+
+  it("returns 400 envelope when amount_usd is negative", async () => {
+    const backend = makeX402Backend();
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      amount_usd: -10,
+      x_payment_header: null,
+    }) as { status: number; body: { error: string } };
+    expect(out.status).toBe(400);
+    expect(out.body.error).toMatch(/amount_usd/);
+  });
+
+  it("returns 400 envelope when amount_usd is not finite", async () => {
+    const backend = makeX402Backend();
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      amount_usd: "garbage",
+      x_payment_header: null,
+    }) as { status: number; body: { error: string } };
+    expect(out.status).toBe(400);
+    expect(out.body.error).toMatch(/amount_usd/);
+  });
+
+  it("rejects (502 envelope) when caller has no specialistId — settled-but-credit-failed guard", async () => {
+    // Phase 1 still works without a caller, but Phase 2 must NOT credit
+    // `null`. Mirroring routes/deposit.ts:184-195, the handler logs and
+    // returns a 502-shaped envelope if it ever reaches the credit step
+    // without a specialistId. We exercise the credit step by simulating a
+    // full verify+settle success and omitting specialistId from args.
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(facilitatorResponse({ isValid: true }))
+      .mockResolvedValueOnce(facilitatorResponse({
+        success: true,
+        txHash: "0xabc",
+        networkId: "base",
+        payer: "0xdef",
+      }));
+
+    const backend = makeX402Backend();
+    const out = await backend.process_x402_deposit({
+      // specialistId omitted on purpose
+      amount_usd: 5,
+      x_payment_header: Buffer.from(JSON.stringify({ scheme: "exact" })).toString("base64"),
+    }) as { status: number; body: { error?: string; tx_hash?: string } };
+
+    expect(out.status).toBe(502);
+    expect(typeof out.body.error).toBe("string");
+    // No credit grant insert without a specialistId.
+    expect(billingMod.createCreditGrant).not.toHaveBeenCalled();
+  });
+
+  it("Phase 1 — no X-Payment header returns a 402 envelope with the paywall JSON", async () => {
+    const backend = makeX402Backend();
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      amount_usd: 5,
+      x_payment_header: null,
+    }) as {
+      status: number;
+      body: {
+        x402Version: number;
+        error: string;
+        accepts: Array<Record<string, unknown>>;
+      };
+      headers?: Record<string, string>;
+    };
+
+    expect(out.status).toBe(402);
+    expect(out.body.x402Version).toBe(1);
+    expect(typeof out.body.error).toBe("string");
+    expect(Array.isArray(out.body.accepts)).toBe(true);
+    expect(out.body.accepts).toHaveLength(1);
+
+    const paywall = out.body.accepts[0];
+    expect(paywall.scheme).toBe("exact");
+    expect(paywall.network).toBe("base");
+    expect(paywall.asset).toBe("USDC");
+    // 5 USD → 5_000_000 USDC base units (6 decimals), as a string per x402.
+    expect(paywall.maxAmountRequired).toBe("5000000");
+    expect(paywall.payTo).toBe("0xReceive");
+    expect(paywall.mimeType).toBe("application/json");
+
+    // No facilitator hits in Phase 1.
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(billingMod.createCreditGrant).not.toHaveBeenCalled();
+    // No X-Payment-Response header in Phase 1.
+    expect(out.headers?.["X-Payment-Response"]).toBeUndefined();
+  });
+
+  it("Phase 2 — verify success + settle success returns 200 envelope with X-Payment-Response", async () => {
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(facilitatorResponse({ isValid: true }))
+      .mockResolvedValueOnce(facilitatorResponse({
+        success: true,
+        txHash: "0xabc",
+        networkId: "base",
+        payer: "0xdef",
+      }));
+
+    const backend = makeX402Backend();
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      amount_usd: 5,
+      x_payment_header: Buffer.from(JSON.stringify({ scheme: "exact" })).toString("base64"),
+    }) as {
+      status: number;
+      body: {
+        deposited_cents: number;
+        credited_cents: number;
+        grant_id: string;
+        tx_hash: string;
+      };
+      headers: Record<string, string>;
+    };
+
+    expect(out.status).toBe(200);
+    // 5 USDC = 5_000_000 base units → paid_cents = 500.
+    // serviceFeeRate = 0 → credited == deposited.
+    expect(out.body.deposited_cents).toBe(500);
+    expect(out.body.credited_cents).toBe(500);
+    expect(out.body.tx_hash).toBe("0xabc");
+    expect(out.body.grant_id).toBe("grant-x402-1");
+
+    // X-Payment-Response header is set and is base64-encoded JSON with success=true.
+    expect(typeof out.headers["X-Payment-Response"]).toBe("string");
+    const decoded = decodeXPaymentResponse(out.headers["X-Payment-Response"]);
+    expect(decoded.success).toBe(true);
+    expect(decoded.txHash).toBe("0xabc");
+
+    // Verify + settle hit in order.
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    const calls = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+    expect(String(calls[0][0])).toMatch(/\/verify(\b|$)/);
+    expect(String(calls[1][0])).toMatch(/\/settle(\b|$)/);
+
+    // Credit grant inserted with the §6.6-mandated idempotency key + paid
+    // category + x402 source.
+    expect(billingMod.createCreditGrant).toHaveBeenCalledTimes(1);
+    const grantArgs = vi.mocked(billingMod.createCreditGrant).mock.calls[0][1] as Record<string, unknown>;
+    expect(grantArgs.idempotencyKey).toBe("x402:0xabc");
+    expect(grantArgs.category).toBe("paid");
+    expect(grantArgs.source).toBe("x402");
+    expect(grantArgs.amountCents).toBe(500);
+  });
+
+  it("Phase 2 — verify failure echoes facilitator reason in a 402 envelope", async () => {
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(facilitatorResponse({
+        isValid: false,
+        invalidReason: "expired",
+      }));
+
+    const backend = makeX402Backend();
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      amount_usd: 5,
+      x_payment_header: Buffer.from(JSON.stringify({ scheme: "exact" })).toString("base64"),
+    }) as { status: number; body: { error: string } };
+
+    expect(out.status).toBe(402);
+    expect(out.body.error).toBe("expired");
+
+    // Verify hit; settle MUST NOT have been called.
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(billingMod.createCreditGrant).not.toHaveBeenCalled();
+  });
+
+  it("Phase 2 — settle failure after verify success returns 502 envelope", async () => {
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(facilitatorResponse({ isValid: true }))
+      .mockResolvedValueOnce(facilitatorResponse({ success: false }));
+
+    const backend = makeX402Backend();
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      amount_usd: 5,
+      x_payment_header: Buffer.from(JSON.stringify({ scheme: "exact" })).toString("base64"),
+    }) as { status: number; body: { error: string } };
+
+    expect(out.status).toBe(502);
+    expect(out.body.error).toBe("x402 settle failed");
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(billingMod.createCreditGrant).not.toHaveBeenCalled();
+  });
+
+  it("Phase 2 — grant insertion failure after successful settle returns 502 envelope with tx_hash", async () => {
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(facilitatorResponse({ isValid: true }))
+      .mockResolvedValueOnce(facilitatorResponse({
+        success: true,
+        txHash: "0xabc",
+        networkId: "base",
+        payer: "0xdef",
+      }));
+    vi.mocked(billingMod.createCreditGrant).mockRejectedValueOnce(
+      new Error("db down"),
+    );
+
+    const backend = makeX402Backend();
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      amount_usd: 5,
+      x_payment_header: Buffer.from(JSON.stringify({ scheme: "exact" })).toString("base64"),
+    }) as { status: number; body: { error: string; tx_hash?: string } };
+
+    expect(out.status).toBe(502);
+    // The envelope mentions credit grant failure; the exact wording is the
+    // route's "settled but credit grant failed".
+    expect(out.body.error).toMatch(/credit/i);
+    // Operator-reconciliation cue: tx_hash MUST be carried on the response.
+    expect(out.body.tx_hash).toBe("0xabc");
+
+    expect(billingMod.createCreditGrant).toHaveBeenCalledTimes(1);
+  });
+
+  it("Phase 2 — duplicate idempotency key (granted: false, reason: duplicate) is treated as a 200 envelope", async () => {
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(facilitatorResponse({ isValid: true }))
+      .mockResolvedValueOnce(facilitatorResponse({
+        success: true,
+        txHash: "0xabc",
+        networkId: "base",
+        payer: "0xdef",
+      }));
+    // Drive the grant layer to return the duplicate shape per §7.4.
+    vi.mocked(billingMod.createCreditGrant).mockResolvedValueOnce({
+      granted: false,
+      reason: "duplicate",
+      grantId: "grant-existing-1",
+    });
+
+    const backend = makeX402Backend();
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      amount_usd: 5,
+      x_payment_header: Buffer.from(JSON.stringify({ scheme: "exact" })).toString("base64"),
+    }) as {
+      status: number;
+      body: {
+        deposited_cents: number;
+        credited_cents: number;
+        grant_id: string;
+        tx_hash: string;
+      };
+    };
+
+    // Idempotency: per §6.6, a re-delivery of the same settled X-Payment
+    // returns 200 with the ORIGINAL grant_id.
+    expect(out.status).toBe(200);
+    expect(out.body.grant_id).toBe("grant-existing-1");
+    expect(out.body.tx_hash).toBe("0xabc");
+    expect(billingMod.createCreditGrant).toHaveBeenCalledTimes(1);
+  });
+
+  it("Phase 2 — service-fee math: amount_usd=11 with serviceFeeRate=0.1 → credited_cents=1000", async () => {
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(facilitatorResponse({ isValid: true }))
+      .mockResolvedValueOnce(facilitatorResponse({
+        success: true,
+        txHash: "0xfee",
+        networkId: "base",
+        payer: "0xdef",
+      }));
+
+    const backend = makeX402Backend({ serviceFeeRate: 0.1 });
+    const out = await backend.process_x402_deposit({
+      specialistId: "spec-1",
+      amount_usd: 11,
+      x_payment_header: Buffer.from(JSON.stringify({ scheme: "exact" })).toString("base64"),
+    }) as {
+      status: number;
+      body: { deposited_cents: number; credited_cents: number };
+    };
+
+    expect(out.status).toBe(200);
+    // 11 USDC = 11_000_000 units → paid_cents = 1100.
+    // round(1100 / 1.1) = 1000.
+    expect(out.body.deposited_cents).toBe(1100);
+    expect(out.body.credited_cents).toBe(1000);
+
+    const grantArgs = vi.mocked(billingMod.createCreditGrant).mock.calls[0][1] as Record<string, unknown>;
+    expect(grantArgs.amountCents).toBe(1000);
   });
 });
