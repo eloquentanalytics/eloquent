@@ -155,4 +155,77 @@ describe("x402_deposit_surface", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(payload);
   });
+
+  it("translates handler envelope into HTTP 402 paywall challenge", async () => {
+    const challengeBody = {
+      x402Version: 1,
+      error: "Payment required",
+      accepts: [{ scheme: "exact", network: "base" }],
+    };
+    const { app } = makeApp(() => ({
+      status: 402,
+      body: challengeBody,
+      headers: {},
+    }));
+    const res = await app.request("/api/deposit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount_usd: 5 }),
+    });
+    expect(res.status).toBe(402);
+    expect(res.headers.get("content-type")).toMatch(/application\/json/);
+    expect(await res.json()).toEqual(challengeBody);
+  });
+
+  it("translates handler envelope into HTTP 200 with X-Payment-Response header on settle", async () => {
+    const settledBody = { deposited_cents: 500, tx_hash: "0xabc" };
+    const { app } = makeApp(() => ({
+      status: 200,
+      body: settledBody,
+      headers: { "X-Payment-Response": "encoded-blob" },
+    }));
+    const res = await app.request("/api/deposit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment": "proof" },
+      body: JSON.stringify({ amount_usd: 5 }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Payment-Response")).toBe("encoded-blob");
+    expect(await res.json()).toEqual(settledBody);
+  });
+
+  it("translates handler envelope into HTTP 502 on facilitator failure", async () => {
+    const failBody = { error: "x402 settle failed" };
+    const { app } = makeApp(() => ({ status: 502, body: failBody }));
+    const res = await app.request("/api/deposit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment": "proof" },
+      body: JSON.stringify({ amount_usd: 5 }),
+    });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual(failBody);
+  });
+
+  it("plain object body without envelope keys still resolves to 200", async () => {
+    const { app } = makeApp(() => ({ ok: true }));
+    const res = await app.request("/api/deposit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount_usd: 5 }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("plain object containing a `body` field but other non-envelope keys is treated as plain body (200)", async () => {
+    const payload = { body: "nested", other: "field" };
+    const { app } = makeApp(() => payload);
+    const res = await app.request("/api/deposit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount_usd: 5 }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(payload);
+  });
 });
