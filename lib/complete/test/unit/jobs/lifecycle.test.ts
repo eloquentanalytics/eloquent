@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  claimNextJob,
+  fetchNext,
   heartbeatClaim,
   deliverJob,
   sweepStale,
@@ -11,31 +11,31 @@ import {
 import { CapturingPool } from "./_pool.js";
 
 /**
- * §6 of lib/complete/spec/SPEC.md renames the status vocabulary:
+ * §6 of lib/complete/spec/SPEC.md collapsed the status vocabulary:
  *
- *   'posted'                 → 'pending'
- *   'cancelled_by_requestor' → 'cancelled'
- *   (new)                    → 'failed'   (terminal worker-error state,
- *                                          distinct from 'expired')
+ *   'pending' → 'in_progress' (was 'claimed') via POST /v1/jobs/next
+ *   'in_progress' → 'delivered' | 'failed' (via /result)
+ *   'in_progress' → 'pending'   (via /release or sweeper repost)
  *
- * The new terminal set is { 'delivered', 'failed', 'expired', 'cancelled' }.
- * The new non-terminal set is { 'pending', 'claimed' }.
+ * The terminal set is { 'delivered', 'failed', 'expired', 'cancelled' };
+ * the non-terminal set is { 'pending', 'in_progress' }. 'claimed' is
+ * gone — there is no claim race, just a single bound specialist
+ * beginning work.
  *
- * These tests assert the new vocabulary at the JS/SQL boundary:
- *   - SQL emitted by claimNextJob/sweepStale must reference 'pending'.
- *   - waitForTerminal must treat 'failed' and 'cancelled' as terminal.
+ * The sweeper's lease-expiry pass leaves specialist_id intact (§7.5).
  */
+
+const WORKER_ID = "00000000-0000-0000-0000-000000000003";
 
 function rowAt(over: Partial<JobRow> = {}): JobRow {
   return {
     id: "00000000-0000-0000-0000-000000000001",
     caller_specialist_id: "00000000-0000-0000-0000-000000000002",
+    specialist_id: WORKER_ID,
     idempotency_key: null,
     request_hash: "h",
     request_json: {} as JobRow["request_json"],
     status: "pending",
-    claim_specialist_id: null,
-    claim_epoch: 0,
     claimed_at: null,
     claim_expires_at: null,
     claim_heartbeat_at: null,
@@ -49,50 +49,90 @@ function rowAt(over: Partial<JobRow> = {}): JobRow {
 }
 
 describe("§6 status vocabulary", () => {
-  it("claimNextJob targets WHERE status = 'pending'", async () => {
+  it("fetchNext targets WHERE specialist_id = $1 AND status = 'pending'", async () => {
     const pool = new CapturingPool();
-    await claimNextJob(pool as unknown as never, {
-      claimSpecialistId: "00000000-0000-0000-0000-000000000002",
+    await fetchNext(pool as unknown as never, {
+      specialistId: WORKER_ID,
       claimWindowMs: 30_000,
     });
 
-    const update = pool.findQueryRegex(/UPDATE jobs/, /status\s*=\s*'pending'/);
-    expect(update, "claim UPDATE should select rows in 'pending' status").toBeDefined();
+    const update = pool.findQueryRegex(
+      /UPDATE jobs/,
+      /specialist_id\s*=\s*\$\d+/,
+      /status\s*=\s*'pending'/,
+    );
+    expect(update, "fetch UPDATE should scope by specialist + 'pending'").toBeDefined();
     expect(update!.text).not.toMatch(/'posted'/);
+    expect(update!.values).toContain(WORKER_ID);
   });
 
-  it("claimNextJob writes status = 'claimed' as the result of the lease grant", async () => {
+  it("fetchNext writes status = 'in_progress' as the result of the fetch", async () => {
     const pool = new CapturingPool();
-    await claimNextJob(pool as unknown as never, {
-      claimSpecialistId: "00000000-0000-0000-0000-000000000002",
+    await fetchNext(pool as unknown as never, {
+      specialistId: WORKER_ID,
       claimWindowMs: 30_000,
     });
 
     expect(
-      pool.findQueryRegex(/UPDATE jobs/, /status\s*=\s*'claimed'/),
+      pool.findQueryRegex(/UPDATE jobs/, /status\s*=\s*'in_progress'/),
     ).toBeDefined();
-  });
-
-  it("sweepStale reposts stale claims to status = 'pending', not 'posted'", async () => {
-    const pool = new CapturingPool();
-    await sweepStale(pool as unknown as never);
-
-    expect(
-      pool.findQueryRegex(/status\s*=\s*'pending'/),
-      "sweep should write 'pending' (not 'posted')",
-    ).toBeDefined();
+    // 'claimed' is the old vocabulary; must not appear in fetch SQL.
     for (const call of pool.calls) {
-      expect(call.text).not.toMatch(/'posted'/);
+      expect(call.text).not.toMatch(/status\s*=\s*'claimed'/);
     }
   });
 
-  it("sweepStale considers both 'pending' and 'claimed' for the expired sweep", async () => {
+  it("fetchNext does NOT use FOR UPDATE SKIP LOCKED — no contention to resolve", async () => {
+    const pool = new CapturingPool();
+    await fetchNext(pool as unknown as never, {
+      specialistId: WORKER_ID,
+      claimWindowMs: 30_000,
+    });
+
+    for (const call of pool.calls) {
+      expect(call.text).not.toMatch(/FOR\s+UPDATE\s+SKIP\s+LOCKED/i);
+    }
+  });
+
+  it("sweepStale reposts stale leases to status='pending' but keeps specialist_id intact", async () => {
+    const pool = new CapturingPool();
+    await sweepStale(pool as unknown as never);
+
+    // Find the repost UPDATE (the one keyed by claim_expires_at < now()).
+    const repost = pool.findQueryRegex(
+      /UPDATE jobs/,
+      /status\s*=\s*'pending'/,
+      /claim_expires_at\s*<\s*now\(\)/i,
+    );
+    expect(repost, "sweep should repost via UPDATE … status='pending'").toBeDefined();
+    // specialist_id is sticky — must NOT be cleared by the sweeper.
+    expect(repost!.text).not.toMatch(/specialist_id\s*=\s*NULL/i);
+  });
+
+  it("sweepStale considers both 'pending' and 'in_progress' for the expired sweep", async () => {
     const pool = new CapturingPool();
     await sweepStale(pool as unknown as never);
 
     expect(
-      pool.findQueryRegex(/status\s*IN\s*\(\s*'pending'\s*,\s*'claimed'\s*\)/),
-      "deadline-based expiry should scan both pre-terminal statuses with the new vocabulary",
+      pool.findQueryRegex(
+        /status\s*IN\s*\(\s*'pending'\s*,\s*'in_progress'\s*\)/,
+      ),
+      "deadline expiry should scan both pre-terminal statuses with the new vocab",
+    ).toBeDefined();
+  });
+
+  it("sweepStale's repost predicate targets status='in_progress' rows", async () => {
+    const pool = new CapturingPool();
+    await sweepStale(pool as unknown as never);
+
+    const repost = pool.findQueryRegex(
+      /UPDATE jobs/,
+      /WHERE\s+status\s*=\s*'in_progress'/i,
+      /claim_expires_at\s*<\s*now\(\)/i,
+    );
+    expect(
+      repost,
+      "sweeper repost should select status='in_progress', not 'claimed'",
     ).toBeDefined();
   });
 
@@ -105,11 +145,10 @@ describe("§6 status vocabulary", () => {
       pollIntervalMs: 10,
     });
     expect(out?.status).toBe("failed");
-    // single SELECT, no busy-loop:
     expect(pool.calls.length).toBe(1);
   });
 
-  it("waitForTerminal recognizes 'cancelled' as terminal (not 'cancelled_by_requestor')", async () => {
+  it("waitForTerminal recognizes 'cancelled' as terminal", async () => {
     const cancelledRow = rowAt({ status: "cancelled" });
     const pool = new CapturingPool(() => ({ rows: [cancelledRow], rowCount: 1 }));
 
@@ -121,13 +160,10 @@ describe("§6 status vocabulary", () => {
     expect(pool.calls.length).toBe(1);
   });
 
-  it("JobStatus union covers the new vocabulary", () => {
-    // Compile-time check: assigning each spec'd status to JobStatus must
-    // succeed. If any of these names changes back to the old vocab, this
-    // file stops compiling.
+  it("JobStatus union covers the new vocabulary (includes 'in_progress', excludes 'claimed')", () => {
     const statuses: JobStatus[] = [
       "pending",
-      "claimed",
+      "in_progress",
       "delivered",
       "failed",
       "expired",
@@ -138,17 +174,19 @@ describe("§6 status vocabulary", () => {
 });
 
 /**
- * The spec's new `'failed'` status (worker-side terminal error) is distinct
- * from `'expired'` (deadline overrun). deliverJob must accept an error
- * payload that lands in `'failed'`, not in `'expired'`.
+ * The 'failed' (worker-side terminal error) status is distinct from
+ * 'expired' (deadline overrun). deliverJob with an error payload must
+ * land in 'failed'.
  */
 describe("§6 'failed' transition", () => {
   it("deliverJob with an error payload writes status='failed'", async () => {
-    const pool = new CapturingPool(() => ({ rows: [rowAt({ status: "failed" })], rowCount: 1 }));
+    const pool = new CapturingPool(() => ({
+      rows: [rowAt({ status: "failed" })],
+      rowCount: 1,
+    }));
     await deliverJob(pool as unknown as never, {
       jobId: "00000000-0000-0000-0000-000000000001",
-      claimSpecialistId: "00000000-0000-0000-0000-000000000002",
-      claimEpoch: 1,
+      specialistId: WORKER_ID,
       error: { error: { type: "upstream_error", message: "boom" } } as never,
     });
 
@@ -158,27 +196,55 @@ describe("§6 'failed' transition", () => {
 });
 
 /**
- * Idempotent re-runs: deliverJob and heartbeatClaim must not blow up when
- * called against a row whose status is already terminal — they return null
- * (no row matched) and let the caller decide. Test that 'failed' and
- * 'cancelled' both behave the same way as 'delivered' in this respect.
+ * Idempotent re-runs: deliverJob and heartbeatClaim return null without
+ * blowing up when the row is already terminal. The WHERE clause's
+ * `status IN ('pending','in_progress')` guarantees no terminal-row writes.
  */
 describe("§6 terminal idempotency", () => {
   it.each(["delivered", "failed", "expired", "cancelled"] as JobStatus[])(
     "heartbeatClaim returns null when the row is already %s",
-    async (status) => {
+    async () => {
       const pool = new CapturingPool(() => ({ rows: [], rowCount: 0 }));
       const out = await heartbeatClaim(pool as unknown as never, {
         jobId: "00000000-0000-0000-0000-000000000001",
-        claimSpecialistId: "00000000-0000-0000-0000-000000000002",
-        claimEpoch: 1,
+        specialistId: WORKER_ID,
         claimWindowMs: 30_000,
       });
       expect(out).toBeNull();
-      // sanity: the predicate `status = 'claimed'` is what guarantees
-      // a terminal row doesn't match. Test that the WHERE clause names it.
-      const update = pool.findQueryRegex(/UPDATE jobs/, /status\s*=\s*'claimed'/);
-      expect(update, "heartbeat UPDATE should require status='claimed'").toBeDefined();
+      // sanity: heartbeat's WHERE clause restricts to pre-terminal states.
+      const update = pool.findQueryRegex(
+        /UPDATE jobs/,
+        /status\s+IN\s*\(\s*'pending'\s*,\s*'in_progress'\s*\)/i,
+      );
+      expect(
+        update,
+        "heartbeat UPDATE should require status IN ('pending','in_progress')",
+      ).toBeDefined();
     },
   );
+});
+
+/**
+ * §7.5 sweepStale sticky binding: when a lease lapses, the sweeper flips
+ * the status back to 'pending' but keeps specialist_id so the same
+ * worker resumes on its next fetch.
+ */
+describe("§7.5 sweepStale specialist_id stickiness", () => {
+  it("does NOT clear specialist_id when reposting stale leases", async () => {
+    const pool = new CapturingPool();
+    await sweepStale(pool as unknown as never);
+
+    const repost = pool.findQueryRegex(
+      /UPDATE jobs/,
+      /status\s*=\s*'pending'/,
+      /claim_expires_at\s*<\s*now\(\)/i,
+    );
+    expect(repost).toBeDefined();
+    // The sweeper writes the lease columns to NULL but leaves
+    // specialist_id alone — it's the row's sticky owner.
+    expect(repost!.text).not.toMatch(/specialist_id\s*=\s*NULL/i);
+    // Lease timestamps ARE cleared.
+    expect(repost!.text).toMatch(/claim_expires_at\s*=\s*NULL/i);
+    expect(repost!.text).toMatch(/claim_heartbeat_at\s*=\s*NULL/i);
+  });
 });
