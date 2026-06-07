@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** account-federated
 - **registration:** active (mount)
 
@@ -51,7 +51,6 @@ POST request to /api/checkout with amount_cents in JSON body
 | test | `test/surfaces/stripe-checkout-surface.test.ts` |
 | task | project:eloquent port task 73 |
 | wire task | project:eloquent task 88 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/stripe_checkout_surface.ts` |
 
 ## Federation (account authority)
 
