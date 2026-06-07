@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type postgres from "postgres";
 import type Stripe from "stripe";
 import {
+  billingBalanceSurface,
   defaultSink,
   mountAll,
   registerSurface,
@@ -186,6 +187,7 @@ export function createAccountApp(deps: AppDeps): Hono {
   app.use("/api/keys", authMiddleware);
   app.use("/api/billing/*", authMiddleware);
   app.use("/api/deposit", authMiddleware);
+  app.use("/api/balance", authMiddleware);
 
   // (7) API routes (JSON).
   app.route("/", createSpecialistRoutes({ db, internalGate, requireOwner }));
@@ -209,6 +211,7 @@ export function createAccountApp(deps: AppDeps): Hono {
 
   resetSurfaces();
   registerSurface(x402DepositSurface);
+  registerSurface(billingBalanceSurface);
 
   // If the web mount is configured, register its surfaces too — they
   // contribute discovery + the homepage view. The single `mountAll` below
