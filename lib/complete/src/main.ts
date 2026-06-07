@@ -11,7 +11,7 @@ import type { KeyStore } from "./auth/index.js";
 import type { HandlerDeps } from "./handler.js";
 import { ensureSchema } from "./schema.js";
 import { sweepStale } from "./jobs.js";
-import { registerInternalRoutes } from "./internal/routes.js";
+import { registerWorkerRoutes } from "./jobs-routes.js";
 
 const port = parseInt(process.env.PORT ?? "3000", 10);
 const eloquentApiKey = process.env.ELOQUENT_API_KEY ?? "";
@@ -83,7 +83,7 @@ const app = createApp(handlerDeps, {
   masterCallerSpecialistId,
 });
 
-registerInternalRoutes(app, { pool: pgPool, claimWindowMs });
+registerWorkerRoutes(app, { pool: pgPool, claimWindowMs });
 
 registerAdminRoutes(app, { traceBuffer });
 
