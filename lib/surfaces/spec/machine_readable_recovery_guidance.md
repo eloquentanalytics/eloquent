@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -50,7 +50,6 @@ Request with Accept: application/problem+json or X-Machine-Client: true header
 | impl | `src/surfaces/machine_readable_recovery_guidance.ts` |
 | test | `test/surfaces/machine-readable-recovery-guidance.test.ts` |
 | task | project:eloquent port task 52 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/machine_readable_recovery_guidance.ts` |
 
 ## Host notes
 
