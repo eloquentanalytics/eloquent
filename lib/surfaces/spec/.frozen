@@ -1,0 +1,4 @@
+# Canonical specification artifacts for the surfaces library.
+# Protocol spec, moderation gate design, and website spec live here.
+# When changing this folder, no other frozen folder's files may
+# appear in the same commit.
