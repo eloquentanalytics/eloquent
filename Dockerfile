@@ -21,10 +21,14 @@ COPY lib/account/package.json lib/account/package-lock.json lib/account/
 RUN cd lib/account && npm ci
 
 # Copy sources and build each service.
+#
+# Build order matters when one service consumes another via a workspace
+# `file:` dep. Both `complete` and `account` import the compiled output of
+# `surfaces` (eloquentsurfaces/dist/...), so surfaces must be tsc'd first.
 COPY . .
 RUN cd lib/polls && npm run build
-RUN cd lib/complete && npm run build
 RUN cd lib/surfaces && npm run build && cd site && npm install --include=dev
+RUN cd lib/complete && npm run build
 RUN cd lib/account && npm run build
 
 ENV PORT=3000 NODE_ENV=production
