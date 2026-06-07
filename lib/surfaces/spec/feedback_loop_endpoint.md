@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** service-light
 - **registration:** active (mount)
 
@@ -47,7 +47,6 @@ POST to /api/feedback or GET /api/feedback/:id
 | impl | `src/surfaces/feedback_loop_endpoint.ts` |
 | test | `test/surfaces/feedback-loop-endpoint.test.ts` |
 | task | project:eloquent port task 69 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/feedback_loop_endpoint.ts` |
 
 ## Host notes
 
