@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** account-federated
 - **registration:** active (mount)
 
@@ -51,7 +51,6 @@ GET request to /api/balance with session cookie or API key
 | test | `test/surfaces/billing-balance-surface.test.ts` |
 | task | project:eloquent port task 72 |
 | wire task | project:eloquent task 87 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/billing_balance_surface.ts` |
 
 ## Federation (account authority)
 
