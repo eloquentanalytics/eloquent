@@ -77,18 +77,54 @@ Each route handler:
 
 Errors thrown by handlers (e.g. `ValidationError`) propagate through the tracer's catch path, which calls `commonErrorHandler` to produce an RFC 9457 `application/problem+json` response and sets `outcome: "rejected"` on the request context.
 
-## Homepage (homepage.ts)
+## Homepage and human shell
 
-The homepage is served by two builtin library surfaces: `agent_homepage` (active, owns `GET /`) and `human_homepage` (declaration-only, appears in the catalog). The `agent_homepage` surface checks `?view=human` and delegates to the human renderer when present.
+The surfaces site serves two audiences from one process on one origin:
 
-The site overrides both stock renderers via `config.overrides`:
+- **`GET /`** -- agent console. A tight, semantic, screenshot- and DOM-legible page listing the catalog's tools and the ServiceProfile decision object. Optimized for coding-agent comprehension. Served by the `agent_homepage` builtin surface.
+- **`GET /app` and `/app/*`** -- human shell. A visually rich, narrative-driven, accessible marketing/exploration page with the same catalog data rendered as exploration UX. Steers automation traffic to `/`. Served as a prebuilt distribution or via `config.overrides.human_homepage`.
 
-- `renderAgentHomepage(config)` -- agent-focused page explaining "this is the eloquentsurfaces catalog site" with tool invocation examples, discovery endpoint listing, and the full surface registry in a structured format
-- `renderHumanHomepage(config)` -- styled HTML page with discovery links bar, surface catalog table, and curl examples for both tool endpoints
+The agent console links to the human shell via `config.humanAppPath` (default `/app`). The legacy `?view=human` query parameter is still honored as a fallback rendered inline by `agent_homepage`, but the primary human experience lives at `/app`.
 
-Both are `(config: SurfacesConfig) => string` functions passed through `config.overrides.agent_homepage` and `config.overrides.human_homepage`. If a host does not provide overrides, the builtin surfaces fall back to stock renderers that generically describe eloquentsurfaces features.
+### Three-tier homepage resolution
 
-Minimal inline CSS, no external dependencies, no client-side JavaScript.
+Both `agent_homepage` and `human_homepage` resolve their HTML through a three-tier chain:
+
+1. **Distribution** -- if `config.distributions.agent` (or `.human`) contains a prebuilt `index.html`, serve it. This is the production path for hosts that build their front-end as a static SPA.
+2. **Override renderer** -- if `config.overrides.agent_homepage` (or `.human_homepage`) provides a `(config: SurfacesConfig) => string` function, call it.
+3. **Stock renderer** -- the builtin surfaces fall back to generic renderers that describe the service using the `ServiceProfile` decision object.
+
+The site uses tier 2 (override renderers) for both homepages. Hosts like complete use tier 1 (prebuilt distributions from `web/dist`).
+
+### ServiceProfile
+
+The `ServiceProfile` is a structured decision object that helps agents decide whether this service fits their task. It provides:
+
+- `coreClaim` -- one-sentence summary
+- `tagline` -- short marketing phrase
+- `summary` -- paragraph description
+- `useWhen` / `doNotUseWhen` -- explicit fit criteria
+- `inputs` / `outputs` -- what the service accepts/produces
+- `decisionRule` -- when to prefer this service
+- `whyItWorks` -- how it delivers
+- `endpoint` -- primary API endpoint
+- `examples` -- concrete usage examples with input/output
+- `evidence` -- factual claims about reliability/performance
+
+The library renders the ServiceProfile three ways from one source:
+- **HTML sections** via `renderServiceProfileSections()` -- semantic `h2` blocks for agent parsing
+- **JSON-LD** via `renderServiceProfileJsonLd()` -- schema.org WebAPI structured data
+- **Markdown** via `renderServiceProfileMarkdown()` -- for llms.txt
+
+### Agent homepage site override
+
+`renderAgentHomepage(config)` -- agent-focused page explaining "this is the eloquentsurfaces catalog site" with tool invocation examples, discovery endpoint listing, and the full surface registry in a structured format.
+
+### Human homepage site override
+
+`renderHumanHomepage(config)` -- styled HTML page with discovery links bar, surface catalog table, and curl examples for both tool endpoints.
+
+Both override renderers use minimal inline CSS, no external dependencies, no client-side JavaScript.
 
 ## Entry point (index.ts)
 
@@ -118,12 +154,13 @@ cd site && npm run dev
 | `GET /sitemap.xml` | sitemap_xml |
 | `GET /.well-known/agent.json` | a2a_agent_card |
 | `GET /.well-known/mcp.json` | mcp_server_card |
-| `GET /.well-known/oauth-authorization-server` | oauth_discovery |
-| `GET /api/surfaces` | surface_catalog |
-| `GET /api/openapi` | api_catalog |
+| `GET /.well-known/oauth-protected-resource` | oauth_discovery (RFC 9728) |
+| `GET /api/surfaces` | surface_catalog (intrinsic) |
+| `GET /api/openapi` | api_catalog (intrinsic) |
 | `GET /llms.txt` | llms_txt |
-| `GET /` | agent_homepage (default agent view) |
-| `GET /?view=human` | agent_homepage routes to human_homepage renderer |
+| `GET /` | agent_homepage (agent console) |
+| `GET /app` or `GET /app/` | human shell (marketing/exploration site) |
+| `GET /?view=human` | legacy fallback, served by agent_homepage |
 | `* (all requests)` | link_headers (pass-through) |
 
 ### Site-specific
@@ -153,8 +190,10 @@ Tool invocations produce events with `tool: "list_surfaces"` or `tool: "get_surf
 
 **Why unparameterized `ToolHandler` with runtime casts?** The `Backend.handlers` record is typed `Record<string, ToolHandler>` where `ToolHandler` defaults to `ToolHandler<unknown>`. Because `ToolHandler` is contravariant on `TArgs`, a `ToolHandler<{ category?: string }>` is not assignable to `ToolHandler<unknown>`. Casting `call.args` inside the handler body is the pragmatic fix -- it matches the reference `mirrorHandler` pattern and avoids leaking generics into the Backend type.
 
-**Why are there two homepage surfaces?** `agent_homepage` is an active surface that owns `GET /` and serves both views. `human_homepage` is declaration-only (no `mount()`) so it appears in the surface catalog — agents discovering the service learn that a human view exists at `/?view=human`. Both share the same route; the query param is a view concern, not a routing concern, so telemetry traces as `agent_homepage` for all homepage requests.
+**Why are there two homepage surfaces?** `agent_homepage` is an active surface that owns `GET /` and serves the agent console. `human_homepage` is declaration-only (no `mount()`) so it appears in the surface catalog -- agents discovering the service learn that a human view exists at `/app`. The human shell is served separately (as a prebuilt distribution or via the site's own static routing), not by the `agent_homepage` surface. The legacy `?view=human` query param is still honored inline as a fallback. Telemetry traces as `agent_homepage` for all homepage requests regardless of view param.
 
-**How do homepage overrides work?** Both surfaces check `config.overrides.agent_homepage` and `config.overrides.human_homepage` for `(config: SurfacesConfig) => string` render functions. If present, the override is called instead of the stock renderer. This lets hosts describe their actual service without forking the surface code. The site passes `renderAgentHomepage` and `renderHumanHomepage` through `config.overrides`.
+**How do homepage overrides and distributions work?** The `resolveHomepageHtml` function checks three tiers: (1) a prebuilt `Distribution` in `config.distributions`, (2) a renderer in `config.overrides`, (3) the stock renderer. This lets hosts serve a fully built SPA (complete does this), a server-rendered page (the surfaces site does this), or accept the generic default. See "Three-tier homepage resolution" in the Homepage section.
+
+**What is `humanAppPath`?** `SurfacesConfig.humanAppPath` (default `/app`) tells the agent console where to link for "switch to human view." Hosts that serve their human SPA at a different path can override it. The stock renderers and the site both respect this field.
 
 **Why `resetSurfaces()` at the top of `createSiteApp`?** The library's registry is a global singleton. Without the reset, calling `createSiteApp` twice (in tests, or if the module is re-imported) would throw "Surface already registered" errors. The reference app does the same thing.

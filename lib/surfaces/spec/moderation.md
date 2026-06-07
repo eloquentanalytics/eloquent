@@ -1,6 +1,6 @@
 # Eloquent Surfaces — Edge Content Moderation Gate
 
-Status: draft / design
+Status: **deferred** — design complete, implementation not yet started
 Audience: whoever implements the moderation gate in `eloquentsurfaces`
 Companion: `SPEC.md` (the module spec this slots into — section names below in
 `code_font` refer to that document, e.g. `dispatch`, `telemetry`, `error_handling`)
