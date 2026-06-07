@@ -43,6 +43,7 @@ import { webmcpSurface } from "./webmcp_surface.js";
 import { freeUnauthenticatedInvocationSurface } from "./free_unauthenticated_invocation.js";
 import { modelVariantSeoSurface } from "./model_variant_seo_surface.js";
 import { staticAnonymousHtmlSurface } from "./static_anonymous_html.js";
+import { streamingStatusPartialProgressSurface } from "./streaming_status_partial_progress.js";
 import { toolExecutionServiceSurface } from "./tool_execution_service.js";
 import { userHomeMirrorSkillsSurface } from "./user_home_mirror_skills.js";
 import { zeroContextInvocationSurface } from "./zero_context_invocation.js";
@@ -85,6 +86,7 @@ export {
   siweWalletAuthSurface,
   speculativeExecutionDryRunSurface,
   staticAnonymousHtmlSurface,
+  streamingStatusPartialProgressSurface,
   stripeCheckoutSurface,
   toolExecutionServiceSurface,
   userHomeMirrorSkillsSurface,
@@ -128,6 +130,7 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   freeUnauthenticatedInvocationSurface,
   modelVariantSeoSurface,
   staticAnonymousHtmlSurface,
+  streamingStatusPartialProgressSurface,
   toolExecutionServiceSurface,
   userHomeMirrorSkillsSurface,
   zeroContextInvocationSurface,
