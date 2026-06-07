@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -52,7 +52,6 @@ GET request to /api/graph/node-spec
 | impl | `src/surfaces/composable_graph_export.ts` |
 | test | `test/surfaces/composable-graph-export.test.ts` |
 | task | project:eloquent port task 57 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/composable_graph_export.ts` |
 
 ## Host notes
 
