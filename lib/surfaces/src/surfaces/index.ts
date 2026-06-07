@@ -49,6 +49,7 @@ import { zeroContextInvocationSurface } from "./zero_context_invocation.js";
 
 // Phase 6: Batch 4 — Payment layer
 import { billingBalanceSurface } from "./billing_balance_surface.js";
+import { siweWalletAuthSurface } from "./siwe_wallet_auth_surface.js";
 import { stripeCheckoutSurface } from "./stripe_checkout_surface.js";
 import { x402DepositSurface } from "./x402_deposit_surface.js";
 
@@ -81,6 +82,7 @@ export {
   schemaFirstRoutingDescriptionsSurface,
   sdkGeneratedExamplesSurface,
   sitemapXmlSurface,
+  siweWalletAuthSurface,
   speculativeExecutionDryRunSurface,
   staticAnonymousHtmlSurface,
   stripeCheckoutSurface,
@@ -131,6 +133,7 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   zeroContextInvocationSurface,
   // Batch 4 — Payment layer
   billingBalanceSurface,
+  siweWalletAuthSurface,
   stripeCheckoutSurface,
   x402DepositSurface,
 ];
