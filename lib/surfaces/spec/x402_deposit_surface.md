@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** account-federated
 - **registration:** active (mount)
 
@@ -51,7 +51,6 @@ POST request to /api/deposit with amount_usd; 402 response triggers X-Payment fl
 | test | `test/surfaces/x402-deposit-surface.test.ts` |
 | task | project:eloquent port task 74 |
 | wire task | project:eloquent task 89 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/x402_deposit_surface.ts` |
 
 ## Federation (account authority)
 
