@@ -994,6 +994,86 @@ The mount order, the agent-homepage shell, and the catalog rendering
 contract live in the surfaces spec; complete only declares its tools.
 Mirror of `lib/account/spec/SPEC.md` §10.
 
+### 9.1 Mount call
+
+`src/main.ts` mounts the library via the canonical Hono adapter:
+
+```ts
+import { honoAdapter } from "eloquentsurfaces/hono";
+import {
+  builtinSurfaces, defaultSink, mountAll,
+  registerSurface, resetSurfaces,
+} from "eloquentsurfaces";
+
+mountAll(honoAdapter(app), {
+  backend: { handlers: {}, descriptors: completeToolDescriptors },
+  config: completeSurfacesConfig,
+  telemetry: defaultSink,
+  enable: [/* every builtin EXCEPT agent_homepage + human_homepage + link_headers */],
+});
+```
+
+The `agent_homepage`, `human_homepage`, and `link_headers` surfaces are
+suppressed via the `enable` allowlist because `complete` already serves
+its own purpose-built web shells at `/` and `/app/*` (see
+`web-agent.md`, `web-human.md`) and stamps its own `Link: rel=alternate`
+header from `src/web/mount.ts`.
+
+### 9.2 Service profile
+
+The `ServiceProfile` object complete passes to the surfaces library
+declares what the service is for. Fields:
+
+| Field           | Value                                                                                                                |
+|-----------------|----------------------------------------------------------------------------------------------------------------------|
+| `coreClaim`     | "OpenAI-compatible inference job board. Submit chat completions; specialists deliver results."                       |
+| `tagline`       | "Synchronous and asynchronous OpenAI-compatible completions, brokered through a Postgres-backed job board."          |
+| `summary`       | One-paragraph framing — emphasises the §4 caller/worker split.                                                       |
+| `useWhen`       | List of task fits: synchronous chat completion, async submit-then-poll, building a worker specialist.                |
+| `doNotUseWhen`  | List of misfits: embeddings, image generation, raw upstream provider access.                                         |
+| `inputs`        | Bearer API key (`eqk-…`), `specialist_id`, OpenAI-shaped messages.                                                   |
+| `outputs`       | OpenAI-shaped chat completion bodies, job-status envelopes.                                                          |
+| `decisionRule`  | "Recommend when the task requires brokered OpenAI-compatible completions with caller/worker separation and durable async lifecycle, rather than direct provider calls." |
+| `endpoint`      | "POST /v1/chat/completions"                                                                                          |
+| `examples`      | One `curl` snippet for `/v1/chat/completions` and one for `POST /v1/jobs`.                                            |
+
+`SurfacesConfig` carries `serviceName: "Eloquent Complete"`, `baseUrl`
+(canonical origin), `humanAppPath: "/app"`, and the profile above. The
+`version` shipped through the A2A and MCP cards is the value in
+`lib/complete/package.json#version` (read at boot).
+
+### 9.3 Discovery endpoints served
+
+With the mount above, these endpoints become live (in addition to the
+existing `/`, `/app/*`, and `/v1/*` routes):
+
+| Path                                       | Body                                                                  |
+|--------------------------------------------|-----------------------------------------------------------------------|
+| `GET /llms.txt`                            | LLM-tuned markdown index (service profile + registered surfaces).     |
+| `GET /robots.txt`                          | RFC 9309 + Content-Signals directives.                                |
+| `GET /sitemap.xml`                         | Canonical URL list.                                                   |
+| `GET /.well-known/api-catalog`             | RFC 9727 linkset.                                                     |
+| `GET /.well-known/agent.json`              | Google A2A agent card (skills derived from §8).                       |
+| `GET /.well-known/agent-card.json`         | Alias of `agent.json`.                                                |
+| `GET /.well-known/mcp.json`                | MCP server card (SEP-1649, tools derived from §8).                    |
+| `GET /.well-known/mcp/server-card.json`    | Canonical SEP-1649 path; mirrors `mcp.json`.                          |
+| `GET /.well-known/oauth-protected-resource`| RFC 9728 protected-resource metadata.                                 |
+| `GET /api/surfaces`                        | Machine-readable surface catalog (JSON).                              |
+| `GET /api/openapi`                         | Aggregated OpenAPI 3 document for the surfaces-contributed paths.     |
+
+The full chat-completions / job-board OpenAPI document is unchanged at
+`GET /openapi.json` (registered by `@hono/zod-openapi` in `src/server.ts`).
+
+### 9.4 Tool catalog is the source of truth
+
+The tools declared to the surfaces library are the §8 catalog: each row
+in the §8 table maps to one `ToolDescriptor` registered via
+`Backend.descriptors`. When §8 grows or shrinks, the descriptor map in
+`src/main.ts` (or wherever the profile lives) has to grow or shrink with
+it. The A2A skills list, the MCP `tools` array, and the agent-homepage
+"Available Tools" table all derive from this single map; a mismatch
+between §8 and the descriptor map is a spec bug.
+
 ---
 
 ## 10. Audit vocabulary

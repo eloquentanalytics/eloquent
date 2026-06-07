@@ -18,6 +18,7 @@ import {
   registerAdminInspectorRoute,
 } from "./jobs-routes.js";
 import { mountWeb } from "./web/mount.js";
+import { mountCompleteSurfaces, COMPLETE_VERSION } from "./surfaces-mount.js";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
@@ -117,6 +118,18 @@ registerKeyRoutes(app, {
 
 // §5.11.1 operator job inspector — master-key only.
 registerAdminInspectorRoute(app, { pool: pgPool });
+
+// Mount the agent-facing discovery surfaces (llms.txt, robots.txt,
+// /.well-known/{agent,mcp,oauth-protected-resource}, /api/surfaces,
+// /api/openapi). See SPEC §9 and src/surfaces-mount.ts. Mounted before
+// the web shells so the library's GET / handler (which we suppress via
+// the enable allowlist) does not race with the agent shell's GET /.
+{
+  const baseUrl =
+    process.env.COMPLETE_BASE_URL ?? `http://localhost:${port}`;
+  mountCompleteSurfaces(app, { baseUrl });
+  logger.info({ baseUrl, version: COMPLETE_VERSION }, "complete surfaces mounted");
+}
 
 // Mount the agent shell at / and the human operator dashboard at /app/*.
 // Both directories are baked into the docker image alongside the compiled
