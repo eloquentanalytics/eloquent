@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -46,7 +46,6 @@ GET request to /api/invoke/estimate with query parameters
 | impl | `src/surfaces/cost_aware_invocation.ts` |
 | test | `test/surfaces/cost-aware-invocation.test.ts` |
 | task | project:eloquent port task 64 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/cost_aware_invocation.ts` |
 
 ## Host notes
 
