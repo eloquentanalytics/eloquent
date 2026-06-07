@@ -28,6 +28,7 @@ import { schemaFirstRoutingDescriptionsSurface } from "./schema_first_routing_de
 // Phase 3: Batch 2 — Interactive surfaces
 import { composableGraphExportSurface } from "./composable_graph_export.js";
 import { intentSignatureMatchingSurface } from "./intent_signature_matching.js";
+import { sdkGeneratedExamplesSurface } from "./sdk_generated_examples_and_quickstarts.js";
 
 import type { SurfaceRegistration } from "../types.js";
 
@@ -49,6 +50,7 @@ export {
   oauthDiscoverySurface,
   robotsTxtSurface,
   schemaFirstRoutingDescriptionsSurface,
+  sdkGeneratedExamplesSurface,
   sitemapXmlSurface,
 };
 
@@ -73,4 +75,5 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   // Batch 2 — Interactive surfaces
   composableGraphExportSurface,
   intentSignatureMatchingSurface,
+  sdkGeneratedExamplesSurface,
 ];
