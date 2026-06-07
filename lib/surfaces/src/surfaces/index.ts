@@ -25,6 +25,9 @@ import { machineReadableRecoveryGuidanceSurface } from "./machine_readable_recov
 import { machineReadableReputationSurface } from "./machine_readable_reputation_surface.js";
 import { schemaFirstRoutingDescriptionsSurface } from "./schema_first_routing_descriptions.js";
 
+// Phase 3: Batch 2 — Interactive surfaces
+import { intentSignatureMatchingSurface } from "./intent_signature_matching.js";
+
 import type { SurfaceRegistration } from "../types.js";
 
 export {
@@ -35,6 +38,7 @@ export {
   behavioralProfileRiskPostureSurface,
   discoveryMetadataCardsSurface,
   humanHomepageSurface,
+  intentSignatureMatchingSurface,
   linkHeadersSurface,
   llmsTxtSurface,
   machineReadableRecoveryGuidanceSurface,
@@ -64,4 +68,6 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   schemaFirstRoutingDescriptionsSurface,
   machineReadableRecoveryGuidanceSurface,
   machineReadableReputationSurface,
+  // Batch 2 — Interactive surfaces
+  intentSignatureMatchingSurface,
 ];
