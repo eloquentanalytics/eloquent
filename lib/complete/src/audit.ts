@@ -27,7 +27,6 @@ export interface AuditEvent {
   event_type: AuditEventType;
   job_id: string | null;
   actor_specialist_id: string | null;
-  claim_epoch: number | null;
   correlation_id: string | null;
   payload: Record<string, unknown>;
 }
@@ -52,20 +51,19 @@ export interface Queryable {
  * loses both or neither.
  *
  * Column order on the INSERT mirrors the order in the audit_events DDL
- * (event_type, job_id, actor_specialist_id, claim_epoch, correlation_id,
- * payload). The test mock keys off this order to extract event_type
- * from values[0] and payload from values[5].
+ * (event_type, job_id, actor_specialist_id, correlation_id, payload).
+ * The test mock keys off this order to extract event_type from
+ * values[0] and payload from values[4].
  */
 export async function emitAudit(q: Queryable, event: AuditEvent): Promise<void> {
   await q.query(
     `INSERT INTO audit_events
-       (event_type, job_id, actor_specialist_id, claim_epoch, correlation_id, payload)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
+       (event_type, job_id, actor_specialist_id, correlation_id, payload)
+     VALUES ($1, $2, $3, $4, $5)`,
     [
       event.event_type,
       event.job_id,
       event.actor_specialist_id,
-      event.claim_epoch,
       event.correlation_id,
       event.payload,
     ],

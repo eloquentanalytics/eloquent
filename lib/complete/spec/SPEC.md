@@ -251,7 +251,6 @@ system never reads it on a hot path.
 | `event_type`             | `text`        | NOT NULL — one of the vocabulary in §10.1                                              |
 | `job_id`                 | `uuid`        | nullable — references `jobs(id)` for job-scoped events                                 |
 | `actor_specialist_id`    | `uuid`        | nullable — the principal that triggered the event (NULL for sweeper-driven events)     |
-| `claim_epoch`            | `bigint`      | nullable — the fencing token at the time of the event, for claim-related events        |
 | `correlation_id`         | `text`        | nullable — request correlation ID from `x-request-id` or generated                     |
 | `payload`                | `jsonb`       | NOT NULL — event-specific structured payload (vocabulary in §10.1)                     |
 | `created_at`             | `timestamptz` | NOT NULL, default `<now>`                                                              |

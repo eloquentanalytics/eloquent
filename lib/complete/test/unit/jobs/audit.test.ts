@@ -72,7 +72,10 @@ function eventTypeOf(audit: CapturedQuery): string {
 }
 
 function payloadOf(audit: CapturedQuery): Record<string, unknown> {
-  return audit.values[5] as Record<string, unknown>;
+  // Per src/audit.ts post-task-42 cleanup, the INSERT has 5 params:
+  // ($1 event_type, $2 job_id, $3 actor_specialist_id, $4 correlation_id, $5 payload).
+  // payload jsonb is values[4].
+  return audit.values[4] as Record<string, unknown>;
 }
 
 describe("§10 audit emits — postJob", () => {
@@ -97,6 +100,9 @@ describe("§10 audit emits — postJob", () => {
     expect(env.commitIdx, "COMMIT missing").toBeGreaterThan(env.beginIdx);
     expect(env.auditInserts.length).toBe(1);
     expect(eventTypeOf(env.auditInserts[0])).toBe("job.submitted");
+    // Canary: the audit_events INSERT must not reference the dropped
+    // claim_epoch column (task-42 greenfield cleanup).
+    expect(env.auditInserts[0].text).not.toMatch(/claim_epoch/i);
   });
 
   it("emits job.replayed when an idempotency key hits an existing row", async () => {
