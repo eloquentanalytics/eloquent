@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** declaration-only (no mount)
 
@@ -51,7 +51,6 @@ POST request to /api/invoke with JSON body containing tool and args fields
 | impl | `src/surfaces/tool_execution_service.ts` |
 | test | `test/surfaces/poll-service.test.ts` |
 | task | project:eloquent port task 66 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/tool_execution_service.ts` |
 
 ## Host notes
 
