@@ -138,6 +138,24 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
   const app = new OpenAPIHono();
   const rootLogger = opts?.logger ?? deps.logger;
 
+  // §5.1 unauthenticated health probe. Used by docker-compose health
+  // checks and the deploy verification step.
+  app.get("/health", async (c) => {
+    let db: "ok" | "error" = "error";
+    try {
+      await deps.pool.query("SELECT 1");
+      db = "ok";
+    } catch {
+      db = "error";
+    }
+    return c.json({
+      status: "ok",
+      service: "complete",
+      db,
+      timestamp: new Date().toISOString(),
+    }, 200);
+  });
+
   // Correlation ID
   app.use("/v1/*", async (c, next) => {
     const correlationId =
