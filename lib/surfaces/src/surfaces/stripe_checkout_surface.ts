@@ -1,19 +1,30 @@
 /**
  * stripe_checkout_surface
  *
+ * Thin dispatcher. When the principal is authenticated, the surface forwards
+ * the JSON request body to the host's `create_checkout_session` tool and
+ * renders the handler's result verbatim as `200 application/json`. The library
+ * does NOT validate `amount_cents`, call Stripe, or create a session — those
+ * responsibilities live on the host handler (the lib/account adapter merges
+ * `specialistId` from `ctx.principal.id` before invoking the underlying Stripe
+ * session creation). The surface only declares the routing contract, the
+ * OpenAPI shape, and the auth precondition.
+ *
+ * Authentication remains a surface-level concern: the surface short-circuits
+ * with `401 {"error":"Authentication required"}` BEFORE dispatching when the
+ * principal is anonymous, because the account-side adapter relies on a
+ * non-anonymous principal to identify the caller.
+ *
+ * Body validation (range checks on `amount_cents`, etc.) belongs to the
+ * handler — the surface dispatches whatever JSON arrived so the handler can
+ * choose its error shape and status code.
+ *
  * Standards implemented:
  *   - Stripe Checkout Sessions API
  *     https://stripe.com/docs/api/checkout/sessions
  *
  * Artifacts:
- *   POST /api/checkout  — Create a Stripe Checkout session for credit purchase
- *
- * Requires an authenticated principal (kind !== "anonymous"). Returns the
- * hosted Stripe URL so the caller can redirect the user to complete payment.
- * The surface itself is stateless — it does not create a Stripe session;
- * implementations are expected to handle the Stripe API call in a backend
- * handler or override. Here the surface declares the contract and wires the
- * auth guard so agents know they must be logged in before calling.
+ *   POST /api/checkout  — dispatch to create_checkout_session; host owns Stripe
  */
 
 import type { SurfaceRegistration } from "../types.js";
@@ -79,23 +90,21 @@ export const stripeCheckoutSurface: SurfaceRegistration = {
       },
     },
   },
+  tools: ["create_checkout_session"],
   mount(router) {
     router.post("/api/checkout", async (ctx) => {
       if (ctx.principal.kind === "anonymous") {
         return ctx.json({ error: "Authentication required" }, 401);
       }
-
-      const body = await ctx.jsonBody<{ amount_cents?: number }>();
-      const amountCents = Math.floor(body.amount_cents ?? 0);
-
-      if (!amountCents || !Number.isInteger(body.amount_cents) || amountCents < 100 || amountCents > 100000) {
-        return ctx.json({ error: "amount_cents must be between 100 and 100000" }, 400);
-      }
-
-      // Implementations should override this handler via the backend to call
-      // Stripe and return { url }. This stub returns a placeholder to satisfy
-      // the contract in environments where Stripe is not configured.
-      return ctx.json({ url: null }, 501);
+      const body = await ctx.jsonBody<Record<string, unknown>>().catch(() => ({}));
+      const { result } = await ctx.dispatch({
+        tool: "create_checkout_session",
+        args: body,
+        surface_id: "stripe_checkout_surface",
+        principal: ctx.principal,
+        request_id: ctx.get<string>("requestId") ?? "",
+      });
+      return ctx.json(result);
     });
   },
 };
