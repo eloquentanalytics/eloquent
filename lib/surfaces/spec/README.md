@@ -30,7 +30,7 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `oauth_discovery` | shipped | builtin | — | [oauth_discovery.md](./oauth_discovery.md) |
 | `robots_txt` | shipped | builtin | — | [robots_txt.md](./robots_txt.md) |
 | `schema_first_routing_descriptions` | shipped | routing | 51 | [schema_first_routing_descriptions.md](./schema_first_routing_descriptions.md) |
-| `sdk_generated_examples_and_quickstarts` | pending | routing | 58 | [sdk_generated_examples_and_quickstarts.md](./sdk_generated_examples_and_quickstarts.md) |
+| `sdk_generated_examples_and_quickstarts` | shipped | routing | 58 | [sdk_generated_examples_and_quickstarts.md](./sdk_generated_examples_and_quickstarts.md) |
 | `site_tool_invocation` | shipped | site | — | [site_tool_invocation.md](./site_tool_invocation.md) |
 | `sitemap_xml` | shipped | builtin | — | [sitemap_xml.md](./sitemap_xml.md) |
 | `siwe_wallet_auth_surface` | pending | account-federated | 75 | [siwe_wallet_auth_surface.md](./siwe_wallet_auth_surface.md) |
@@ -45,4 +45,4 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `x402_deposit_surface` | pending | account-federated | 74 | [x402_deposit_surface.md](./x402_deposit_surface.md) |
 | `zero_context_invocation` | pending | routing | 68 | [zero_context_invocation.md](./zero_context_invocation.md) |
 
-Total: 38 surfaces (19 shipped, 19 pending).
+Total: 38 surfaces (20 shipped, 18 pending).

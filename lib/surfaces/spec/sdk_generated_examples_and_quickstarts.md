@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -47,7 +47,6 @@ GET request to /api/examples or /api/examples/:language
 | impl | `src/surfaces/sdk_generated_examples_and_quickstarts.ts` |
 | test | `test/surfaces/sdk-generated-examples.test.ts` |
 | task | project:eloquent port task 58 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/sdk_generated_examples_and_quickstarts.ts` |
 
 ## Host notes
 
