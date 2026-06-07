@@ -134,9 +134,4 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   toolExecutionServiceSurface,
   userHomeMirrorSkillsSurface,
   zeroContextInvocationSurface,
-  // Batch 4 — Payment layer
-  billingBalanceSurface,
-  siweWalletAuthSurface,
-  stripeCheckoutSurface,
-  x402DepositSurface,
 ];
