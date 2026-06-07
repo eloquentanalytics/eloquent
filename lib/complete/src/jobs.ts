@@ -95,7 +95,6 @@ export async function postJob(
           event_type: "job.replayed",
           job_id: row.id,
           actor_specialist_id: args.callerSpecialistId,
-          claim_epoch: null,
           correlation_id: args.correlationId ?? null,
           payload: {
             request_hash: requestHash,
@@ -127,7 +126,6 @@ export async function postJob(
       event_type: "job.submitted",
       job_id: row.id,
       actor_specialist_id: args.callerSpecialistId,
-      claim_epoch: null,
       correlation_id: args.correlationId ?? null,
       payload: {
         request_hash: requestHash,
@@ -211,7 +209,6 @@ export async function fetchNext(
         event_type: "job.started",
         job_id: row.id,
         actor_specialist_id: args.specialistId,
-        claim_epoch: null,
         correlation_id: args.correlationId ?? null,
         payload: {
           worker_specialist_id: args.specialistId,
@@ -258,7 +255,6 @@ export async function heartbeatClaim(
         event_type: "job.heartbeat",
         job_id: row.id,
         actor_specialist_id: args.specialistId,
-        claim_epoch: null,
         correlation_id: args.correlationId ?? null,
         payload: {
           worker_specialist_id: args.specialistId,
@@ -308,7 +304,6 @@ export async function deliverJob(
           event_type: "job.delivered",
           job_id: row.id,
           actor_specialist_id: args.specialistId,
-          claim_epoch: null,
           correlation_id: args.correlationId ?? null,
           payload: {
             worker_specialist_id: args.specialistId,
@@ -341,7 +336,6 @@ export async function deliverJob(
         event_type: "job.failed",
         job_id: row.id,
         actor_specialist_id: args.specialistId,
-        claim_epoch: null,
         correlation_id: args.correlationId ?? null,
         payload: {
           worker_specialist_id: args.specialistId,
@@ -386,7 +380,6 @@ export async function releaseClaim(
         event_type: "job.released",
         job_id: row.id,
         actor_specialist_id: args.specialistId,
-        claim_epoch: null,
         correlation_id: args.correlationId ?? null,
         payload: {
           worker_specialist_id: args.specialistId,
@@ -435,7 +428,6 @@ export async function cancelJob(
         event_type: "job.cancelled",
         job_id: row.id,
         actor_specialist_id: args.requesterSpecialistId,
-        claim_epoch: null,
         correlation_id: args.correlationId ?? null,
         payload: { prior_status: prior.status },
       });
@@ -479,7 +471,6 @@ export async function sweepStale(
         event_type: "job.abandoned",
         job_id: row.id,
         actor_specialist_id: row.specialist_id,
-        claim_epoch: null,
         correlation_id: ctx?.correlationId ?? null,
         payload: {
           lease_overran: true,
@@ -502,7 +493,6 @@ export async function sweepStale(
         event_type: "job.expired",
         job_id: row.id,
         actor_specialist_id: null,
-        claim_epoch: null,
         correlation_id: ctx?.correlationId ?? null,
         payload: { deadline_at: row.deadline_at },
       });
