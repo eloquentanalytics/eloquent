@@ -27,7 +27,9 @@ registerSurface({
   },
   mount(app: Hono) {
     // Apply to mutation endpoints that should be idempotent
-    const idempotentPaths = ["/api/poll", "/api/checkout", "/api/deposit", "/api/feedback"];
+    // /api/checkout and /api/deposit moved to the account service
+    // (account.eloquentanalytics.com); polls only owns /api/poll and /api/feedback here.
+    const idempotentPaths = ["/api/poll", "/api/feedback"];
 
     app.use("*", async (c, next) => {
       const path = c.req.path;

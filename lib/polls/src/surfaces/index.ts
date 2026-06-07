@@ -50,6 +50,7 @@ import "./zero_context_invocation.js";
 import "./webmcp_surface.js";
 import "./web_bot_auth_surface.js";
 
-// Phase 4: Payment & Identity (surfaces moved to account service: x402_deposit,
-// siwe_wallet_auth, billing_balance, free_trial_credits, prepaid_api_key, oauth_discovery)
-import "./stripe_checkout_surface.js";
+// Phase 4: Payment & Identity — all billing/wallet surfaces moved to the account
+// service (account.eloquentanalytics.com): stripe_checkout, x402_deposit,
+// siwe_wallet_auth, billing_balance, free_trial_credits, prepaid_api_key,
+// oauth_discovery. polls no longer mounts customer-facing billing endpoints.
