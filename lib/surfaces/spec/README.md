@@ -39,10 +39,10 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `streaming_status_partial_progress` | pending | service-bound | 76 | [streaming_status_partial_progress.md](./streaming_status_partial_progress.md) |
 | `stripe_checkout_surface` | pending | account-federated | 73 | [stripe_checkout_surface.md](./stripe_checkout_surface.md) |
 | `tool_execution_service` | shipped | routing | 66 | [tool_execution_service.md](./tool_execution_service.md) |
-| `user_home_mirror_skills` | pending | service-light | 70 | [user_home_mirror_skills.md](./user_home_mirror_skills.md) |
+| `user_home_mirror_skills` | shipped | service-light | 70 | [user_home_mirror_skills.md](./user_home_mirror_skills.md) |
 | `web_bot_auth_surface` | shipped | routing | 61 | [web_bot_auth_surface.md](./web_bot_auth_surface.md) |
 | `webmcp_surface` | shipped | routing | 62 | [webmcp_surface.md](./webmcp_surface.md) |
 | `x402_deposit_surface` | pending | account-federated | 74 | [x402_deposit_surface.md](./x402_deposit_surface.md) |
 | `zero_context_invocation` | shipped | routing | 68 | [zero_context_invocation.md](./zero_context_invocation.md) |
 
-Total: 38 surfaces (31 shipped, 7 pending).
+Total: 38 surfaces (32 shipped, 6 pending).

@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** service-light
 - **registration:** active (mount)
 
@@ -83,7 +83,6 @@ GET paths matching nested skill layouts under .cursor/.claude/.codex/.agents, or
 | impl | `src/surfaces/user_home_mirror_skills.ts` |
 | test | `test/surfaces/user-home-mirror-skills.test.ts` |
 | task | project:eloquent port task 70 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/user_home_mirror_skills.ts` |
 
 ## Host notes
 
