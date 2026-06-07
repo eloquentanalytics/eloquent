@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { Pool } from "pg";
 import {
-  claimNextJob,
+  fetchNext,
   heartbeatClaim,
   deliverJob,
   releaseClaim,
@@ -13,12 +13,18 @@ import {
 import { errorEnvelope } from "./server.js";
 
 /**
- * §5.4–§5.7 of lib/complete/spec/SPEC.md — worker-pull HTTP surface.
+ * §5.4–§5.7 of lib/complete/spec/SPEC.md — worker-pull HTTP surface
+ * AFTER the 1:1 collapse (task 42).
  *
- * Workers (kind='worker' specialists, gated at the auth middleware in
- * src/server.ts) call these routes to claim, heartbeat, deliver, and
- * voluntarily release jobs. The fencing token (claim_epoch) returned
- * by /v1/jobs/claim must be echoed on every subsequent operation.
+ *   POST /v1/jobs/next                   — replaces /v1/jobs/claim; no body
+ *   POST /v1/jobs/{id}/heartbeat         — no body
+ *   POST /v1/jobs/{id}/result            — { result } | { error }
+ *   POST /v1/jobs/{id}/release           — { reason }
+ *
+ * The worker specialist is taken from c.get("callerSpecialistId") (set by
+ * the auth middleware in src/server.ts) — it is never carried in the
+ * request body. There is no fencing token; the row's bound specialist is
+ * the only writer.
  */
 export interface WorkerRouteDeps {
   pool: Pool;
@@ -34,22 +40,16 @@ const ErrorEnvelopeSchema = z.object({
   }),
 });
 
-const ClaimRequestSchema = z.object({
-  claim_specialist_id: z.string().uuid(),
-});
+// /v1/jobs/next takes no body — the specialist is taken from auth ctx.
+// We declare an empty passthrough schema so Hono accepts requests with
+// no body or an empty `{}` body equally.
+const EmptyBodySchema = z.object({}).passthrough();
 
-const ClaimResponseSchema = z.object({
+const FetchResponseSchema = z.object({
   id: z.string(),
-  /** §7.2 fencing token. Workers MUST echo on heartbeat / result / release. */
-  claim_epoch: z.number().int().nonnegative(),
   claim_expires_at: z.string(),
   request: z.record(z.string(), z.unknown()),
   deadline_at: z.string(),
-});
-
-const HeartbeatBodySchema = z.object({
-  claim_specialist_id: z.string().uuid(),
-  claim_epoch: z.number().int().nonnegative(),
 });
 
 const HeartbeatResponseSchema = z.object({
@@ -58,40 +58,41 @@ const HeartbeatResponseSchema = z.object({
 
 const DeliverBodySchema = z.union([
   z.object({
-    claim_specialist_id: z.string().uuid(),
-    claim_epoch: z.number().int().nonnegative(),
     result: z.record(z.string(), z.unknown()),
   }),
   z.object({
-    claim_specialist_id: z.string().uuid(),
-    claim_epoch: z.number().int().nonnegative(),
     error: z.record(z.string(), z.unknown()),
   }),
 ]);
 
 const ReleaseBodySchema = z.object({
-  claim_specialist_id: z.string().uuid(),
-  claim_epoch: z.number().int().nonnegative(),
   reason: z.string().min(1),
 });
 
-const claimRoute = createRoute({
+function readSpecialist(c: unknown): string | null {
+  const ctx = c as { get(k: string): unknown };
+  const id = ctx.get("callerSpecialistId");
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+const fetchRoute = createRoute({
   method: "post",
-  path: "/v1/jobs/claim",
+  path: "/v1/jobs/next",
   request: {
     body: {
-      content: { "application/json": { schema: ClaimRequestSchema } },
+      content: { "application/json": { schema: EmptyBodySchema } },
+      required: false,
     },
   },
   responses: {
     200: {
-      content: { "application/json": { schema: ClaimResponseSchema } },
-      description: "Claimed the next pending job (§5.4)",
+      content: { "application/json": { schema: FetchResponseSchema } },
+      description: "Fetched the next pending job bound to this specialist (§5.4)",
     },
-    204: { description: "Queue empty — no pending job available" },
-    400: {
+    204: { description: "Queue empty — no pending job available for this specialist" },
+    401: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
-      description: "Bad request",
+      description: "No worker specialist resolved for this request",
     },
   },
 });
@@ -101,20 +102,23 @@ const heartbeatRoute = createRoute({
   path: "/v1/jobs/{id}/heartbeat",
   request: {
     params: z.object({ id: z.string().uuid() }),
-    body: { content: { "application/json": { schema: HeartbeatBodySchema } } },
+    body: {
+      content: { "application/json": { schema: EmptyBodySchema } },
+      required: false,
+    },
   },
   responses: {
     200: {
       content: { "application/json": { schema: HeartbeatResponseSchema } },
       description: "Lease extended (§5.5)",
     },
-    400: {
+    401: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
-      description: "Bad request",
+      description: "No worker specialist resolved for this request",
     },
     409: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
-      description: "Stale fencing token; the claim is no longer this worker's",
+      description: "Row not bound to this specialist, or already terminal",
     },
   },
 });
@@ -140,9 +144,13 @@ const resultRoute = createRoute({
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
       description: "Bad request — body must have exactly one of `result` or `error`",
     },
+    401: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "No worker specialist resolved for this request",
+    },
     409: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
-      description: "Stale fencing token; the claim is no longer this worker's",
+      description: "Row not bound to this specialist, or already terminal",
     },
   },
 });
@@ -162,15 +170,19 @@ const releaseRoute = createRoute({
   responses: {
     200: {
       content: { "application/json": { schema: ReleaseResponseSchema } },
-      description: "Claim released; row is back to 'pending' (§5.7)",
+      description: "Lease released; row is back to 'pending' (specialist_id sticky, §5.7)",
     },
     400: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
       description: "Bad request",
     },
+    401: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "No worker specialist resolved for this request",
+    },
     409: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
-      description: "Stale fencing token; the claim is no longer this worker's",
+      description: "Row not bound to this specialist, or already terminal",
     },
   },
 });
@@ -179,13 +191,22 @@ export function registerWorkerRoutes(
   app: OpenAPIHono,
   deps: WorkerRouteDeps,
 ): void {
-  app.openapi(claimRoute, async (c) => {
-    const body = c.req.valid("json");
+  app.openapi(fetchRoute, async (c) => {
     const correlationId =
       (c.req.header("x-request-id") as string | undefined) ?? null;
+    const specialistId = readSpecialist(c);
+    if (!specialistId) {
+      return c.json(
+        errorEnvelope(
+          "No worker specialist resolved for this key",
+          "authentication_error",
+        ),
+        401,
+      );
+    }
 
-    const job = await claimNextJob(deps.pool, {
-      claimSpecialistId: body.claim_specialist_id,
+    const job = await fetchNext(deps.pool, {
+      specialistId,
       claimWindowMs: deps.claimWindowMs,
       correlationId,
     });
@@ -194,7 +215,6 @@ export function registerWorkerRoutes(
     return c.json(
       {
         id: job.id,
-        claim_epoch: job.claim_epoch,
         claim_expires_at: job.claim_expires_at!.toISOString(),
         request: job.request_json as unknown as Record<string, unknown>,
         deadline_at: job.deadline_at.toISOString(),
@@ -205,21 +225,29 @@ export function registerWorkerRoutes(
 
   app.openapi(heartbeatRoute, async (c) => {
     const { id } = c.req.valid("param");
-    const body = c.req.valid("json");
     const correlationId =
       (c.req.header("x-request-id") as string | undefined) ?? null;
+    const specialistId = readSpecialist(c);
+    if (!specialistId) {
+      return c.json(
+        errorEnvelope(
+          "No worker specialist resolved for this key",
+          "authentication_error",
+        ),
+        401,
+      );
+    }
 
     const row = await heartbeatClaim(deps.pool, {
       jobId: id,
-      claimSpecialistId: body.claim_specialist_id,
-      claimEpoch: body.claim_epoch,
+      specialistId,
       claimWindowMs: deps.claimWindowMs,
       correlationId,
     });
     if (!row) {
       return c.json(
         errorEnvelope(
-          "Claim no longer held by this specialist + epoch",
+          "Row not bound to this specialist, or already terminal",
           "conflict",
         ),
         409,
@@ -236,20 +264,28 @@ export function registerWorkerRoutes(
     const body = c.req.valid("json");
     const correlationId =
       (c.req.header("x-request-id") as string | undefined) ?? null;
+    const specialistId = readSpecialist(c);
+    if (!specialistId) {
+      return c.json(
+        errorEnvelope(
+          "No worker specialist resolved for this key",
+          "authentication_error",
+        ),
+        401,
+      );
+    }
 
     const row =
       "result" in body
         ? await deliverJob(deps.pool, {
             jobId: id,
-            claimSpecialistId: body.claim_specialist_id,
-            claimEpoch: body.claim_epoch,
+            specialistId,
             result: body.result as never,
             correlationId,
           })
         : await deliverJob(deps.pool, {
             jobId: id,
-            claimSpecialistId: body.claim_specialist_id,
-            claimEpoch: body.claim_epoch,
+            specialistId,
             error: body.error,
             correlationId,
           });
@@ -257,7 +293,7 @@ export function registerWorkerRoutes(
     if (!row) {
       return c.json(
         errorEnvelope(
-          "Claim no longer held by this specialist + epoch",
+          "Row not bound to this specialist, or already terminal",
           "conflict",
         ),
         409,
@@ -271,18 +307,27 @@ export function registerWorkerRoutes(
     const body = c.req.valid("json");
     const correlationId =
       (c.req.header("x-request-id") as string | undefined) ?? null;
+    const specialistId = readSpecialist(c);
+    if (!specialistId) {
+      return c.json(
+        errorEnvelope(
+          "No worker specialist resolved for this key",
+          "authentication_error",
+        ),
+        401,
+      );
+    }
 
     const row = await releaseClaim(deps.pool, {
       jobId: id,
-      claimSpecialistId: body.claim_specialist_id,
-      claimEpoch: body.claim_epoch,
+      specialistId,
       reason: body.reason,
       correlationId,
     });
     if (!row) {
       return c.json(
         errorEnvelope(
-          "Claim no longer held by this specialist + epoch",
+          "Row not bound to this specialist, or already terminal",
           "conflict",
         ),
         409,
@@ -301,7 +346,13 @@ export interface ClientJobRouteDeps {
   jobDeadlineMs: number;
 }
 
-const SubmitBodySchema = z.object({}).passthrough();
+// §5.3.2 — POST /v1/jobs requires `specialist_id` (uuid) in the body.
+// Other fields pass through as the OpenAI chat-completions body.
+const SubmitBodySchema = z
+  .object({
+    specialist_id: z.string().uuid(),
+  })
+  .passthrough();
 
 const PendingEnvelopeSchema = z.object({
   id: z.string(),
@@ -423,7 +474,9 @@ export function registerClientJobRoutes(
 ): void {
   // §5.3 async submit.
   app.openapi(submitRoute, async (c) => {
-    const body = c.req.valid("json") as Record<string, unknown>;
+    const body = c.req.valid("json") as Record<string, unknown> & {
+      specialist_id: string;
+    };
     const correlationId =
       (c.req.header("x-request-id") as string | undefined) ?? null;
     const idempotencyKey = c.req.header("idempotency-key") ?? null;
@@ -444,6 +497,7 @@ export function registerClientJobRoutes(
     try {
       const row = await postJob(deps.pool, {
         callerSpecialistId,
+        specialistId: body.specialist_id,
         idempotencyKey,
         request: body as never,
         deadlineMs: deps.jobDeadlineMs,
@@ -513,8 +567,8 @@ export function registerClientJobRoutes(
     if (row.status === "expired") {
       return c.json(errorEnvelope("Job exceeded its deadline", "timeout"), 504);
     }
-    // pending | claimed | cancelled → not terminal-or-deliverable for the
-    // caller; report the current status without leaking the body.
+    // pending | in_progress | cancelled → not terminal-or-deliverable for
+    // the caller; report the current status without leaking the body.
     return c.json({ status: row.status }, 409);
   });
 
