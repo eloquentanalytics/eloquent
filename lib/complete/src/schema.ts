@@ -68,13 +68,36 @@ export async function ensureSchema(pool: Pool): Promise<void> {
   await pool.query(
     `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS specialist_id uuid`,
   );
+  // The backfill references `claim_specialist_id`, which is dropped
+  // below. After the first successful run that column no longer exists,
+  // and on re-boot (or on any fresh install) referencing it raises
+  // `column "claim_specialist_id" does not exist`. Guard with an
+  // information_schema check so the UPDATE only runs while the legacy
+  // column is still around.
   await pool.query(`
-    UPDATE jobs SET specialist_id = COALESCE(specialist_id, claim_specialist_id, caller_specialist_id)
-     WHERE specialist_id IS NULL
+    DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+         WHERE table_name = 'jobs' AND column_name = 'claim_specialist_id'
+      ) THEN
+        EXECUTE 'UPDATE jobs SET specialist_id = COALESCE(specialist_id, claim_specialist_id, caller_specialist_id) WHERE specialist_id IS NULL';
+      END IF;
+    END
+    $$
   `);
+  // Belt-and-suspenders for the post-migration / fresh-install path
+  // where the legacy column never existed and the row was inserted with
+  // specialist_id = NULL somehow (shouldn't happen — the route
+  // requires specialist_id in the body — but a partial-migration row
+  // could leave a NULL behind). caller_specialist_id is NOT NULL so
+  // this is always safe.
+  await pool.query(
+    `UPDATE jobs SET specialist_id = caller_specialist_id WHERE specialist_id IS NULL`,
+  );
   // After backfill, enforce NOT NULL. Safe because the backfill above
-  // either populated the column or COALESCE fell through to
-  // caller_specialist_id (NOT NULL).
+  // either populated the column from claim_specialist_id or fell
+  // through to caller_specialist_id (NOT NULL).
   await pool.query(`ALTER TABLE jobs ALTER COLUMN specialist_id SET NOT NULL`);
 
   // Drop the obsolete fencing columns. These ALTERs are no-ops on
