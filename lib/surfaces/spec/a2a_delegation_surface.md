@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -51,7 +51,6 @@ GET request to /.well-known/agent.json or POST to /api/a2a/tasks/send
 | impl | `src/surfaces/a2a_delegation_surface.ts` |
 | test | `test/surfaces/a2a-delegation-surface.test.ts` |
 | task | project:eloquent port task 63 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/a2a_delegation_surface.ts` |
 
 ## Host notes
 

@@ -7,7 +7,7 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | pattern_id | status | tier | task | spec |
 | --- | --- | --- | --- | --- |
 | `a2a_agent_card` | shipped | builtin | — | [a2a_agent_card.md](./a2a_agent_card.md) |
-| `a2a_delegation_surface` | pending | routing | 63 | [a2a_delegation_surface.md](./a2a_delegation_surface.md) |
+| `a2a_delegation_surface` | shipped | routing | 63 | [a2a_delegation_surface.md](./a2a_delegation_surface.md) |
 | `agent_homepage` | shipped | builtin | — | [agent_homepage.md](./agent_homepage.md) |
 | `agent_skills_index_surface` | shipped | routing | 55 | [agent_skills_index_surface.md](./agent_skills_index_surface.md) |
 | `api_catalog` | shipped | builtin | — | [api_catalog.md](./api_catalog.md) |
@@ -45,4 +45,4 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `x402_deposit_surface` | pending | account-federated | 74 | [x402_deposit_surface.md](./x402_deposit_surface.md) |
 | `zero_context_invocation` | pending | routing | 68 | [zero_context_invocation.md](./zero_context_invocation.md) |
 
-Total: 38 surfaces (24 shipped, 14 pending).
+Total: 38 surfaces (25 shipped, 13 pending).
