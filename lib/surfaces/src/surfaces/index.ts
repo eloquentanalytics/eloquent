@@ -26,6 +26,7 @@ import { machineReadableReputationSurface } from "./machine_readable_reputation_
 import { schemaFirstRoutingDescriptionsSurface } from "./schema_first_routing_descriptions.js";
 
 // Phase 3: Batch 2 — Interactive surfaces
+import { composableGraphExportSurface } from "./composable_graph_export.js";
 import { intentSignatureMatchingSurface } from "./intent_signature_matching.js";
 
 import type { SurfaceRegistration } from "../types.js";
@@ -36,6 +37,7 @@ export {
   agentSkillsIndexSurface,
   apiCatalogSurface,
   behavioralProfileRiskPostureSurface,
+  composableGraphExportSurface,
   discoveryMetadataCardsSurface,
   humanHomepageSurface,
   intentSignatureMatchingSurface,
@@ -69,5 +71,6 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   machineReadableRecoveryGuidanceSurface,
   machineReadableReputationSurface,
   // Batch 2 — Interactive surfaces
+  composableGraphExportSurface,
   intentSignatureMatchingSurface,
 ];
