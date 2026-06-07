@@ -31,6 +31,9 @@ import { intentSignatureMatchingSurface } from "./intent_signature_matching.js";
 import { sdkGeneratedExamplesSurface } from "./sdk_generated_examples_and_quickstarts.js";
 import { speculativeExecutionDryRunSurface } from "./speculative_execution_dry_run.js";
 
+// Phase 4: Batch 3 — Browser/middleware surfaces
+import { markdownNegotiationSurface } from "./markdown_negotiation_surface.js";
+
 import type { SurfaceRegistration } from "../types.js";
 
 export {
@@ -47,6 +50,7 @@ export {
   llmsTxtSurface,
   machineReadableRecoveryGuidanceSurface,
   machineReadableReputationSurface,
+  markdownNegotiationSurface,
   mcpServerCardSurface,
   oauthDiscoverySurface,
   robotsTxtSurface,
@@ -79,4 +83,6 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   intentSignatureMatchingSurface,
   sdkGeneratedExamplesSurface,
   speculativeExecutionDryRunSurface,
+  // Batch 3 — Browser/middleware surfaces
+  markdownNegotiationSurface,
 ];
