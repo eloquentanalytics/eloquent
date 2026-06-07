@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** declaration-only (no mount)
 
@@ -46,7 +46,6 @@ POST /api/invoke without Authorization header
 | impl | `src/surfaces/free_unauthenticated_invocation.ts` |
 | test | `test/surfaces/free-unauthenticated-quick-poll.test.ts` |
 | task | project:eloquent port task 67 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/free_unauthenticated_invocation.ts` |
 
 ## Host notes
 
