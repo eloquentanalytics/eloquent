@@ -5,8 +5,17 @@
  * @standard_refs x402
  *
  * Tests for the x402_deposit_surface.
- * Ported from eloquentpoll's x402-deposit-surface.test.ts.
- * Uses the manual registration pattern (registerSurface + mountAll).
+ *
+ * The surface is now a thin dispatcher: it forwards the request body to the
+ * `create_credit_grant` tool (with `x_payment_header` merged in) and returns
+ * the handler's result verbatim. There is no client-side amount validation
+ * and no 402 generation in the library — those responsibilities live on the
+ * host's `create_credit_grant` handler.
+ *
+ * Because every test in this file explicitly registers x402DepositSurface,
+ * every backend used here must expose a `create_credit_grant` handler — the
+ * registry's fail-fast check in mountAll requires it.
+ *
  * /api/openapi.json is wired directly on the Hono app via collectOpenApiPaths()
  * because eloquentsurfaces does not ship an OpenAPI-serving surface; the
  * endpoint is provided by the host application in real deployments.
@@ -18,20 +27,36 @@ import { honoAdapter } from "../../src/adapters/hono.js";
 import { collectOpenApiPaths, mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
 import { defaultSink } from "../../src/telemetry.js";
-import { createReferenceBackend } from "../../src/reference/backend.js";
 import { edgeErrorHandler } from "../../src/reference/errors.js";
 import { x402DepositSurface } from "../../src/surfaces/x402_deposit_surface.js";
-import type { Principal } from "../../src/types.js";
+import type { Backend, Principal, RequestContext, ToolCall } from "../../src/types.js";
 
-function makeApp() {
+type StubFn = (call: ToolCall, ctx: RequestContext) => unknown | Promise<unknown>;
+
+function makeApp(stub: StubFn = () => ({ ok: true })) {
   resetSurfaces();
   for (const surface of builtinSurfaces) registerSurface(surface);
   registerSurface(x402DepositSurface);
 
+  const calls: ToolCall[] = [];
+  const backend: Backend = {
+    handlers: {
+      create_credit_grant: async (call, ctx) => {
+        calls.push(call);
+        return stub(call, ctx);
+      },
+    },
+    descriptors: {
+      create_credit_grant: {
+        name: "create_credit_grant",
+        description: "Test stub for create_credit_grant.",
+        inputSchema: { type: "object" },
+      },
+    },
+  };
+
   const app = new Hono();
   app.onError((err) => edgeErrorHandler(err));
-
-  const backend = createReferenceBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: { serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" },
@@ -49,12 +74,12 @@ function makeApp() {
     });
   });
 
-  return app;
+  return { app, calls };
 }
 
 describe("x402_deposit_surface", () => {
   it("is registered with correct metadata", async () => {
-    const app = makeApp();
+    const { app } = makeApp();
     const res = await app.request("/api/surfaces");
     expect(res.status).toBe(200);
     const surfaces = await res.json();
@@ -66,7 +91,7 @@ describe("x402_deposit_surface", () => {
   });
 
   it("contributes /api/deposit to OpenAPI spec", async () => {
-    const app = makeApp();
+    const { app } = makeApp();
     const res = await app.request("/api/openapi.json");
     expect(res.status).toBe(200);
     const spec = await res.json();
@@ -75,13 +100,59 @@ describe("x402_deposit_surface", () => {
     expect(spec.paths["/api/deposit"].post.tags).toContain("Payment");
   });
 
-  it("POST /api/deposit returns 400 without body", async () => {
-    const app = makeApp();
+  it("dispatches create_credit_grant with x_payment_header=null when no X-Payment header", async () => {
+    const { app, calls } = makeApp((_call) => ({ deposit_id: "dep_no_header" }));
     const res = await app.request("/api/deposit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ amount_usd: 5 }),
     });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ deposit_id: "dep_no_header" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].tool).toBe("create_credit_grant");
+    const args = calls[0].args as Record<string, unknown>;
+    expect(args.amount_usd).toBe(5);
+    expect(args.x_payment_header).toBeNull();
+  });
+
+  it("dispatches create_credit_grant with x_payment_header set from X-Payment header", async () => {
+    const { app, calls } = makeApp(() => ({ ok: true }));
+    const res = await app.request("/api/deposit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Payment": "foo" },
+      body: JSON.stringify({ amount_usd: 5 }),
+    });
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    const args = calls[0].args as Record<string, unknown>;
+    expect(args.amount_usd).toBe(5);
+    expect(args.x_payment_header).toBe("foo");
+  });
+
+  it("dispatches with empty body — no client-side amount validation", async () => {
+    const { app, calls } = makeApp(() => ({ accepted: true }));
+    const res = await app.request("/api/deposit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "",
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ accepted: true });
+    expect(calls).toHaveLength(1);
+    const args = calls[0].args as Record<string, unknown>;
+    expect(args.x_payment_header).toBeNull();
+  });
+
+  it("returns the handler's result verbatim", async () => {
+    const payload = { deposit_id: "dep_123", amount_cents: 500 };
+    const { app } = makeApp(() => payload);
+    const res = await app.request("/api/deposit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount_usd: 5 }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(payload);
   });
 });
