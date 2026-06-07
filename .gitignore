@@ -26,5 +26,8 @@
 # When a scope is active, every other lib/* service is ignored so you
 # cannot accidentally commit across service boundaries.
 # >>> SCOPE:BEGIN >>>
-# (no scope active — all services writable)
+# Active scope: surfaces (generated — edit via scripts/scope.sh)
+/lib/account/
+/lib/complete/
+/lib/polls/
 # <<< SCOPE:END <<<

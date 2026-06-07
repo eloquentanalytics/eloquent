@@ -2,7 +2,7 @@
 
 Status: draft / design
 Audience: whoever implements the moderation gate in `eloquentsurfaces`
-Companion: `dev/SPEC.md` (the module spec this slots into — section names below in
+Companion: `SPEC.md` (the module spec this slots into — section names below in
 `code_font` refer to that document, e.g. `dispatch`, `telemetry`, `error_handling`)
 
 > Search tag: **`SURFACE-MODERATION-EDGE-GATE`** — grep this string to find this
@@ -19,7 +19,7 @@ backend tool is invoked.** It is a gate, not a surface and not a tool: it sits o
 the one seam in the spine where the normalized content already exists (so it can
 be classified and logged) but no work has happened yet (so it can still block).
 
-In the spine from `dev/SPEC.md`:
+In the spine from `SPEC.md`:
 
 ```
 inbound request -> [surface: match + normalize] -> tool_call -> [MODERATION GATE] -> backend handler -> response
@@ -47,7 +47,7 @@ build this, not extract it.
 
 - Not a surface. It registers no path matcher, emits no `surface_activation`
   event of its own, and is not in `builtinSurfaces`. It is a gate on the
-  execution seam (see `two_layers_paradigm` in `dev/SPEC.md`): one classifier
+  execution seam (see `two_layers_paradigm` in `SPEC.md`): one classifier
   call shared by every tool-routing surface, not one middleware per surface.
 - Not a tool / `Backend` handler. It does not answer a `ToolCall`; it inspects
   one in flight and decides whether the real handler may run.
@@ -142,7 +142,7 @@ where the classifier itself failed and the configured `failureMode` is
 ## where_it_runs — dispatch integration
 
 The gate is a library-owned step inside `ctx.dispatch(call)`, inserted into the
-sequence from `dispatch` in `dev/SPEC.md`:
+sequence from `dispatch` in `SPEC.md`:
 
 1. **Resolve.** `backend.handlers[call.tool]` — unchanged.
 2. **Record intent.** Stamp `call.tool` into request scope — unchanged. *After
@@ -167,7 +167,7 @@ spec, so the gate inherits them rather than re-establishing them:
   with its tool name and moderation labels. We never silently drop a request we
   refused — blocking is itself a recorded, searchable event.
 - Error mapping happens **inside the traced wrapper's `catch`** (see
-  `tracing_mechanism` in `dev/SPEC.md`), so `ModerationError` sets `status` (451)
+  `tracing_mechanism` in `SPEC.md`), so `ModerationError` sets `status` (451)
   and `outcome` (`rejected`) *before* the `finally` emits. If the gate threw and
   mapping lived at the app edge, the event would emit with the pre-error default
   status and the block would not be attributable. This is why the gate must throw
@@ -183,7 +183,7 @@ default is moderate-everything-that-dispatches.
 The classifier needs text. `call.args` is `unknown` to the library, so the gate
 cannot guess which fields are user content. Resolution: the **`ToolDescriptor`
 declares its moderatable fields** (co-located with the handler on
-`Backend.descriptors`, per `backend` in `dev/SPEC.md`), and the gate reads only
+`Backend.descriptors`, per `backend` in `SPEC.md`), and the gate reads only
 those:
 
 ```ts
@@ -214,11 +214,11 @@ existing `request_id` so a moderated request is joinable across the whole trace:
    re-running the classifier.
 2. **Activation event.** The telemetry layer reads the result back when it emits
    (same mechanism as the `tool` field today — surfaces never write the event
-   directly; see `telemetry` in `dev/SPEC.md`). New fields on
+   directly; see `telemetry` in `SPEC.md`). New fields on
    `SurfaceActivationEvent`:
 
 ```ts
-// additions to SurfaceActivationEvent (see telemetry in dev/SPEC.md)
+// additions to SurfaceActivationEvent (see telemetry in SPEC.md)
 moderated: boolean;                 // gate ran (verdict allow|block; false on skip)
 moderation_verdict?: ModerationVerdict;
 moderation_flagged?: ModerationCategory[];  // categories over threshold ([] on allow)
@@ -242,7 +242,7 @@ re-running anything.
 ## error_handling
 
 One new entry in the typed error taxonomy (see `error_handling` and
-`public_api_sketch` in `dev/SPEC.md`). It is a **client/4xx, `rejected`** error,
+`public_api_sketch` in `SPEC.md`). It is a **client/4xx, `rejected`** error,
 because the content — not the server — is the reason for refusal:
 
 ```ts
@@ -274,7 +274,7 @@ handled.
 ## configuration
 
 Moderation is configured through `SurfacesConfig` (see `public_api_sketch` in
-`dev/SPEC.md`), so turning it on, tuning thresholds, and choosing failure
+`SPEC.md`), so turning it on, tuning thresholds, and choosing failure
 behavior is data, not code:
 
 ```ts
@@ -363,7 +363,7 @@ constraints, not suggestions:
 
 ## package_layout (additions)
 
-Slots into the layout in `dev/SPEC.md` without disturbing the dep-free-core
+Slots into the layout in `SPEC.md` without disturbing the dep-free-core
 invariant — the classifier runtime is a dependency of the moderation module, and
 the core re-exports only the types and the gate interface:
 
