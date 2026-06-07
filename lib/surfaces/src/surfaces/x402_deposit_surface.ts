@@ -3,7 +3,7 @@
  *
  * Thin dispatcher. The surface forwards the request body — merged with the
  * `X-Payment` header value as `x_payment_header` — to the host's
- * `create_credit_grant` tool and renders the handler's result. The library
+ * `process_x402_deposit` tool and renders the handler's result. The library
  * does NOT validate `amount_usd`, generate the 402 challenge, verify the
  * X-Payment proof, or enforce idempotency; those responsibilities live on the
  * host handler so the on-chain integration (network, asset, payee, verifier,
@@ -32,7 +32,7 @@
  *     https://www.circle.com/usdc
  *
  * Artifacts:
- *   POST /api/deposit  — dispatch to create_credit_grant; host owns the 402 handshake
+ *   POST /api/deposit  — dispatch to process_x402_deposit; host owns the 402 handshake
  */
 
 import type { SurfaceRegistration } from "../types.js";
@@ -127,13 +127,13 @@ export const x402DepositSurface: SurfaceRegistration = {
       },
     },
   },
-  tools: ["create_credit_grant"],
+  tools: ["process_x402_deposit"],
   mount(router) {
     router.post("/api/deposit", async (ctx) => {
       const body = await ctx.jsonBody<Record<string, unknown>>().catch(() => ({}));
       const xPayment = ctx.header("X-Payment");
       const { result } = await ctx.dispatch({
-        tool: "create_credit_grant",
+        tool: "process_x402_deposit",
         args: { ...body, x_payment_header: xPayment ?? null },
         surface_id: "x402_deposit_surface",
         principal: ctx.principal,
