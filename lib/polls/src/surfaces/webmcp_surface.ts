@@ -105,7 +105,8 @@ registerSurface({
     },
     annotations: { readOnlyHint: true },
     execute: async function(input, client) {
-      var response = await fetch('${config.APP_BASE_URL}/api/balance', {
+      // Balance is federated to the account service (account.eloquentanalytics.com).
+      var response = await fetch('https://account.eloquentanalytics.com/api/balance', {
         method: 'GET',
         credentials: 'include'
       });

@@ -23,8 +23,8 @@ curl -s -X POST "$BASE_URL/api/poll" \\
     "confidence_threshold": 0.85
   }' | jq .
 
-# Check balance
-curl -s "$BASE_URL/api/balance" \\
+# Check balance (federated to the account service)
+curl -s "https://account.eloquentanalytics.com/api/balance" \\
   -H "Authorization: Bearer $API_KEY" | jq .
 `,
   },

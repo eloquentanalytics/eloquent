@@ -115,9 +115,11 @@
       this.innerHTML = '<div class="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin mr-2"></div> Redirecting...';
 
       try {
-        var res = await fetch("/api/checkout", {
+        // /api/checkout is served by the account service, not this host.
+        var res = await fetch("https://account.eloquentanalytics.com/api/checkout", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          credentials: "include",
           body: JSON.stringify({ amount_cents: amountCents }),
         });
         var data = await res.json();

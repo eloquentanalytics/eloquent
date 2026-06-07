@@ -22,12 +22,13 @@ const ERROR_CATALOG: Record<string, ProblemDetail> = {
     type: "https://eloquentpoll.com/errors/insufficient-balance",
     title: "Insufficient Balance",
     status: 402,
-    detail: "Your account balance is too low to run this poll. Add funds to continue.",
+    detail: "Your account balance is too low to run this poll. Add funds to continue via the account service.",
     recovery: {
       actions: [
-        { type: "add_funds_stripe", description: "Add funds via Stripe checkout", endpoint: "/api/checkout", method: "POST" },
-        { type: "add_funds_crypto", description: "Deposit USDC via x402 protocol", endpoint: "/api/deposit", method: "POST" },
-        { type: "check_balance", description: "Check current balance", endpoint: "/api/balance", method: "GET" },
+        // Billing endpoints are federated to the account service.
+        { type: "add_funds_stripe", description: "Add funds via Stripe checkout", endpoint: "https://account.eloquentanalytics.com/api/checkout", method: "POST" },
+        { type: "add_funds_crypto", description: "Deposit USDC via x402 protocol", endpoint: "https://account.eloquentanalytics.com/api/deposit", method: "POST" },
+        { type: "check_balance", description: "Check current balance", endpoint: "https://account.eloquentanalytics.com/api/balance", method: "GET" },
       ],
     },
   },
@@ -40,7 +41,8 @@ const ERROR_CATALOG: Record<string, ProblemDetail> = {
       actions: [
         { type: "create_api_key", description: "Create an API key via the dashboard", endpoint: "/api/keys", method: "POST" },
         { type: "login", description: "Log in via Auth0", endpoint: "/api/auth/login", method: "GET" },
-        { type: "wallet_login", description: "Sign in with Ethereum wallet", endpoint: "/api/wallet/challenge", method: "GET" },
+        // SIWE wallet sign-in is federated to the account service.
+        { type: "wallet_login", description: "Sign in with Ethereum wallet", endpoint: "https://account.eloquentanalytics.com/api/wallet/challenge", method: "GET" },
       ],
     },
   },

@@ -586,9 +586,7 @@ const spec = {
   tags: [
     { name: "Polls", description: "Create and run polls" },
     { name: "Results", description: "Retrieve poll results" },
-    { name: "Billing", description: "Balance, checkout, and x402 deposits" },
     { name: "Keys", description: "API key management" },
-    { name: "Wallet", description: "Wallet authentication via SIWE and key management" },
     { name: "Auth", description: "Authentication via Auth0" },
     { name: "MCP", description: "Model Context Protocol integration" },
     { name: "System", description: "Health and diagnostics" },
@@ -599,7 +597,9 @@ const spec = {
     { name: "Invocation", description: "Quick-poll, dry-run, cost estimates" },
     { name: "Surfaces", description: "Registry catalog" },
     { name: "Models", description: "LiteLLM proxy registry variants (GET /api/models, ~1h cache)" },
-    { name: "Payment", description: "Payment methods: Stripe checkout, x402 deposits, SIWE wallet auth, balance queries" },
+    // Billing, checkout, deposits, balance queries, and SIWE wallet auth are
+    // federated to the account service (account.eloquentanalytics.com) and not
+    // mounted on this host; the Billing/Wallet/Payment tags moved with them.
   ],
 };
 

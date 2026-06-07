@@ -70,7 +70,8 @@
           Early termination means most polls only spend a fraction of your
           <code class="text-xs bg-slate-700 px-1.5 py-0.5 rounded font-mono">max_cost_usd</code> cap.
           A typical poll costs $0.01&ndash;0.50. You can check your balance at any time via
-          <code class="text-xs bg-slate-700 px-1.5 py-0.5 rounded font-mono">GET /api/balance</code>.
+          <code class="text-xs bg-slate-700 px-1.5 py-0.5 rounded font-mono">GET account.eloquentanalytics.com/api/balance</code>
+          on the account service.
         </p>
 
         <h3 class="text-sm font-bold uppercase tracking-wider text-slate-400 mb-5">Ways to deposit</h3>
@@ -82,7 +83,7 @@
               </div>
               <h4 class="font-bold text-white text-sm">Stripe Checkout</h4>
             </div>
-            <p class="text-slate-400 text-xs leading-relaxed mb-2">Credit card via <code class="text-xs bg-slate-700 px-1 py-0.5 rounded font-mono">POST /api/checkout</code>. Requires an authenticated session. $1&ndash;$1,000 per deposit.</p>
+            <p class="text-slate-400 text-xs leading-relaxed mb-2">Credit card via <code class="text-xs bg-slate-700 px-1 py-0.5 rounded font-mono">POST account.eloquentanalytics.com/api/checkout</code>. Requires an authenticated session. $1&ndash;$1,000 per deposit.</p>
             <p class="text-slate-500 text-xs">Best for: human-initiated top-ups</p>
           </div>
 
@@ -93,7 +94,7 @@
               </div>
               <h4 class="font-bold text-white text-sm">x402 USDC Deposit</h4>
             </div>
-            <p class="text-slate-400 text-xs leading-relaxed mb-2">On-chain USDC via <code class="text-xs bg-slate-700 px-1 py-0.5 rounded font-mono">POST /api/deposit</code> with x402 protocol. No session needed &mdash; pay and get an API key in one step.</p>
+            <p class="text-slate-400 text-xs leading-relaxed mb-2">On-chain USDC via <code class="text-xs bg-slate-700 px-1 py-0.5 rounded font-mono">POST account.eloquentanalytics.com/api/deposit</code> with x402 protocol. No session needed &mdash; pay and get an API key in one step.</p>
             <p class="text-slate-500 text-xs">Best for: autonomous operation with wallet access</p>
           </div>
 

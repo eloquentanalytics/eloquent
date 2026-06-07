@@ -58,18 +58,6 @@ registerSurface({
             },
           },
           {
-            path: "/api/balance",
-            method: "GET",
-            operation_id: "getBalance",
-            "x-agent-hints": {
-              when_to_use: "Check remaining balance before running a poll",
-              cost_estimate: "free",
-              latency_estimate: "<500ms",
-              requires_auth: true,
-              idempotent: true,
-            },
-          },
-          {
             path: "/api/mcp",
             method: "POST",
             operation_id: "mcpEndpoint",
@@ -79,6 +67,22 @@ registerSurface({
               latency_estimate: "same as REST poll endpoint",
               requires_auth: true,
               idempotent: false,
+            },
+          },
+          {
+            // Federated to the account service — billing/balance/checkout/deposit
+            // and SIWE wallet auth live at account.eloquentanalytics.com, not on
+            // this host. Agents needing balance/funds use that origin directly.
+            path: "https://account.eloquentanalytics.com/api/balance",
+            method: "GET",
+            operation_id: "getBalance",
+            "x-federated-host": "account.eloquentanalytics.com",
+            "x-agent-hints": {
+              when_to_use: "Check remaining balance before running a poll. Served by the account service, not this host.",
+              cost_estimate: "free",
+              latency_estimate: "<500ms",
+              requires_auth: true,
+              idempotent: true,
             },
           },
         ],

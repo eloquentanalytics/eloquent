@@ -181,16 +181,6 @@ function getOpenAPISpec() {
           responses: { "200": { description: "List of recent results" } },
         },
       },
-      "/api/balance": {
-        get: {
-          operationId: "getBalance",
-          summary: "Get account balance",
-          description: "Returns remaining balance and usage.",
-          tags: ["Billing"],
-          security: [{ bearerAuth: [] }],
-          responses: { "200": { description: "Balance info" } },
-        },
-      },
       "/api/mcp": {
         post: {
           operationId: "mcpEndpoint",

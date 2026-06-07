@@ -66,7 +66,7 @@ Include \`"surface": "user_home_mirror_skills"\` in the body if you track proven
 
 ## Before spending balance
 
-\`GET ${base}/api/balance\` — avoid starting expensive polls with insufficient credits.
+\`GET https://account.eloquentanalytics.com/api/balance\` — avoid starting expensive polls with insufficient credits. Balance, deposits, and wallet auth are served by the account service, not this host.
 
 ## Discovery on this host
 

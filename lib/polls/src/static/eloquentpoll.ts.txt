@@ -4,7 +4,7 @@
  * Server-only (reads the API key from the environment / repo-root .env.local).
  * Covers the endpoints the workbench needs:
  *   - getHealth()  GET  /api/health           (no auth, reachability)
- *   - getBalance() GET  /api/balance          (auth, free)
+ *   - getBalance() GET  account.eloquentanalytics.com/api/balance (auth, free; federated)
  *   - estimate()   GET  /api/poll/estimate     (auth, free, no LLM calls)
  *   - poll()       POST /api/poll             (auth, COSTS MONEY)
  *   - getResult()  GET  /api/results/:id       (no auth)
@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const BASE_URL = process.env.ELOQUENT_API_BASE ?? "https://www.eloquentpolls.com";
+const ACCOUNT_BASE_URL = process.env.ELOQUENT_ACCOUNT_BASE ?? "https://account.eloquentanalytics.com";
 
 export interface Health {
   status: string;
@@ -97,10 +98,10 @@ class EloquentPollError extends Error {
 
 async function request<T>(
   pathname: string,
-  init: RequestInit & { auth?: boolean } = {},
+  init: RequestInit & { auth?: boolean; baseUrl?: string } = {},
   timeoutMs = 8000,
 ): Promise<T> {
-  const { auth = true, headers, ...rest } = init;
+  const { auth = true, headers, baseUrl = BASE_URL, ...rest } = init;
   const finalHeaders = new Headers(headers);
   if (auth) {
     const key = resolveApiKey();
@@ -111,7 +112,7 @@ async function request<T>(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${BASE_URL}${pathname}`, {
+    const res = await fetch(`${baseUrl}${pathname}`, {
       ...rest,
       headers: finalHeaders,
       signal: controller.signal,
@@ -134,8 +135,9 @@ export function getHealth(): Promise<Health> {
   return request<Health>("/api/health", { auth: false });
 }
 
+/** Balance is served by the federated account service, not the polls host. */
 export function getBalance(): Promise<Balance> {
-  return request<Balance>("/api/balance");
+  return request<Balance>("/api/balance", { baseUrl: ACCOUNT_BASE_URL });
 }
 
 export function estimate(req: PollRequest): Promise<Estimate> {
