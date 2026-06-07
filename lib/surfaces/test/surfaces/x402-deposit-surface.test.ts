@@ -7,13 +7,13 @@
  * Tests for the x402_deposit_surface.
  *
  * The surface is now a thin dispatcher: it forwards the request body to the
- * `create_credit_grant` tool (with `x_payment_header` merged in) and returns
+ * `process_x402_deposit` tool (with `x_payment_header` merged in) and returns
  * the handler's result verbatim. There is no client-side amount validation
  * and no 402 generation in the library — those responsibilities live on the
- * host's `create_credit_grant` handler.
+ * host's `process_x402_deposit` handler.
  *
  * Because every test in this file explicitly registers x402DepositSurface,
- * every backend used here must expose a `create_credit_grant` handler — the
+ * every backend used here must expose a `process_x402_deposit` handler — the
  * registry's fail-fast check in mountAll requires it.
  *
  * /api/openapi.json is wired directly on the Hono app via collectOpenApiPaths()
@@ -41,15 +41,15 @@ function makeApp(stub: StubFn = () => ({ ok: true })) {
   const calls: ToolCall[] = [];
   const backend: Backend = {
     handlers: {
-      create_credit_grant: async (call, ctx) => {
+      process_x402_deposit: async (call, ctx) => {
         calls.push(call);
         return stub(call, ctx);
       },
     },
     descriptors: {
-      create_credit_grant: {
-        name: "create_credit_grant",
-        description: "Test stub for create_credit_grant.",
+      process_x402_deposit: {
+        name: "process_x402_deposit",
+        description: "Test stub for process_x402_deposit.",
         inputSchema: { type: "object" },
       },
     },
@@ -100,7 +100,7 @@ describe("x402_deposit_surface", () => {
     expect(spec.paths["/api/deposit"].post.tags).toContain("Payment");
   });
 
-  it("dispatches create_credit_grant with x_payment_header=null when no X-Payment header", async () => {
+  it("dispatches process_x402_deposit with x_payment_header=null when no X-Payment header", async () => {
     const { app, calls } = makeApp((_call) => ({ deposit_id: "dep_no_header" }));
     const res = await app.request("/api/deposit", {
       method: "POST",
@@ -110,13 +110,13 @@ describe("x402_deposit_surface", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ deposit_id: "dep_no_header" });
     expect(calls).toHaveLength(1);
-    expect(calls[0].tool).toBe("create_credit_grant");
+    expect(calls[0].tool).toBe("process_x402_deposit");
     const args = calls[0].args as Record<string, unknown>;
     expect(args.amount_usd).toBe(5);
     expect(args.x_payment_header).toBeNull();
   });
 
-  it("dispatches create_credit_grant with x_payment_header set from X-Payment header", async () => {
+  it("dispatches process_x402_deposit with x_payment_header set from X-Payment header", async () => {
     const { app, calls } = makeApp(() => ({ ok: true }));
     const res = await app.request("/api/deposit", {
       method: "POST",
