@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** declaration-only (no mount)
 
@@ -46,7 +46,6 @@ POST request to /api/invoke with shorthand body (tool + args, or bare question+o
 | impl | `src/surfaces/zero_context_invocation.ts` |
 | test | `test/surfaces/zero-context-invocation.test.ts` |
 | task | project:eloquent port task 68 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/zero_context_invocation.ts` |
 
 ## Host notes
 

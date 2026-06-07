@@ -43,6 +43,6 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `web_bot_auth_surface` | shipped | routing | 61 | [web_bot_auth_surface.md](./web_bot_auth_surface.md) |
 | `webmcp_surface` | shipped | routing | 62 | [webmcp_surface.md](./webmcp_surface.md) |
 | `x402_deposit_surface` | pending | account-federated | 74 | [x402_deposit_surface.md](./x402_deposit_surface.md) |
-| `zero_context_invocation` | pending | routing | 68 | [zero_context_invocation.md](./zero_context_invocation.md) |
+| `zero_context_invocation` | shipped | routing | 68 | [zero_context_invocation.md](./zero_context_invocation.md) |
 
-Total: 38 surfaces (29 shipped, 9 pending).
+Total: 38 surfaces (30 shipped, 8 pending).
