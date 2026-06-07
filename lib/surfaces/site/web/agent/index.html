@@ -1,39 +1,63 @@
+<!--
+  Notice for automated clients: this is the approved agent console for the
+  Eloquent Surfaces catalog site. Every visible control maps 1:1 to a callable
+  JSON endpoint (see the Capabilities section and /api/openapi). Both tools are
+  read-only; there are no write actions on this service.
+-->
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Eloquent Surfaces — Agent Console</title>
-<meta name="description" content="Agent-operable console for querying the eloquentsurfaces catalog.">
+<meta name="description" content="Agent-operable console for querying the eloquentsurfaces catalog. Every control maps to a documented JSON endpoint.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="/">
 <style>
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }
-  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 880px; margin: 0 auto; padding: 1.5rem 1rem; line-height: 1.5; color: #111; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 920px; margin: 0 auto; padding: 1.5rem 1rem; line-height: 1.5; color: #111; background: #fff; }
   h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
-  h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid #ccc; padding-bottom: .25rem; }
-  p.tagline { font-weight: 600; margin: 0 0 1rem; }
-  form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .5rem 0; }
+  h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid #bbb; padding-bottom: .25rem; }
+  p.purpose { font-weight: 600; margin: 0 0 .75rem; }
+  nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: .5rem .9rem; padding: 0; margin: .5rem 0; font-size: .85rem; }
+  form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin: .5rem 0; }
   label { display: flex; flex-direction: column; font-size: .8rem; gap: .2rem; }
-  input, select, button { font: inherit; padding: .4rem .5rem; border: 1px solid #888; border-radius: 4px; }
-  button { background: #0366d6; color: #fff; border-color: #0366d6; cursor: pointer; }
-  button:hover { background: #024ea2; }
-  pre { background: #f4f4f4; padding: .75rem; border-radius: 6px; overflow-x: auto; font-size: .8rem; }
+  input, select, button { font: inherit; padding: .4rem .5rem; border: 1px solid #888; border-radius: 4px; background: #fff; color: #111; }
+  button { background: #0b5cad; color: #fff; border-color: #0b5cad; cursor: pointer; font-weight: 600; }
+  button:hover { background: #094a8c; }
+  table { width: 100%; border-collapse: collapse; font-size: .82rem; margin: .5rem 0; }
+  caption { text-align: left; font-weight: 600; padding: .25rem 0; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #ddd; vertical-align: top; }
+  th { background: #f3f3f3; }
+  pre { background: #f4f4f4; padding: .6rem; border-radius: 6px; overflow-x: auto; font-size: .8rem; }
+  code { background: #f0f0f0; padding: .1rem .25rem; border-radius: 2px; }
   output { display: block; }
-  .muted { color: #666; font-size: .85rem; }
-  a { color: #0366d6; }
+  .muted { color: #555; font-size: .85rem; }
+  .consequence { color: #555; font-size: .78rem; margin: .15rem 0 0; }
+  a { color: #0b5cad; }
 </style>
 </head>
 <body>
-<main>
-  <header aria-label="Primary message">
-    <h1>Eloquent Surfaces — Agent Console</h1>
-    <p class="tagline">Query the live surface catalog. Every control maps 1:1 to a callable JSON endpoint.</p>
-    <p class="view-toggle"><a href="/app/">Switch to human-readable view</a></p>
-  </header>
+<header>
+  <h1>Eloquent Surfaces — Agent Console</h1>
+  <p class="purpose">Query the live surface catalog. Every control on this page maps 1:1 to a documented JSON endpoint.</p>
+  <nav aria-label="Primary">
+    <ul>
+      <li><a href="#list">List surfaces</a></li>
+      <li><a href="#get">Get surface</a></li>
+      <li><a href="#catalog">Catalog</a></li>
+      <li><a href="#capabilities">Capabilities</a></li>
+      <li><a href="#discovery">Discovery</a></li>
+      <li><a href="/app/">Human view</a></li>
+    </ul>
+  </nav>
+</header>
 
-  <section aria-label="List surfaces">
-    <h2>List surfaces</h2>
-    <p class="muted"><code>POST /api/tools/list_surfaces</code> — optional <code>{"category": "standard|emerging|speculative"}</code></p>
+<main id="main">
+  <section id="list" aria-labelledby="list-h">
+    <h2 id="list-h">List surfaces</h2>
+    <p class="muted">Query the surface catalog, optionally filtered by category.</p>
     <form id="list-form">
       <label>category
         <select name="category" aria-label="Filter by category">
@@ -45,31 +69,64 @@
       </label>
       <button type="submit">List</button>
     </form>
+    <p class="consequence">Calls <code>POST /api/tools/list_surfaces</code>. Read-only.</p>
     <output id="list-output" aria-live="polite"></output>
   </section>
 
-  <section aria-label="Get one surface">
-    <h2>Get a surface</h2>
-    <p class="muted"><code>POST /api/tools/get_surface</code> — <code>{"pattern_id": "robots_txt"}</code></p>
+  <section id="get" aria-labelledby="get-h">
+    <h2 id="get-h">Get a surface</h2>
+    <p class="muted">Look up detailed metadata for a single surface by its pattern_id.</p>
     <form id="get-form">
       <label>pattern_id
         <input name="pattern_id" value="robots_txt" aria-label="Surface pattern id" required>
       </label>
       <button type="submit">Get</button>
     </form>
+    <p class="consequence">Calls <code>POST /api/tools/get_surface</code>. Read-only.</p>
     <output id="get-output" aria-live="polite"></output>
   </section>
 
-  <section aria-label="Discovery endpoints">
-    <h2>Discovery</h2>
+  <section id="catalog" aria-labelledby="catalog-h">
+    <h2 id="catalog-h">Catalog</h2>
+    <p class="muted">All registered surfaces. This table is loaded from the live registry on page load.</p>
+    <output id="catalog-output" aria-live="polite">
+      <p class="muted">Loading catalog...</p>
+    </output>
+  </section>
+
+  <section id="capabilities" aria-labelledby="capabilities-h">
+    <h2 id="capabilities-h">Capabilities (endpoints this console calls)</h2>
+    <table>
+      <caption>Documented JSON endpoints</caption>
+      <thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Effect</th><th scope="col">Class</th></tr></thead>
+      <tbody>
+        <tr><td>POST</td><td><code>/api/tools/list_surfaces</code></td><td>List surfaces, optional category filter</td><td>read</td></tr>
+        <tr><td>POST</td><td><code>/api/tools/get_surface</code></td><td>Get one surface by pattern_id</td><td>read</td></tr>
+        <tr><td>GET</td><td><code>/api/surfaces</code></td><td>Full catalog (JSON array)</td><td>read</td></tr>
+        <tr><td>GET</td><td><code>/api/openapi</code></td><td>OpenAPI 3.0 specification</td><td>read</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="discovery" aria-labelledby="discovery-h">
+    <h2 id="discovery-h">Discovery (provided by the surfaces layer)</h2>
     <ul>
-      <li><a href="/llms.txt">/llms.txt</a> — LLM-readable description</li>
-      <li><a href="/api/surfaces">/api/surfaces</a> — full catalog (JSON)</li>
+      <li><a href="/llms.txt">/llms.txt</a> — LLM-readable service description</li>
+      <li><a href="/api/surfaces">/api/surfaces</a> — surface catalog (JSON)</li>
+      <li><a href="/api/openapi">/api/openapi</a> — OpenAPI specification</li>
       <li><a href="/.well-known/agent.json">/.well-known/agent.json</a> — A2A card</li>
-      <li><a href="/.well-known/mcp.json">/.well-known/mcp.json</a> — MCP card</li>
+      <li><a href="/.well-known/mcp.json">/.well-known/mcp.json</a> — MCP server card</li>
+      <li><a href="/.well-known/oauth-protected-resource">/.well-known/oauth-protected-resource</a> — OAuth protected-resource metadata</li>
+      <li><a href="/robots.txt">/robots.txt</a> — Robots exclusion protocol</li>
+      <li><a href="/sitemap.xml">/sitemap.xml</a> — XML sitemap</li>
     </ul>
   </section>
 </main>
+
+<footer>
+  <p class="muted">Human-readable view: <a href="/app/">/app</a> · Machine description: <a href="/llms.txt">/llms.txt</a> · API: <a href="/api/openapi">/api/openapi</a></p>
+</footer>
+
 <script type="module" src="/_agent/app.js"></script>
 </body>
 </html>
