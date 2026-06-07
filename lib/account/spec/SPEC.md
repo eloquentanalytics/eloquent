@@ -1467,6 +1467,10 @@ takes a single object of arguments and returns a value (typed per tool).
 | `revoke_api_key`           | `{keyId, specialistId?}`                                                                                | `boolean` (true iff a row was revoked)                   |
 | `ensure_stripe_customer`   | `{specialistId, email}`                                                                                 | `stripeCustomerId: string`                               |
 | `create_checkout_session`  | `{specialistId, amount_cents}` (specialistId filled by adapter from `ctx.principal.id` when dispatched by `stripe_checkout_surface`)            | `{url: string, session_id: string}`                      |
+| `wallet_challenge`         | `{address: string}`                                                                                     | `{message, nonce}` or `{status: 400, body}` envelope on invalid address |
+| `wallet_verify`            | `{message: string, signature: string}`                                                                  | `{address, user_id, is_new_user, api_key?}` or 400/401 envelope         |
+| `wallet_revoke_key`        | `{message: string, signature: string, key_id: string}`                                                  | `{revoked: true, key_id}` or 400/401/404 envelope                       |
+| `wallet_rotate_key`        | `{message: string, signature: string}`                                                                  | `{revoked_count, api_key, key_id, key_prefix, warning}` or 400/401/404 envelope |
 | `get_balance`              | `{specialistId}` (filled by adapter from `ctx.principal.id` when dispatched by `billing_balance_surface`) | `{balanceCents, usageCents, heldCents}`                  |
 | `record_usage_event`       | `{specialistId, costMills, identifier, metadata?}`                                                      | `{recorded: boolean, eventId?, reason?, cap?}`           |
 | `create_credit_grant`      | `{specialistId, amountCents, idempotencyKey, category?, source?, expiresAt?}`                           | `{granted: boolean, grantId: string}`                    |
@@ -1850,13 +1854,26 @@ explicitly inside `createAccountApp`, and the single `mountAll(...)` call
 in `createAccountApp` mounts them onto the Hono app **regardless of
 whether `deps.web` is configured**. The federated surfaces always serve
 their HTTP routes (e.g. `POST /api/deposit`, `GET /api/balance`, `POST
-/api/checkout`) so a headless JSON-only deployment that omits the web
-shells still exposes the payment endpoints. `billing_balance_surface`,
-`x402_deposit_surface`, and `stripe_checkout_surface` are all registered
-against the same `mountAll` invocation; the API bearer middleware (§5.1)
-is applied to `/api/balance`, `/api/deposit`, and `/api/checkout` so each
-surface's `resolvePrincipal` sees the stamped `specialistId` and the
+/api/checkout`, `GET /api/wallet/challenge`, `POST /api/wallet/verify`,
+`POST /api/wallet/revoke-key`, `POST /api/wallet/rotate-key`) so a
+headless JSON-only deployment that omits the web shells still exposes
+the payment + wallet auth endpoints. All four are registered against the
+same `mountAll` invocation; the API bearer middleware (§5.1) is applied
+to `/api/balance`, `/api/deposit`, and `/api/checkout` so each of those
+surfaces' `resolvePrincipal` sees the stamped `specialistId` and the
 adapter can merge it into the dispatched tool args.
+
+**Wallet endpoints are NOT bearer-authenticated.** `/api/wallet/*` paths
+are deliberately omitted from the bearer middleware list above — the
+SIWE signature on the body (verified by `wallet_verify`,
+`wallet_revoke_key`, and `wallet_rotate_key` via
+`verifySiweSignature`) is itself the auth, and `wallet_challenge` is
+public by design (an unauthenticated wallet has to be able to ask for a
+challenge before it can prove ownership). The handlers derive caller
+identity from the recovered signer address rather than from
+`ctx.principal`. If the bearer middleware were applied here it would
+reject every anonymous client and break the very flow the surface
+exists to support.
 
 `mountAccountWeb` (the helper for the homepage + distribution surfaces)
 only **registers** the web-facing builtin surfaces; it no longer calls
@@ -1919,12 +1936,14 @@ verify resolves to a `specialists` row keyed by the wallet address — the
 existing `create_wallet_specialist` semantics (§6.2) are reused to provision
 the row on first sign-in.
 
-The crypto primitives in this section ship in Phase B-prereq (this task);
-the **`wallet_challenge`** and **`wallet_verify`** tool handlers and the
-mount of the `siwe_wallet_auth_surface` federated surface land in a
-follow-up Phase B task. Until then, the helpers below are in-process
-exports of `lib/account/src/lib/siwe.ts`, callable by sibling services that
-already wire up their own routing.
+The crypto primitives (§15.2) and the four tool handlers + federated
+surface mount (§15.4) ship together: §15.2 lands in Phase B-prereq, §15.4
+in Phase B. End to end, a wallet-native client gets a challenge from
+`/api/wallet/challenge`, signs it locally, posts it back to
+`/api/wallet/verify` to provision (or find) the matching specialist row
+and receive an API key, and can later rotate or revoke that key via the
+two SIWE-gated endpoints — all without ever holding a bearer token
+beyond the API key it issued itself.
 
 ### 15.1 Flow
 
@@ -2022,21 +2041,64 @@ The collapsed `null` return mirrors the §5.2 hot-path lookup's "collapse
 to a single rejection outcome" rule — the verifier must not disclose
 *why* a particular sign-in failed, only that it did.
 
-### 15.4 Tool handlers (follow-up)
+### 15.4 Tool handlers
 
-The Phase-B follow-up task adds two ToolHandlers backed by the helpers in
-§15.2:
+Phase B adds four ToolHandlers backed by the helpers in §15.2. All four are
+dispatched by the `siwe_wallet_auth_surface` federated surface registered
+in `createAccountApp` (§13.5). Each handler may return either a plain
+success body (rendered as a 200 JSON response) or an HTTP envelope
+`{status, body, headers?}` that the surface uses to set precise non-200
+status codes for the SIWE-specific failure modes (400 malformed input,
+401 invalid signature, 404 missing wallet or key). The envelope contract
+mirrors `process_x402_deposit` (§6.6) and is detected by the surface via
+an explicit `{status, body, headers}` key allowlist.
 
-| Tool                 | Args                              | Returns                                              |
-|----------------------|-----------------------------------|------------------------------------------------------|
-| `wallet_challenge`   | `{address: string}`               | `{message: string, nonce: string}`                   |
-| `wallet_verify`      | `{message: string, signature: string}` | `{address: string, specialist: Specialist, is_new: boolean} | null` |
+| Tool                 | Args                                                    | Returns                                                                                                       |
+|----------------------|---------------------------------------------------------|---------------------------------------------------------------------------------------------------------------|
+| `wallet_challenge`   | `{address: string}`                                     | `{message, nonce}` on valid address; `{status: 400, body: {error}}` envelope when `normalizeAddress` rejects. |
+| `wallet_verify`      | `{message: string, signature: string}`                  | `{address, user_id, is_new_user, api_key?}` on success (the `api_key` field is present only when a new wallet specialist is provisioned); `{status: 400, body: {error}}` on missing fields; `{status: 401, body: {error}}` when `verifySiweSignature` returns null. |
+| `wallet_revoke_key`  | `{message: string, signature: string, key_id: string}`  | `{revoked: true, key_id}` on success; `{status: 400}` on missing fields; `{status: 401}` on bad signature; `{status: 404}` when the wallet has no specialist or `revokeApiKey` finds no matching active row. |
+| `wallet_rotate_key`  | `{message: string, signature: string}`                  | `{revoked_count, api_key, key_id, key_prefix, warning}` on success; `{status: 400}` on missing fields; `{status: 401}` on bad signature; `{status: 404}` when the wallet has no specialist. |
 
-`wallet_verify` resolves or provisions the matching `specialists` row via
-`create_wallet_specialist` (§6.2) and is mounted via the
-`siwe_wallet_auth_surface` federated surface (§13.5). Those bindings are
-intentionally out of scope for this task — only the crypto + nonce-store
-primitives ship here.
+`wallet_verify` resolves or provisions the matching `specialists` row by
+first calling `getSpecialistByWallet` (§9) on the lowercased recovered
+address; if no row exists it calls `createWalletSpecialist` (§6.2) to
+mint a new wallet-only specialist plus its first API key, and returns
+`is_new_user: true` with the freshly issued `api_key`. Returning wallets
+get `is_new_user: false` and **no `api_key`** in the response (the
+caller already has one from the first sign-in and can rotate it via
+`/api/wallet/rotate-key` if needed).
 
-The §8 dispatch table will gain two rows when the handlers land. They are
-omitted from §8 today to keep the table accurate to what is implemented.
+`wallet_revoke_key` revokes a single key scoped to the specialist
+resolved from the SIWE signature: `revokeApiKey(db, key_id,
+specialist.id)` is run, and a `false` return — meaning the key id either
+didn't exist or wasn't owned by the wallet — collapses to a 404. The
+scoping prevents one wallet from revoking another wallet's key by
+guessing a key id.
+
+`wallet_rotate_key` revokes every active key owned by the specialist,
+counts how many were revoked, then mints a fresh `"rotated via SIWE"`
+labelled key via `createApiKey`. It uses `listApiKeys` + per-row
+`revokeApiKey` (rather than `revokeAllApiKeys`) so each revocation emits
+its own `key.revoked` audit event with the recovered signer as actor.
+The returned `warning` field reminds the caller that the plaintext key
+will not be retrievable later.
+
+Surface mount (§13.5): `siwe_wallet_auth_surface` is registered next to
+the other three federated surfaces inside `createAccountApp`. The `/api/wallet/*`
+paths are deliberately omitted from the bearer middleware allowlist
+because the SIWE signature on each request body is the auth.
+
+The `Specialist`-shaped extras Phase B needs:
+
+- `getSpecialistByWallet(sql, address): Promise<Specialist | null>` —
+  already exported by `lib/account/src/lib/specialists.ts` (§9). Looks
+  up by lowercased `wallet_address`. The wallet handlers call this
+  before deciding whether to mint a new row or revoke/rotate existing
+  keys.
+
+Config thread-through: `createAccountApp` passes a `SiweOptions` bundle
+(derived from `appBaseUrl` + a default statement + chain id `1`) into
+`createAccountBackend`, which forwards it to every wallet handler. This
+keeps the SIWE config testable (override via `AppDeps`) without
+introducing a module-level config import.
