@@ -40,6 +40,7 @@ import { webmcpSurface } from "./webmcp_surface.js";
 
 // Phase 5: Batch 5 — Heavy surfaces (declaration-only or lightweight)
 import { staticAnonymousHtmlSurface } from "./static_anonymous_html.js";
+import { toolExecutionServiceSurface } from "./tool_execution_service.js";
 
 import type { SurfaceRegistration } from "../types.js";
 
@@ -68,6 +69,7 @@ export {
   sitemapXmlSurface,
   speculativeExecutionDryRunSurface,
   staticAnonymousHtmlSurface,
+  toolExecutionServiceSurface,
   webBotAuthSurface,
   webmcpSurface,
 };
@@ -103,4 +105,5 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   webmcpSurface,
   // Batch 5 — Heavy surfaces
   staticAnonymousHtmlSurface,
+  toolExecutionServiceSurface,
 ];
