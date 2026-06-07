@@ -19,7 +19,7 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `feedback_loop_endpoint` | pending | service-light | 69 | [feedback_loop_endpoint.md](./feedback_loop_endpoint.md) |
 | `free_unauthenticated_invocation` | pending | routing | 67 | [free_unauthenticated_invocation.md](./free_unauthenticated_invocation.md) |
 | `human_homepage` | shipped | builtin | — | [human_homepage.md](./human_homepage.md) |
-| `intent_signature_matching` | pending | routing | 56 | [intent_signature_matching.md](./intent_signature_matching.md) |
+| `intent_signature_matching` | shipped | routing | 56 | [intent_signature_matching.md](./intent_signature_matching.md) |
 | `link_headers` | shipped | builtin | — | [link_headers.md](./link_headers.md) |
 | `llms_txt` | shipped | builtin | — | [llms_txt.md](./llms_txt.md) |
 | `machine_readable_recovery_guidance` | shipped | routing | 52 | [machine_readable_recovery_guidance.md](./machine_readable_recovery_guidance.md) |
@@ -45,4 +45,4 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `x402_deposit_surface` | pending | account-federated | 74 | [x402_deposit_surface.md](./x402_deposit_surface.md) |
 | `zero_context_invocation` | pending | routing | 68 | [zero_context_invocation.md](./zero_context_invocation.md) |
 
-Total: 38 surfaces (17 shipped, 21 pending).
+Total: 38 surfaces (18 shipped, 20 pending).

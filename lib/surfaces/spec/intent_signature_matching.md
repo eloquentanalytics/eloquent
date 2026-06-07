@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -47,7 +47,6 @@ GET request to /api/intents or POST to /api/intents/match
 | impl | `src/surfaces/intent_signature_matching.ts` |
 | test | `test/surfaces/intent-signature-matching.test.ts` |
 | task | project:eloquent port task 56 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/intent_signature_matching.ts` |
 
 ## Host notes
 
