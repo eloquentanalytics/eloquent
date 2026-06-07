@@ -1,17 +1,25 @@
 /**
  * billing_balance_surface
  *
+ * Thin dispatcher. When the principal is authenticated, the surface forwards
+ * to the host's `get_balance` tool with an empty args object and renders the
+ * handler's result verbatim as `200 application/json`. The library does NOT
+ * compute or format the balance — that lives on the host handler (the
+ * lib/account adapter merges `specialistId` from `ctx.principal.id` before
+ * invoking the underlying balance computation). The surface only declares the
+ * routing contract, the OpenAPI shape, and the auth precondition.
+ *
+ * Authentication remains a surface-level concern: the surface short-circuits
+ * with `401 {"error":"Authentication required"}` BEFORE dispatching when the
+ * principal is anonymous, because the account-side adapter relies on a
+ * non-anonymous principal to identify the caller.
+ *
  * Standards implemented:
  *   - RFC 7235 HTTP Authentication
  *     https://www.rfc-editor.org/rfc/rfc7235
  *
  * Artifacts:
- *   GET /api/balance  — Returns the authenticated user's current balance and usage
- *
- * Authentication:
- *   Requires a non-anonymous principal. Returns 401 if the request is
- *   unauthenticated. The reference app always resolves to anonymous principal,
- *   so GET /api/balance returns 401 in the reference environment.
+ *   GET /api/balance  — dispatch to get_balance; host owns balance computation
  */
 
 import type { SurfaceRegistration } from "../types.js";
@@ -70,21 +78,20 @@ export const billingBalanceSurface: SurfaceRegistration = {
       },
     },
   },
+  tools: ["get_balance"],
   mount(router) {
-    router.get("/api/balance", (ctx) => {
+    router.get("/api/balance", async (ctx) => {
       if (ctx.principal.kind === "anonymous") {
         return ctx.json({ error: "Authentication required" }, 401);
       }
-
-      // Authenticated: return balance data.
-      // In the reference environment the principal is always anonymous so this
-      // branch is unreachable via the reference app; real hosts swap in their
-      // own resolvePrincipal and backend logic here.
-      return ctx.json({
-        balance_cents: 0,
-        balance: "$0.00",
-        usage_cents: 0,
+      const { result } = await ctx.dispatch({
+        tool: "get_balance",
+        args: {},
+        surface_id: "billing_balance_surface",
+        principal: ctx.principal,
+        request_id: ctx.get<string>("requestId") ?? "",
       });
+      return ctx.json(result);
     });
   },
 };
