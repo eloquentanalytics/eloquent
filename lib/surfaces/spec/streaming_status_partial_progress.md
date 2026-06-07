@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** service-bound
 - **registration:** active (mount)
 
@@ -51,7 +51,6 @@ POST request to /api/invoke/stream with Accept: text/event-stream
 | impl | `src/surfaces/streaming_status_partial_progress.ts` |
 | test | `test/surfaces/streaming-status-partial-progress.test.ts` |
 | task | project:eloquent port task 76 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/streaming_status_partial_progress.ts` |
 
 ## Host notes
 
