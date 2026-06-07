@@ -1,6 +1,28 @@
 /**
  * siwe_wallet_auth_surface — Sign-In with Ethereum wallet auth
  *
+ * Thin dispatcher. The surface forwards each of its four routes to a matching
+ * wallet_* tool on the host backend and renders the handler's result. The
+ * library does NOT validate addresses, produce the EIP-4361 challenge nonce,
+ * verify signatures, look up keys, or rotate them — those responsibilities
+ * live on the host handlers (`wallet_challenge`, `wallet_verify`,
+ * `wallet_revoke_key`, `wallet_rotate_key`) so the wallet/identity integration
+ * is owned where the database, key store, and SIWE crypto already live. The
+ * surface only declares the routing contract and OpenAPI shape.
+ *
+ * Handler response contract — each handler may return either:
+ *   1. A plain object/value — surface renders it as `200 application/json`.
+ *   2. An envelope `{ status?, body?, headers? }` — surface uses `status`
+ *      (defaulting to 200), sets each `headers` pair via `ctx.setHeader`, and
+ *      JSONs `body`. This is how the surface preserves precise SIWE error
+ *      codes: HTTP 400 for malformed input, HTTP 401 for invalid/expired
+ *      signatures, HTTP 404 for missing keys or wallets.
+ *
+ * Envelope detection is an explicit allowlist: a value is treated as an
+ * envelope only when it is a non-empty plain object whose keys are a subset
+ * of `{status, body, headers}`. Anything else — including a domain object
+ * that incidentally has a `body` field — is rendered as a plain 200 JSON body.
+ *
  * Standards implemented:
  *   - SIWE / EIP-4361 Sign-In with Ethereum
  *     https://eips.ethereum.org/EIPS/eip-4361
@@ -8,24 +30,44 @@
  *     https://login.xyz/
  *
  * Artifacts:
- *   GET  /api/wallet/challenge  — Returns a SIWE challenge message for the given address
- *   POST /api/wallet/verify     — Verifies a signed SIWE message and establishes a session
- *   POST /api/wallet/revoke-key — SIWE-gated revocation of a specific API key
- *   POST /api/wallet/rotate-key — SIWE-gated rotation: revoke all keys and issue a new one
- *
- * Challenge/verify flow:
- *   1. Agent calls GET /api/wallet/challenge?address=0x... to receive an EIP-4361 message
- *   2. Wallet signs the message
- *   3. Agent calls POST /api/wallet/verify with { message, signature }
- *   4. Server verifies, upserts user, returns address, user_id, is_new_user
- *      (new users also receive a one-time api_key)
- *
- * SIWE-gated key management (no session required — wallet signature is auth):
- *   POST /api/wallet/revoke-key — supply { message, signature, key_id }
- *   POST /api/wallet/rotate-key — supply { message, signature }; issues a fresh key
+ *   GET  /api/wallet/challenge  → wallet_challenge
+ *   POST /api/wallet/verify     → wallet_verify
+ *   POST /api/wallet/revoke-key → wallet_revoke_key
+ *   POST /api/wallet/rotate-key → wallet_rotate_key
  */
 
 import type { SurfaceRegistration } from "../types.js";
+
+// Envelope detection: an explicit allowlist. The handler opts into the
+// envelope contract by returning ONLY keys from this set. A domain object that
+// happens to have a `body` field but also other keys is treated as a plain
+// 200 JSON body.
+const ENVELOPE_KEYS = new Set(["status", "body", "headers"]);
+
+function isEnvelope(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value as Record<string, unknown>);
+  if (keys.length === 0) return false;
+  return keys.every((k) => ENVELOPE_KEYS.has(k));
+}
+
+// Hono adapter context surface used by respond(). We intentionally type as
+// `any` here — the SurfaceRouter handler signature passes the framework-neutral
+// RequestContext, and we want this helper to stay framework-agnostic without
+// pulling RequestContext into the dispatcher seam.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function respond(ctx: any, result: unknown): Response {
+  if (isEnvelope(result)) {
+    const env = result as {
+      status?: number;
+      body?: unknown;
+      headers?: Record<string, string>;
+    };
+    for (const [k, v] of Object.entries(env.headers ?? {})) ctx.setHeader(k, v);
+    return ctx.json(env.body ?? null, env.status ?? 200);
+  }
+  return ctx.json(result);
+}
 
 export const siweWalletAuthSurface: SurfaceRegistration = {
   metadata: {
@@ -256,73 +298,68 @@ export const siweWalletAuthSurface: SurfaceRegistration = {
       },
     },
   },
-  mount(router, { config: _config }) {
-    // GET /api/wallet/challenge — return a SIWE challenge message for the given address
-    router.get("/api/wallet/challenge", (ctx) => {
-      const address = ctx.query("address");
-      if (!address) {
-        return ctx.json({ error: "address query parameter required" }, 400);
-      }
-
-      // In a real deployment this would call createSiweChallenge(address) to
-      // produce a proper EIP-4361 message with a server-side nonce stored for
-      // later verification. Here we emit a well-formed stub so the surface can
-      // be exercised without a blockchain dependency.
-      const nonce = Math.random().toString(36).slice(2, 18);
-      const issuedAt = new Date().toISOString();
-      const message = [
-        "eloquentsurfaces.dev wants you to sign in with your Ethereum account:",
-        address,
-        "",
-        "Sign-In with Ethereum.",
-        "",
-        `URI: https://eloquentsurfaces.dev`,
-        `Version: 1`,
-        `Chain ID: 1`,
-        `Nonce: ${nonce}`,
-        `Issued At: ${issuedAt}`,
-      ].join("\n");
-
-      return ctx.json({ message, nonce });
+  tools: ["wallet_challenge", "wallet_verify", "wallet_revoke_key", "wallet_rotate_key"],
+  mount(router) {
+    // GET /api/wallet/challenge — dispatch wallet_challenge with the address
+    // query parameter. The handler owns address validation and nonce
+    // generation; envelope `{status: 400}` surfaces malformed input.
+    router.get("/api/wallet/challenge", async (ctx) => {
+      const { result } = await ctx.dispatch({
+        tool: "wallet_challenge",
+        args: { address: ctx.query("address") ?? "" },
+        surface_id: "siwe_wallet_auth_surface",
+        principal: ctx.principal,
+        request_id: ctx.get<string>("requestId") ?? "",
+      });
+      return respond(ctx, result);
     });
 
-    // POST /api/wallet/verify — verify a signed SIWE message and establish identity
+    // POST /api/wallet/verify — dispatch wallet_verify with the request body
+    // verbatim. The handler owns signature recovery, nonce check, and user
+    // upsert; envelope `{status: 400|401}` surfaces malformed input or invalid
+    // signatures.
     router.post("/api/wallet/verify", async (ctx) => {
-      const body = await ctx.jsonBody<{ message?: string; signature?: string }>().catch(() => null);
-      if (!body?.message || !body?.signature) {
-        return ctx.json({ error: "message and signature required" }, 400);
-      }
-
-      // In a real deployment this would call verifySiweSignature(body.message,
-      // body.signature) to recover the address, check the nonce, and upsert the
-      // wallet user. Here we return a stub 401 so callers see the correct shape.
-      return ctx.json({ error: "Invalid or expired signature" }, 401);
+      const body = await ctx.jsonBody<Record<string, unknown>>().catch(() => ({}));
+      const { result } = await ctx.dispatch({
+        tool: "wallet_verify",
+        args: body,
+        surface_id: "siwe_wallet_auth_surface",
+        principal: ctx.principal,
+        request_id: ctx.get<string>("requestId") ?? "",
+      });
+      return respond(ctx, result);
     });
 
-    // POST /api/wallet/revoke-key — SIWE-gated revocation of a specific API key
+    // POST /api/wallet/revoke-key — dispatch wallet_revoke_key with the
+    // request body verbatim. The handler owns signature verification and key
+    // lookup; envelope `{status: 400|401|404}` surfaces malformed input,
+    // invalid signatures, or missing keys.
     router.post("/api/wallet/revoke-key", async (ctx) => {
-      const body = await ctx
-        .jsonBody<{ message?: string; signature?: string; key_id?: string }>()
-        .catch(() => null);
-      if (!body?.message || !body?.signature || !body?.key_id) {
-        return ctx.json({ error: "message, signature, and key_id required" }, 400);
-      }
-
-      // Signature verification and key lookup would happen here in a full implementation.
-      return ctx.json({ error: "Invalid or expired signature" }, 401);
+      const body = await ctx.jsonBody<Record<string, unknown>>().catch(() => ({}));
+      const { result } = await ctx.dispatch({
+        tool: "wallet_revoke_key",
+        args: body,
+        surface_id: "siwe_wallet_auth_surface",
+        principal: ctx.principal,
+        request_id: ctx.get<string>("requestId") ?? "",
+      });
+      return respond(ctx, result);
     });
 
-    // POST /api/wallet/rotate-key — SIWE-gated rotation: revoke all keys and issue a new one
+    // POST /api/wallet/rotate-key — dispatch wallet_rotate_key with the
+    // request body verbatim. The handler owns signature verification and key
+    // rotation; envelope `{status: 400|401|404}` surfaces malformed input,
+    // invalid signatures, or missing wallets.
     router.post("/api/wallet/rotate-key", async (ctx) => {
-      const body = await ctx
-        .jsonBody<{ message?: string; signature?: string }>()
-        .catch(() => null);
-      if (!body?.message || !body?.signature) {
-        return ctx.json({ error: "message and signature required" }, 400);
-      }
-
-      // Signature verification and key rotation would happen here in a full implementation.
-      return ctx.json({ error: "Invalid or expired signature" }, 401);
+      const body = await ctx.jsonBody<Record<string, unknown>>().catch(() => ({}));
+      const { result } = await ctx.dispatch({
+        tool: "wallet_rotate_key",
+        args: body,
+        surface_id: "siwe_wallet_auth_surface",
+        principal: ctx.principal,
+        request_id: ctx.get<string>("requestId") ?? "",
+      });
+      return respond(ctx, result);
     });
   },
 };
