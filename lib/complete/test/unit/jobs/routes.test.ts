@@ -78,6 +78,7 @@ describe("POST /v1/jobs/next (replaces /v1/jobs/claim)", () => {
     const res = await app.request("/v1/jobs/next", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
     });
 
     expect(res.status).toBe(200);
@@ -101,6 +102,7 @@ describe("POST /v1/jobs/next (replaces /v1/jobs/claim)", () => {
     const res = await app.request("/v1/jobs/next", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
     });
 
     expect(res.status).toBe(204);
@@ -113,6 +115,7 @@ describe("POST /v1/jobs/next (replaces /v1/jobs/claim)", () => {
     await app.request("/v1/jobs/next", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
     });
 
     const update = pool.findQueryRegex(/UPDATE jobs/, /specialist_id\s*=\s*\$\d+/);
@@ -129,6 +132,7 @@ describe("POST /v1/jobs/next (replaces /v1/jobs/claim)", () => {
     const res = await app.request("/v1/jobs/next", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
     });
     expect(res.status).toBe(401);
   });

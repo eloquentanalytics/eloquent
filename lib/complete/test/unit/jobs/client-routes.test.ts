@@ -444,13 +444,17 @@ describe("POST /v1/chat/completions wait-budget timeout (§5.2.2)", () => {
         waitBudgetMs: 50,
         pollIntervalMs: 10,
         jobDeadlineMs: 600_000,
+        eloquentApiKey: "eqk-test-master",
       },
       { masterCallerSpecialistId: CALLER_ID },
     );
 
     const res = await app.request("/v1/chat/completions", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer eqk-test-master",
+      },
       body: JSON.stringify({
         model: "m",
         specialist_id: SPECIALIST_ID,
