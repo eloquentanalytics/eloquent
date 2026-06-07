@@ -70,5 +70,14 @@ export {
 // Dispatch + backend helpers
 export { httpProxyHandler, runDispatch } from "./tool-call.js";
 
-// Library-shipped surfaces (explicit array; see surfaces/index.ts)
-export { builtinSurfaces } from "./surfaces/index.js";
+// Library-shipped surfaces (explicit array; see surfaces/index.ts).
+// Account-federated surfaces are exported by name (not auto-mounted via the
+// builtins array) so host services can register them explicitly when they
+// provide the required tool handlers.
+export {
+  billingBalanceSurface,
+  builtinSurfaces,
+  siweWalletAuthSurface,
+  stripeCheckoutSurface,
+  x402DepositSurface,
+} from "./surfaces/index.js";
