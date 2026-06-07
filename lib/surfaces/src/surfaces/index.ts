@@ -38,6 +38,9 @@ import { markdownNegotiationSurface } from "./markdown_negotiation_surface.js";
 import { webBotAuthSurface } from "./web_bot_auth_surface.js";
 import { webmcpSurface } from "./webmcp_surface.js";
 
+// Phase 5: Batch 5 — Heavy surfaces (declaration-only or lightweight)
+import { staticAnonymousHtmlSurface } from "./static_anonymous_html.js";
+
 import type { SurfaceRegistration } from "../types.js";
 
 export {
@@ -64,6 +67,7 @@ export {
   sdkGeneratedExamplesSurface,
   sitemapXmlSurface,
   speculativeExecutionDryRunSurface,
+  staticAnonymousHtmlSurface,
   webBotAuthSurface,
   webmcpSurface,
 };
@@ -97,4 +101,6 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   markdownNegotiationSurface,
   webBotAuthSurface,
   webmcpSurface,
+  // Batch 5 — Heavy surfaces
+  staticAnonymousHtmlSurface,
 ];
