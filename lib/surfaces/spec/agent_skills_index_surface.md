@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -50,7 +50,6 @@ GET request to /.well-known/agent-skills/index.json
 | impl | `src/surfaces/agent_skills_index_surface.ts` |
 | test | `test/surfaces/agent-skills-index-surface.test.ts` |
 | task | project:eloquent port task 55 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/agent_skills_index_surface.ts` |
 
 ## Host notes
 
