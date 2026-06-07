@@ -1,6 +1,15 @@
 /**
  * x402_deposit_surface
  *
+ * Thin dispatcher. The surface forwards the request body — merged with the
+ * `X-Payment` header value as `x_payment_header` — to the host's
+ * `create_credit_grant` tool and returns the handler's result verbatim. The
+ * library does NOT validate `amount_usd`, generate the 402 challenge, verify
+ * the X-Payment proof, or enforce idempotency; those responsibilities live on
+ * the host handler so the on-chain integration (network, asset, payee,
+ * verifier, ledger) is owned where the credentials and chain access already
+ * are. The surface only declares the routing contract and OpenAPI shape.
+ *
  * Standards implemented:
  *   - x402 HTTP Payment Protocol (draft)
  *     https://x402.org
@@ -10,12 +19,7 @@
  *     https://www.circle.com/usdc
  *
  * Artifacts:
- *   POST /api/deposit  — x402 USDC deposit via HTTP 402 two-step handshake
- *
- * Two-step x402 flow:
- *   1. Client POSTs with amount_usd only — server responds 402 with payment requirements
- *   2. Client POSTs again with X-Payment header containing the signed on-chain payment
- *      proof — server verifies and credits the account
+ *   POST /api/deposit  — dispatch to create_credit_grant; host owns the 402 handshake
  */
 
 import type { SurfaceRegistration } from "../types.js";
@@ -97,40 +101,19 @@ export const x402DepositSurface: SurfaceRegistration = {
       },
     },
   },
-  mount(router, { config }) {
+  tools: ["create_credit_grant"],
+  mount(router) {
     router.post("/api/deposit", async (ctx) => {
-      const body = await ctx.jsonBody<Record<string, unknown>>().catch(() => null);
-      const amountUsd = body?.amount_usd;
-
-      if (typeof amountUsd !== "number" || amountUsd < 1 || amountUsd > 1000) {
-        return ctx.json({ error: "amount_usd required (1-1000)" }, 400);
-      }
-
-      // If no X-Payment header, return 402 with payment requirements.
-      // The host application is responsible for wiring the actual x402 payment
-      // verification logic (createPaymentRequirements, decodePaymentHeader,
-      // verifyPayment) against its own on-chain infrastructure.
+      const body = await ctx.jsonBody<Record<string, unknown>>().catch(() => ({}));
       const xPayment = ctx.header("X-Payment");
-      if (!xPayment) {
-        return ctx.json(
-          {
-            error: "Payment required",
-            payment_requirements: {
-              scheme: "exact",
-              network: "base",
-              asset: "USDC",
-              amount_usd: amountUsd,
-              payee: config.baseUrl,
-            },
-          },
-          402,
-        );
-      }
-
-      // X-Payment header present but no backend handler to verify it.
-      // Surfaces are declaration + routing layer; payment verification is
-      // host-injected via the Backend at mount time.
-      return ctx.json({ error: "Payment verification not configured" }, 501);
+      const { result } = await ctx.dispatch({
+        tool: "create_credit_grant",
+        args: { ...body, x_payment_header: xPayment ?? null },
+        surface_id: "x402_deposit_surface",
+        principal: ctx.principal,
+        request_id: ctx.get<string>("requestId") ?? "",
+      });
+      return ctx.json(result);
     });
   },
 };
