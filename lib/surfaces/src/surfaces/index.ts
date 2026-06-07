@@ -41,6 +41,7 @@ import { webmcpSurface } from "./webmcp_surface.js";
 
 // Phase 5: Batch 5 — Heavy surfaces (declaration-only or lightweight)
 import { freeUnauthenticatedInvocationSurface } from "./free_unauthenticated_invocation.js";
+import { modelVariantSeoSurface } from "./model_variant_seo_surface.js";
 import { staticAnonymousHtmlSurface } from "./static_anonymous_html.js";
 import { toolExecutionServiceSurface } from "./tool_execution_service.js";
 import { userHomeMirrorSkillsSurface } from "./user_home_mirror_skills.js";
@@ -68,6 +69,7 @@ export {
   machineReadableReputationSurface,
   markdownNegotiationSurface,
   mcpServerCardSurface,
+  modelVariantSeoSurface,
   oauthDiscoverySurface,
   robotsTxtSurface,
   schemaFirstRoutingDescriptionsSurface,
@@ -114,6 +116,7 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   webmcpSurface,
   // Batch 5 — Heavy surfaces
   freeUnauthenticatedInvocationSurface,
+  modelVariantSeoSurface,
   staticAnonymousHtmlSurface,
   toolExecutionServiceSurface,
   userHomeMirrorSkillsSurface,
