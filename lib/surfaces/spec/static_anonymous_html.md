@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** declaration-only (no mount)
 
@@ -55,7 +55,6 @@ Anonymous GET to any public HTML route where the response carries Cache-Control:
 | impl | `src/surfaces/static_anonymous_html.ts` |
 | test | `test/surfaces/static-anonymous-html.test.ts` |
 | task | project:eloquent port task 65 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/static_anonymous_html.ts` |
 
 ## Host notes
 

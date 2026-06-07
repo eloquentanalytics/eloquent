@@ -35,7 +35,7 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `sitemap_xml` | shipped | builtin | — | [sitemap_xml.md](./sitemap_xml.md) |
 | `siwe_wallet_auth_surface` | pending | account-federated | 75 | [siwe_wallet_auth_surface.md](./siwe_wallet_auth_surface.md) |
 | `speculative_execution_dry_run` | shipped | routing | 59 | [speculative_execution_dry_run.md](./speculative_execution_dry_run.md) |
-| `static_anonymous_html` | pending | routing | 65 | [static_anonymous_html.md](./static_anonymous_html.md) |
+| `static_anonymous_html` | shipped | routing | 65 | [static_anonymous_html.md](./static_anonymous_html.md) |
 | `streaming_status_partial_progress` | pending | service-bound | 76 | [streaming_status_partial_progress.md](./streaming_status_partial_progress.md) |
 | `stripe_checkout_surface` | pending | account-federated | 73 | [stripe_checkout_surface.md](./stripe_checkout_surface.md) |
 | `tool_execution_service` | pending | routing | 66 | [tool_execution_service.md](./tool_execution_service.md) |
@@ -45,4 +45,4 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `x402_deposit_surface` | pending | account-federated | 74 | [x402_deposit_surface.md](./x402_deposit_surface.md) |
 | `zero_context_invocation` | pending | routing | 68 | [zero_context_invocation.md](./zero_context_invocation.md) |
 
-Total: 38 surfaces (26 shipped, 12 pending).
+Total: 38 surfaces (27 shipped, 11 pending).
