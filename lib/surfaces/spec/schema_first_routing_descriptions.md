@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -51,7 +51,6 @@ GET request to /api/routing-descriptions.json
 | impl | `src/surfaces/schema_first_routing_descriptions.ts` |
 | test | `— (port test from upstream)` |
 | task | project:eloquent port task 51 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/schema_first_routing_descriptions.ts` |
 
 ## Host notes
 
