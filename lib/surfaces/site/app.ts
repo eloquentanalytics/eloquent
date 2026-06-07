@@ -58,6 +58,16 @@ export function createSiteApp(config: SurfacesConfig, opts: SiteAppOptions = {})
 
   if (opts.distributionDirs) mountDistributionAssets(app, opts.distributionDirs);
 
+  // Human shell at /app — serves the human distribution's index.html (or the
+  // override renderer as fallback). Per SERVICE_ACTIVATION, /app is the
+  // human-facing experience; / is the agent console.
+  const humanHtml = distributions.human?.indexHtml ?? renderHumanHomepage(configWithContent);
+  app.get("/app", (c) => c.redirect("/app/"));
+  app.get("/app/*", (c) => {
+    // Serve the SPA shell for all /app/* paths (client-side routing fallback).
+    return c.html(humanHtml);
+  });
+
   const backend = createSiteBackend();
   mountAll(honoAdapter(app), {
     backend,

@@ -21,7 +21,8 @@ const app = createSiteApp(config, {
 
 serve({ fetch: app.fetch, port: PORT }, () => {
   console.error(`eloquentsurfaces-site listening on ${BASE_URL}`);
-  console.error(`  Homepage:        ${BASE_URL}/`);
+  console.error(`  Agent console:   ${BASE_URL}/`);
+  console.error(`  Human shell:     ${BASE_URL}/app/`);
   console.error(`  Surface catalog: ${BASE_URL}/api/surfaces`);
   console.error(`  Robots:          ${BASE_URL}/robots.txt`);
   console.error(`  Sitemap:         ${BASE_URL}/sitemap.xml`);

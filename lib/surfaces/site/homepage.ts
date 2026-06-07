@@ -46,7 +46,7 @@ a{color:#0366d6}
 <body>
 <h1>${config.serviceName}</h1>
 <p>This is the <strong>eloquentsurfaces</strong> catalog site — a self-referential deployment where the surface catalog is both the content and the queryable backend. ${surfaces.length} surfaces are registered and ${tools.length} tool(s) are available for programmatic queries.</p>
-<p class="view-toggle"><a href="/?view=human">Switch to human-readable view</a></p>
+<p class="view-toggle"><a href="/app/">Switch to human-readable view</a></p>
 
 <h2>Discovery Endpoints</h2>
 <pre>
@@ -122,7 +122,7 @@ export function renderHumanHomepage(config: SurfacesConfig): string {
 <body>
   <h1>${config.serviceName}</h1>
   <p class="muted">A self-referential site built with <strong>eloquentsurfaces</strong>. The surface catalog below is both the site's content and its queryable backend.</p>
-  <p class="view-toggle"><a href="/?view=agent">Switch to agent view</a></p>
+  <p class="view-toggle"><a href="/">Switch to agent view</a></p>
 
   <h2>Discovery Endpoints</h2>
   <nav>
@@ -130,7 +130,7 @@ export function renderHumanHomepage(config: SurfacesConfig): string {
     <a href="/sitemap.xml">sitemap.xml</a>
     <a href="/.well-known/agent.json">A2A Agent Card</a>
     <a href="/.well-known/mcp.json">MCP Server Card</a>
-    <a href="/.well-known/oauth-authorization-server">OAuth Discovery</a>
+    <a href="/.well-known/oauth-protected-resource">OAuth Discovery</a>
     <a href="/api/surfaces">Surface Catalog</a>
     <a href="/api/openapi">OpenAPI</a>
     <a href="/llms.txt">llms.txt</a>
