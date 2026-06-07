@@ -8,7 +8,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "start": "node --import tsx src/main.ts"
+    "start": "node --import tsx src/main.ts",
+    "smoke": "npm run build && node scripts/smoke-job-board.mjs"
   },
   "devDependencies": {
     "@types/pg": "^8.20.0",
