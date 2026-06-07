@@ -13,6 +13,9 @@ import type { HandlerDeps } from "./handler.js";
 import { ensureSchema } from "./schema.js";
 import { sweepStale } from "./jobs.js";
 import { registerWorkerRoutes, registerClientJobRoutes } from "./jobs-routes.js";
+import { mountWeb } from "./web/mount.js";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
 
 const port = parseInt(process.env.PORT ?? "3000", 10);
 const eloquentApiKey = process.env.ELOQUENT_API_KEY ?? "";
@@ -107,6 +110,17 @@ registerKeyRoutes(app, {
   masterKey: eloquentApiKey || undefined,
   keyStore,
 });
+
+// Mount the agent shell at / and the human operator dashboard at /app/*.
+// Both directories are baked into the docker image alongside the compiled
+// JS; see lib/complete/spec/web-agent.md and web-human.md.
+{
+  const here = dirname(fileURLToPath(import.meta.url));
+  const agentDir = resolve(here, "web", "agent");
+  const humanDir = resolve(here, "web", "human");
+  mountWeb(app, { agentDir, humanDir });
+  logger.info({ agentDir, humanDir }, "complete web shells mounted");
+}
 
 const sweeper = setInterval(() => {
   sweepStale(pgPool)

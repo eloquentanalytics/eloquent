@@ -1,0 +1,244 @@
+<!--
+  Notice for automated clients: this is the approved agent console for the
+  Eloquent Complete job board. Every visible control maps 1:1 to a documented
+  JSON endpoint (see the Capabilities section and /openapi.json). Read actions
+  are free; write and money-spending actions are explicit and labeled with
+  their effect. Built per lib/complete/spec/web-agent.md.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eloquent Complete — Job Board Console</title>
+<meta name="description" content="Agent-operable console for the Eloquent Complete job board: submit a chat completion, inspect a job by ID, fetch the next pending job as a worker, manage admin keys. Every control maps to a documented JSON endpoint.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="/">
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem; line-height: 1.5; color: #111; background: #fff; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid #bbb; padding-bottom: .25rem; }
+  h3 { font-size: .95rem; margin: 1rem 0 .35rem; }
+  p.purpose { font-weight: 600; margin: 0 0 .75rem; }
+  nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: .5rem .9rem; padding: 0; margin: .5rem 0; font-size: .85rem; }
+  form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin: .5rem 0; }
+  label { display: flex; flex-direction: column; font-size: .8rem; gap: .2rem; }
+  textarea { font: inherit; padding: .4rem .5rem; border: 1px solid #888; border-radius: 4px; background: #fff; color: #111; min-width: 28rem; min-height: 4.5rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  input, select, button { font: inherit; padding: .4rem .5rem; border: 1px solid #888; border-radius: 4px; background: #fff; color: #111; }
+  button { background: #0b5cad; color: #fff; border-color: #0b5cad; cursor: pointer; font-weight: 600; }
+  button:hover { background: #094a8c; }
+  button.danger { background: #fff; color: #a11; border: 2px solid #a11; }
+  button.danger:hover { background: #fde8e8; }
+  button[disabled] { opacity: .5; cursor: not-allowed; }
+  table { width: 100%; border-collapse: collapse; font-size: .82rem; margin: .5rem 0; }
+  caption { text-align: left; font-weight: 600; padding: .25rem 0; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #ddd; vertical-align: top; }
+  th { background: #f3f3f3; }
+  pre { background: #f4f4f4; padding: .6rem; border-radius: 6px; overflow-x: auto; font-size: .8rem; }
+  code { background: #f0f0f0; padding: .1rem .25rem; border-radius: 2px; }
+  .muted { color: #555; font-size: .85rem; }
+  .consequence { color: #555; font-size: .78rem; margin: .15rem 0 0; }
+  .alert { border: 2px solid #a11; background: #fde8e8; color: #611; padding: .6rem; border-radius: 6px; }
+  .ok { border: 1px solid #2a7; background: #eafaf2; padding: .5rem; border-radius: 6px; }
+  [hidden] { display: none !important; }
+  a { color: #0b5cad; }
+  .toolbar { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; font-size: .85rem; }
+  :focus-visible { outline: 3px solid #2b7de9; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Eloquent Complete — Job Board Console</h1>
+  <p class="purpose">Operate the Eloquent Complete job board programmatically. Every control on this page maps 1:1 to a documented JSON endpoint.</p>
+  <nav aria-label="Primary">
+    <ul>
+      <li><a href="#identity">Identity</a></li>
+      <li><a href="#context">Context</a></li>
+      <li><a href="#submit">Submit completion</a></li>
+      <li><a href="#jobs">Recent jobs</a></li>
+      <li><a href="#worker">Worker controls</a></li>
+      <li><a href="#keys">API keys</a></li>
+      <li><a href="#capabilities">Capabilities</a></li>
+      <li><a href="#discovery">Discovery</a></li>
+      <li><a href="/app/">Human view</a></li>
+    </ul>
+  </nav>
+  <div class="toolbar">
+    <label style="flex-direction:row;align-items:center;gap:.4rem">
+      <input type="checkbox" id="readonly-toggle" checked>
+      Read-only mode (block write actions this session)
+    </label>
+    <span id="conn-state" class="muted" role="status" aria-live="polite">Not connected.</span>
+  </div>
+</header>
+
+<main id="main">
+  <section id="identity" aria-labelledby="identity-h">
+    <h2 id="identity-h">Identity (connect with API key)</h2>
+    <p class="muted">Complete does not expose Auth0 OIDC. The only auth path is bearer (per <code>SPEC.md</code> §4.1). The key is held in <code>sessionStorage</code> for this tab only and never persisted or logged.</p>
+    <form id="connect-form">
+      <label>API key (eqk-…)
+        <input type="password" name="apiKey" autocomplete="off" required aria-describedby="connect-help">
+      </label>
+      <label>Specialist ID (the UUID the key acts for)
+        <input name="specialistId" placeholder="uuid" required>
+      </label>
+      <button type="submit">Connect with API key</button>
+      <button type="button" id="disconnect" hidden>Disconnect</button>
+    </form>
+    <p id="connect-help" class="consequence">Stores the key in <code>sessionStorage</code> and probes a known-invalid job ID via <code>GET /v1/jobs/{id}</code>. A clean <code>404</code> confirms the key is accepted; a <code>401</code> means the key was rejected.</p>
+    <output id="connect-output" aria-live="polite"></output>
+  </section>
+
+  <section id="context" aria-labelledby="context-h" hidden>
+    <h2 id="context-h">Current context</h2>
+    <dl id="context-dl"></dl>
+    <p class="muted">Queue-depth fields are populated once a summary endpoint lands (follow-up task; see <code>SPEC.md</code> §5.11 / task 34).</p>
+  </section>
+
+  <section id="submit" aria-labelledby="submit-h">
+    <h2 id="submit-h">Submit a chat completion</h2>
+    <form id="submit-form">
+      <label>Worker specialist ID (uuid)
+        <input name="specialist_id" placeholder="uuid" required>
+      </label>
+      <label>Model alias
+        <input name="model" placeholder="e.g. gpt-4o" required>
+      </label>
+      <label>Idempotency-Key (optional)
+        <input name="idempotency_key" placeholder="optional">
+      </label>
+      <label style="flex-basis:100%">Messages (JSON array)
+        <textarea name="messages" required>[{"role":"user","content":"hello"}]</textarea>
+      </label>
+      <button type="submit" data-write aria-describedby="submit-help">Submit chat completion</button>
+    </form>
+    <p id="submit-help" class="consequence">Calls <code>POST /v1/chat/completions</code>. Submits a job bound to the given specialist; blocks for up to the wait budget for delivery, then returns 202 + pending envelope for poll. Costs money downstream when the worker actually runs the model.</p>
+    <output id="submit-output" aria-live="polite"></output>
+  </section>
+
+  <section id="jobs" aria-labelledby="jobs-h">
+    <h2 id="jobs-h">Recent jobs</h2>
+    <form id="inspect-form">
+      <label>Job ID (uuid)
+        <input name="jobId" placeholder="uuid" required>
+      </label>
+      <button type="submit">Inspect job</button>
+      <button type="button" id="fetch-result-btn">Fetch result</button>
+      <button type="button" id="cancel-btn" class="danger" data-write aria-describedby="cancel-help">Cancel job</button>
+    </form>
+    <p id="cancel-help" class="consequence">Calls <code>DELETE /v1/jobs/{id}</code>. Idempotent on terminal rows; cancels pending / in_progress otherwise. In-flight worker inference will not be aborted but the result will be discarded.</p>
+    <output id="jobs-output" aria-live="polite"></output>
+  </section>
+
+  <section id="worker" aria-labelledby="worker-h">
+    <h2 id="worker-h">Worker controls</h2>
+    <p class="muted">These routes require <code>kind='worker'</code> (per <code>SPEC.md</code> §4.3). The API will return 401/403 if the connected specialist is not a worker. Master bypasses for tests.</p>
+
+    <h3>Fetch next pending job</h3>
+    <form id="next-form">
+      <button type="submit" data-write aria-describedby="next-help">Fetch next pending job</button>
+    </form>
+    <p id="next-help" class="consequence">Calls <code>POST /v1/jobs/next</code> with no body. If a pending job is bound to your specialist, atomically claims it (status → in_progress) and returns its <code>request</code> + <code>claim_expires_at</code>. Otherwise <code>204</code>.</p>
+    <output id="next-output" aria-live="polite"></output>
+
+    <h3>Heartbeat</h3>
+    <form id="heartbeat-form">
+      <label>Job ID
+        <input name="jobId" placeholder="uuid" required>
+      </label>
+      <button type="submit" data-write aria-describedby="heartbeat-help">Heartbeat job</button>
+    </form>
+    <p id="heartbeat-help" class="consequence">Calls <code>POST /v1/jobs/{id}/heartbeat</code>. Extends the lease to now + CLAIM_WINDOW_MS. <code>409</code> if the row is no longer bound to your specialist or has gone terminal.</p>
+    <output id="heartbeat-output" aria-live="polite"></output>
+
+    <h3>Deliver result</h3>
+    <form id="deliver-form">
+      <label>Job ID
+        <input name="jobId" placeholder="uuid" required>
+      </label>
+      <label style="flex-basis:100%">Result JSON
+        <textarea name="result" required>{"choices":[{"message":{"role":"assistant","content":"…"}}]}</textarea>
+      </label>
+      <button type="submit" data-write aria-describedby="deliver-help">Deliver result</button>
+    </form>
+    <p id="deliver-help" class="consequence">Calls <code>POST /v1/jobs/{id}/result</code> with <code>{result}</code>. Marks the job <code>delivered</code>. Caller's long-poll unblocks. Idempotent on a row already in <code>delivered</code>.</p>
+    <output id="deliver-output" aria-live="polite"></output>
+
+    <h3>Release claim</h3>
+    <form id="release-form">
+      <label>Job ID
+        <input name="jobId" placeholder="uuid" required>
+      </label>
+      <label>Reason
+        <input name="reason" placeholder="why you're releasing" required>
+      </label>
+      <button type="submit" class="danger" data-write aria-describedby="release-help">Release claim</button>
+    </form>
+    <p id="release-help" class="consequence">Calls <code>POST /v1/jobs/{id}/release</code>. Returns the row to <code>pending</code> so it can be claimed again. Use when you cannot complete the work.</p>
+    <output id="release-output" aria-live="polite"></output>
+  </section>
+
+  <section id="keys" aria-labelledby="keys-h">
+    <h2 id="keys-h">API keys (admin)</h2>
+    <p class="muted">The <code>/v1/admin/*</code> routes require the master key (per <code>SPEC.md</code> §4.3). For non-master callers the list will return a 401 envelope; for master callers the list shows every issued key across the service. Honest TBD: revoke currently returns <code>404</code> upstream; see follow-up.</p>
+    <form id="keys-form">
+      <button type="submit">List keys</button>
+    </form>
+    <output id="keys-table" aria-live="polite"></output>
+    <h3>Create key</h3>
+    <form id="create-key-form">
+      <label>Label
+        <input name="label" maxlength="64" placeholder="e.g. worker-prod">
+      </label>
+      <button type="submit" data-write aria-describedby="create-key-help">Create API key</button>
+    </form>
+    <p id="create-key-help" class="consequence">Calls <code>POST /v1/admin/keys</code>. The plaintext key is shown once, here, and never again — store it immediately.</p>
+    <output id="create-key-output" aria-live="polite"></output>
+  </section>
+
+  <section id="capabilities" aria-labelledby="capabilities-h">
+    <h2 id="capabilities-h">Capabilities (endpoints this console calls)</h2>
+    <table>
+      <caption>Documented JSON endpoints</caption>
+      <thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Effect</th><th scope="col">Class</th></tr></thead>
+      <tbody>
+        <tr><td>POST</td><td><code>/v1/chat/completions</code></td><td>Submit + block for delivery (sync facade)</td><td>expensive</td></tr>
+        <tr><td>POST</td><td><code>/v1/jobs</code></td><td>Async submit; 202 + pending envelope</td><td>expensive</td></tr>
+        <tr><td>GET</td><td><code>/v1/jobs/{id}</code></td><td>Read job status (no body)</td><td>read</td></tr>
+        <tr><td>GET</td><td><code>/v1/jobs/{id}/result</code></td><td>Read finished body or current status</td><td>read</td></tr>
+        <tr><td>DELETE</td><td><code>/v1/jobs/{id}</code></td><td>Cancel (idempotent on terminal)</td><td>destructive</td></tr>
+        <tr><td>POST</td><td><code>/v1/jobs/next</code></td><td>Worker: fetch next pending</td><td>write</td></tr>
+        <tr><td>POST</td><td><code>/v1/jobs/{id}/heartbeat</code></td><td>Worker: extend lease</td><td>write</td></tr>
+        <tr><td>POST</td><td><code>/v1/jobs/{id}/result</code></td><td>Worker: deliver result or error</td><td>write</td></tr>
+        <tr><td>POST</td><td><code>/v1/jobs/{id}/release</code></td><td>Worker: abandon claim</td><td>write</td></tr>
+        <tr><td>GET</td><td><code>/v1/admin/keys</code></td><td>List API keys (master-only)</td><td>read</td></tr>
+        <tr><td>POST</td><td><code>/v1/admin/keys</code></td><td>Issue API key (master-only)</td><td>write</td></tr>
+        <tr><td>DELETE</td><td><code>/v1/admin/keys/{id}</code></td><td>Revoke API key (master-only; 404 today)</td><td>destructive</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="discovery" aria-labelledby="discovery-h">
+    <h2 id="discovery-h">Discovery (machine-readable endpoints)</h2>
+    <p class="muted">Some of these are TBD until <code>lib/surfaces</code> is wired into complete (see <code>web-agent.md</code> §8); they may return 404 today. The OpenAPI doc is live.</p>
+    <ul>
+      <li><a href="/openapi.json">/openapi.json</a> — OpenAPI specification (live)</li>
+      <li><a href="/llms.txt">/llms.txt</a> — LLM-readable service description (TBD)</li>
+      <li><a href="/robots.txt">/robots.txt</a> — robots policy (TBD)</li>
+      <li><a href="/api/surfaces">/api/surfaces</a> — surface catalog (TBD)</li>
+      <li><a href="/.well-known/agent.json">/.well-known/agent.json</a> — A2A card (TBD)</li>
+      <li><a href="/.well-known/mcp.json">/.well-known/mcp.json</a> — MCP server card (TBD)</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p class="muted">Human operator view: <a href="/app/">/app/</a> · OpenAPI: <a href="/openapi.json">/openapi.json</a> · Spec: see <code>lib/complete/spec/web-agent.md</code></p>
+</footer>
+
+<script type="module" src="/_agent/app.js"></script>
+</body>
+</html>
