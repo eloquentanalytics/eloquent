@@ -312,6 +312,26 @@ describe — if the write fails, the state change must roll back. This is
 the only "must be transactional with another write" guarantee in the spec
 besides the §7.3/§7.5 atomicity requirements.
 
+#### Table: `siwe_nonces`
+
+Single-use challenge nonces for the SIWE (Sign-In With Ethereum) flow
+described in §15. One row per outstanding challenge; rows are deleted on
+consumption (or by a TTL sweep — `cleanExpiredNonces`).
+
+| Column       | Type          | Constraints                              |
+|--------------|---------------|------------------------------------------|
+| `nonce`      | `text`        | PRIMARY KEY                              |
+| `expires_at` | `timestamptz` | NOT NULL                                 |
+| `created_at` | `timestamptz` | NOT NULL, default `<now>`                |
+
+Notes:
+- TTL is 5 minutes — `expires_at = <now> + 5min` at insert.
+- Verification consumes the nonce via an atomic `DELETE … RETURNING
+  expires_at` so two concurrent verify attempts cannot both succeed.
+- Rows whose `expires_at` is in the past are stale and should be deleted
+  by a periodic sweep (`cleanExpiredNonces`) — they are also rejected on
+  verify even if the DELETE happens to match.
+
 #### Table: `processed_events`
 
 Idempotency ledger for Stripe webhooks.
@@ -386,6 +406,15 @@ Optional (with defaults):
   the TCP peer. Only enable behind a proxy you control.
 - `NODE_ENV` (default `development`).
 - `PORT` (default `3000`).
+
+Optional, for SIWE wallet authentication (§15) — defaults derived from
+`APP_BASE_URL` mean nothing has to be set explicitly:
+- `SIWE_DOMAIN` (default: host of `APP_BASE_URL`) — the EIP-4361 `domain`
+  field; what the user is signing in to.
+- `SIWE_STATEMENT` (default `"Sign in to Eloquent"`) — the human-readable
+  one-liner shown in the wallet sign prompt.
+- `SIWE_CHAIN_ID` (default `1`, Ethereum mainnet) — the chain id the
+  signature is expected to bind to.
 
 The Stripe client is pinned to a specific API version (latest acacia as of
 authoring). Implementations should pin their own equivalent.
@@ -1866,11 +1895,148 @@ contract those specs build on.
 - The Auth0 sign-up flow that triggers `upsertSpecialist` and the free-trial
   credit grant — those live in the caller; this service exposes the building
   blocks.
-- Wallet challenge/verify endpoints and the `/.well-known/*` discovery
-  endpoints — they appear in the surfaces catalog but are not implemented as
-  routes here yet. (The x402 deposit endpoint *is* implemented; see §6.6.)
+- The `/.well-known/*` discovery endpoints — they appear in the surfaces
+  catalog but are not implemented as routes here yet. (The x402 deposit
+  endpoint *is* implemented; see §6.6. Wallet challenge/verify primitives
+  are in scope and live in §15; the ToolHandlers that bind them to HTTP
+  endpoints land via the follow-up Phase B mount described in §15.)
 - Agent lifecycle, policy, and labelling. Agent specialist *rows* are stored
   here (with `owner_id` set), but the logic that decides when to create,
   rotate, suspend, or retire an agent lives in a separate `agents` service.
   `account` exposes the storage shape and the resolution rules (§2.2, §7.2);
   the agents service does the writes.
+
+---
+
+## 15. Wallet authentication (SIWE)
+
+The account service supports authentication by Ethereum wallet via the
+**EIP-4361 Sign-In With Ethereum** (SIWE) protocol. The protocol is
+challenge/verify: a client claims an address, the server returns a SIWE
+message bound to a single-use nonce, the client signs the message with the
+wallet's private key, and the server verifies the signature. A successful
+verify resolves to a `specialists` row keyed by the wallet address — the
+existing `create_wallet_specialist` semantics (§6.2) are reused to provision
+the row on first sign-in.
+
+The crypto primitives in this section ship in Phase B-prereq (this task);
+the **`wallet_challenge`** and **`wallet_verify`** tool handlers and the
+mount of the `siwe_wallet_auth_surface` federated surface land in a
+follow-up Phase B task. Until then, the helpers below are in-process
+exports of `lib/account/src/lib/siwe.ts`, callable by sibling services that
+already wire up their own routing.
+
+### 15.1 Flow
+
+1. **Challenge.** The client posts an Ethereum address. The server:
+   - Validates the address (EIP-55 / `isAddress`).
+   - Generates a fresh `nanoid(16)` nonce.
+   - Inserts a `siwe_nonces` row with `expires_at = <now> + 5min`.
+   - Returns a SIWE message string (`SiweMessage.prepareMessage()`) plus
+     the nonce. The message bundles `domain`, `address` (checksummed),
+     `statement`, `uri`, `version="1"`, `chainId`, `nonce`, and
+     `issuedAt`.
+2. **Sign.** The client signs the SIWE message string with the wallet's
+   private key (standard EIP-191 personal-sign).
+3. **Verify.** The client posts the SIWE message + the hex signature. The
+   server:
+   - Parses the message with `new SiweMessage(message)`.
+   - Calls `siweMessage.verify({signature, domain, nonce})`. The `siwe`
+     library cryptographically recovers the signer and asserts it matches
+     the message's `address`. Domain and nonce binding are checked
+     against the values the server is expecting (not values the client
+     is free to swap).
+   - Asserts `chainId === SIWE_CHAIN_ID`.
+   - Atomically consumes the nonce: `DELETE FROM siwe_nonces WHERE nonce
+     = ${nonce} RETURNING expires_at`. If the DELETE returns zero rows
+     the nonce was never issued or has already been consumed; reject.
+   - Belt-and-suspenders: if the returned `expires_at` is in the past,
+     reject.
+   - Returns the checksummed signer address on success, or `null` on any
+     failure (signature mismatch, wrong chain, missing/expired nonce,
+     malformed input). Failures collapse to a single `null` to avoid
+     disclosing *why* a verification failed.
+4. **Resolve specialist.** The caller of the verify primitive looks up
+   the `specialists` row whose `wallet_address` matches the returned
+   address. If none exists, the caller uses `create_wallet_specialist`
+   (§6.2) to provision a new wallet-only owner. (This last step is the
+   Phase-B `wallet_verify` handler's job; the primitive itself only
+   confirms the signature.)
+
+### 15.2 Crypto helpers
+
+These are the **public** exports of `lib/account/src/lib/siwe.ts`. They
+take a `postgres.Sql | postgres.TransactionSql` handle so they compose with
+the rest of the account library (§9). Config knobs (`domain`,
+`appBaseUrl`, `statement`, `chainId`) are passed in an explicit options
+argument rather than imported from a module-level config so they remain
+testable and so a sibling embedding the helpers can supply its own values.
+
+```ts
+export interface SiweOptions {
+  domain: string;         // EIP-4361 domain — defaults to host of APP_BASE_URL
+  appBaseUrl: string;     // becomes the SIWE message's `uri`
+  statement?: string;     // human-readable one-liner; default "Sign in to Eloquent"
+  chainId?: number;       // expected chain id; default 1 (mainnet)
+}
+
+// EIP-55 checksum normalisation. Throws on invalid input.
+export function normalizeAddress(address: string): string;
+
+// Insert a nonce row + return the SIWE message string and the nonce.
+export function createSiweChallenge(
+  sql: SqlOrTx,
+  address: string,
+  opts: SiweOptions,
+): Promise<{ message: string; nonce: string }>;
+
+// Verify the signature, atomically consume the nonce, return the
+// checksummed signer address on success or null on any failure.
+export function verifySiweSignature(
+  sql: SqlOrTx,
+  message: string,
+  signature: string,
+  opts: SiweOptions,
+): Promise<string | null>;
+
+// Periodic sweep — DELETE all rows whose expires_at < now(). Returns the
+// number of rows deleted. Cron-friendly (idempotent, fast).
+export function cleanExpiredNonces(sql: SqlOrTx): Promise<number>;
+```
+
+### 15.3 Failure modes
+
+`verifySiweSignature` returns `null` for every rejection. Internally the
+following are all treated identically from the caller's perspective:
+
+- Malformed SIWE message string (parse error).
+- Domain mismatch — the message's `domain` does not match `opts.domain`.
+- Nonce mismatch — the message's `nonce` does not match what the
+  signature was bound to.
+- Cryptographic signature failure — recovered signer != message address.
+- Chain id mismatch — `message.chainId !== opts.chainId`.
+- Nonce not in `siwe_nonces` (never issued, or already consumed).
+- Nonce row found but `expires_at` is in the past.
+
+The collapsed `null` return mirrors the §5.2 hot-path lookup's "collapse
+to a single rejection outcome" rule — the verifier must not disclose
+*why* a particular sign-in failed, only that it did.
+
+### 15.4 Tool handlers (follow-up)
+
+The Phase-B follow-up task adds two ToolHandlers backed by the helpers in
+§15.2:
+
+| Tool                 | Args                              | Returns                                              |
+|----------------------|-----------------------------------|------------------------------------------------------|
+| `wallet_challenge`   | `{address: string}`               | `{message: string, nonce: string}`                   |
+| `wallet_verify`      | `{message: string, signature: string}` | `{address: string, specialist: Specialist, is_new: boolean} | null` |
+
+`wallet_verify` resolves or provisions the matching `specialists` row via
+`create_wallet_specialist` (§6.2) and is mounted via the
+`siwe_wallet_auth_surface` federated surface (§13.5). Those bindings are
+intentionally out of scope for this task — only the crypto + nonce-store
+primitives ship here.
+
+The §8 dispatch table will gain two rows when the handlers land. They are
+omitted from §8 today to keep the table accurate to what is implemented.
