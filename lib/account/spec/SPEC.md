@@ -991,6 +991,23 @@ Steps in order:
 
 `POST /api/deposit` — authenticated. **Not** behind the internal gate.
 
+This endpoint is served by the **`x402_deposit_surface`** from
+`eloquentsurfaces` (the federated catalog), NOT by a hand-rolled route in
+this library. The surface owns the routing contract (path, OpenAPI shape,
+detection rule, MCP/A2A discovery hooks); the account library owns the
+business logic via the **`process_x402_deposit`** tool handler (§8).
+
+The surface forwards the request body merged with the `X-Payment` header
+(as `x_payment_header: string | null`) to `process_x402_deposit` and
+renders the handler's return value. The handler returns an **envelope**
+`{status, body, headers}` (see §8) so it can drive the x402 protocol's
+two-phase handshake: HTTP-402 + paywall JSON in Phase 1, HTTP-200 +
+`X-Payment-Response` header in Phase 2, HTTP-502 on facilitator failure,
+HTTP-400 on bad input, HTTP-503 when the deposit feature is unconfigured.
+The handler's two-phase flow (verify, settle, credit) is unchanged from
+the client's perspective; only the implementation hosting it has moved
+from a Hono-specific route into a transport-agnostic tool.
+
 The x402 (HTTP 402) USDC deposit flow. An agent or owner pays USDC on-chain
 to fund their balance. The credit always flows to the billing root (§7.2) of
 the authenticated specialist, even if the caller is an agent — agents fund
@@ -1364,6 +1381,7 @@ takes a single object of arguments and returns a value (typed per tool).
 | `get_balance`              | `{specialistId}`                                                                                        | `{balanceCents, usageCents}`                             |
 | `record_usage_event`       | `{specialistId, costMills, identifier, metadata?}`                                                      | `{recorded: boolean, eventId?, reason?, cap?}`           |
 | `create_credit_grant`      | `{specialistId, amountCents, idempotencyKey, category?, source?, expiresAt?}`                           | `{granted: boolean, grantId: string}`                    |
+| `process_x402_deposit`     | `{amount_usd: number, x_payment_header: string \| null}` (specialistId from `ctx.principal`)            | `{status, body, headers}` HTTP envelope (see §6.6)       |
 | `place_hold`               | `{actorSpecialistId, costMills, identifier, ttlSeconds?}`                                               | `{placed: boolean, holdId?, expiresAt?, reason?, cap?}`  |
 | `settle_hold`              | `{holdId, eventIdentifier, finalCostMills?, metadata?}`                                                 | `{settled: boolean, eventId?, refundedMills?, reason?}`  |
 | `release_hold`             | `{holdId}`                                                                                              | `{released: boolean, alreadyClosed?, reason?}`           |
@@ -1376,6 +1394,25 @@ takes a single object of arguments and returns a value (typed per tool).
 These handlers are thin wrappers around the same internal functions the HTTP
 routes call. They MUST share state with the HTTP service (same DB connection,
 same Stripe client).
+
+`process_x402_deposit` is the **surface-facing** tool consumed by
+`x402_deposit_surface` (§6.6). It is NOT a thin wrapper; it composes
+challenge generation, the facilitator verify/settle round-trip, and the
+underlying low-level `create_credit_grant` (§7.4) primitive. The two layers
+are intentionally separate so sibling services that already hold a verified
+on-chain settlement can still mint credit grants directly via
+`create_credit_grant` without re-running the paywall handshake.
+
+`process_x402_deposit` returns an HTTP **envelope** rather than a plain
+result so it can drive the x402 protocol's two-phase HTTP behavior end to
+end from a transport-agnostic handler: `status` controls the response code
+(402 for the paywall challenge, 200 for a successful settle + grant, 502
+when the facilitator fails or the grant insert fails after settlement, 400
+on bad input, 503 when unconfigured); `headers` supplies the
+`X-Payment-Response` header on success; `body` is the JSON envelope
+matching §6.6's per-phase shapes. The surface (lib/surfaces) detects the
+envelope by an explicit `{status, body, headers}` key allowlist and renders
+it; anything else would be treated as a plain 200 JSON body.
 
 Note that `get_balance`, `record_usage_event`, and `create_credit_grant` are
 keyed on `specialistId` (an internal UUID), not on `stripeCustomerId`. Sibling
@@ -1714,6 +1751,24 @@ two paths are independent; the API treats either as a valid principal.
    `/_agent/*`).
 7. The surfaces mount that owns `GET /` — runs after the gate, so an unauth'd
    browser hitting `/` is redirected before the agent shell HTML is composed.
+
+**Federated payment-layer surfaces.** The four federated surfaces
+(`x402_deposit_surface`, `billing_balance_surface`, `stripe_checkout_surface`,
+`siwe_wallet_auth_surface`) ship in `eloquentsurfaces` but are deliberately
+NOT in `builtinSurfaces` because they reference tool handlers only this
+service can satisfy (DB + Stripe + chain access). They are registered
+explicitly inside `createAccountApp`, and the single `mountAll(...)` call
+in `createAccountApp` mounts them onto the Hono app **regardless of
+whether `deps.web` is configured**. The federated surfaces always serve
+their HTTP routes (e.g. `POST /api/deposit`) so a headless JSON-only
+deployment that omits the web shells still exposes the payment endpoints.
+
+`mountAccountWeb` (the helper for the homepage + distribution surfaces)
+only **registers** the web-facing builtin surfaces; it no longer calls
+`mountAll`. That single `mountAll` invocation in `createAccountApp`
+combines the federated registrations and (when `deps.web` is set) the
+web registrations, so a host gets one consistent surface catalog and
+one consistent `currentBackend` regardless of which faces are mounted.
 
 **Environment variables** (added to the account `.env.example`):
 
