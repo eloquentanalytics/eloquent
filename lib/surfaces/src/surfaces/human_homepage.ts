@@ -72,7 +72,7 @@ export function stockHumanHomepage(config: SurfacesConfig): string {
 <body>
   <h1>${escapeHtml(config.serviceName)}</h1>
   ${hero}
-  <p class="view-toggle"><a href="/?view=agent">Switch to agent view</a></p>
+  <p class="view-toggle"><a href="/">Switch to agent view</a></p>
 
   <h2>Discovery Endpoints</h2>
   <nav>
@@ -80,7 +80,7 @@ export function stockHumanHomepage(config: SurfacesConfig): string {
     <a href="/sitemap.xml">sitemap.xml</a>
     <a href="/.well-known/agent.json">A2A Agent Card</a>
     <a href="/.well-known/mcp.json">MCP Server Card</a>
-    <a href="/.well-known/oauth-authorization-server">OAuth Discovery</a>
+    <a href="/.well-known/oauth-protected-resource">OAuth Discovery</a>
     <a href="/api/surfaces">Surface Catalog</a>
     <a href="/api/openapi">OpenAPI</a>
     <a href="/llms.txt">llms.txt</a>

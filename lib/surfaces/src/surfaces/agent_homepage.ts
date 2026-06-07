@@ -67,7 +67,7 @@ export function stockAgentHomepage(config: SurfacesConfig): string {
     { path: "/sitemap.xml", description: "XML sitemap" },
     { path: "/.well-known/agent.json", description: "A2A agent card" },
     { path: "/.well-known/mcp.json", description: "MCP server card" },
-    { path: "/.well-known/oauth-authorization-server", description: "OAuth authorization server metadata" },
+    { path: "/.well-known/oauth-protected-resource", description: "OAuth protected resource metadata (RFC 9728)" },
     { path: "/api/surfaces", description: "Machine-readable surface catalog (JSON)" },
     { path: "/api/openapi", description: "OpenAPI specification" },
     { path: "/llms.txt", description: "LLM-readable service description" },
