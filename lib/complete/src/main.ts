@@ -125,8 +125,14 @@ registerAdminInspectorRoute(app, { pool: pgPool });
 // the web shells so the library's GET / handler (which we suppress via
 // the enable allowlist) does not race with the agent shell's GET /.
 {
+  // BASE_URL is the canonical public origin (set by docker-compose to
+  // https://complete.eloquentanalytics.com in prod). COMPLETE_BASE_URL
+  // is the same value under the smoke-script env naming. Fall back to
+  // localhost:<port> for dev where neither is set.
   const baseUrl =
-    process.env.COMPLETE_BASE_URL ?? `http://localhost:${port}`;
+    process.env.BASE_URL ??
+    process.env.COMPLETE_BASE_URL ??
+    `http://localhost:${port}`;
   mountCompleteSurfaces(app, { baseUrl });
   logger.info({ baseUrl, version: COMPLETE_VERSION }, "complete surfaces mounted");
 }
