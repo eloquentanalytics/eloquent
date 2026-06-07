@@ -50,6 +50,7 @@ import { zeroContextInvocationSurface } from "./zero_context_invocation.js";
 // Phase 6: Batch 4 — Payment layer
 import { billingBalanceSurface } from "./billing_balance_surface.js";
 import { stripeCheckoutSurface } from "./stripe_checkout_surface.js";
+import { x402DepositSurface } from "./x402_deposit_surface.js";
 
 import type { SurfaceRegistration } from "../types.js";
 
@@ -87,6 +88,7 @@ export {
   userHomeMirrorSkillsSurface,
   webBotAuthSurface,
   webmcpSurface,
+  x402DepositSurface,
   zeroContextInvocationSurface,
 };
 
@@ -130,4 +132,5 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   // Batch 4 — Payment layer
   billingBalanceSurface,
   stripeCheckoutSurface,
+  x402DepositSurface,
 ];
