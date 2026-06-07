@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -46,7 +46,6 @@ POST to /api/invoke/dry-run
 | impl | `src/surfaces/speculative_execution_dry_run.ts` |
 | test | `test/surfaces/speculative-execution-dry-run.test.ts` |
 | task | project:eloquent port task 59 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/speculative_execution_dry_run.ts` |
 
 ## Host notes
 
