@@ -47,6 +47,9 @@ import { toolExecutionServiceSurface } from "./tool_execution_service.js";
 import { userHomeMirrorSkillsSurface } from "./user_home_mirror_skills.js";
 import { zeroContextInvocationSurface } from "./zero_context_invocation.js";
 
+// Phase 6: Batch 4 — Payment layer
+import { billingBalanceSurface } from "./billing_balance_surface.js";
+
 import type { SurfaceRegistration } from "../types.js";
 
 export {
@@ -56,6 +59,7 @@ export {
   agentSkillsIndexSurface,
   apiCatalogSurface,
   behavioralProfileRiskPostureSurface,
+  billingBalanceSurface,
   composableGraphExportSurface,
   costAwareInvocationSurface,
   discoveryMetadataCardsSurface,
@@ -121,4 +125,6 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   toolExecutionServiceSurface,
   userHomeMirrorSkillsSurface,
   zeroContextInvocationSurface,
+  // Batch 4 — Payment layer
+  billingBalanceSurface,
 ];
