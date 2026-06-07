@@ -19,6 +19,7 @@ import { sitemapXmlSurface } from "./sitemap_xml.js";
 
 // Phase 2: Batch 1 — Pure document surfaces
 import { discoveryMetadataCardsSurface } from "./discovery_metadata_cards.js";
+import { machineReadableRecoveryGuidanceSurface } from "./machine_readable_recovery_guidance.js";
 import { schemaFirstRoutingDescriptionsSurface } from "./schema_first_routing_descriptions.js";
 
 import type { SurfaceRegistration } from "../types.js";
@@ -31,6 +32,7 @@ export {
   humanHomepageSurface,
   linkHeadersSurface,
   llmsTxtSurface,
+  machineReadableRecoveryGuidanceSurface,
   mcpServerCardSurface,
   oauthDiscoverySurface,
   robotsTxtSurface,
@@ -52,4 +54,5 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   // Batch 1 — Pure document surfaces
   discoveryMetadataCardsSurface,
   schemaFirstRoutingDescriptionsSurface,
+  machineReadableRecoveryGuidanceSurface,
 ];
