@@ -7,6 +7,7 @@ import {
   mountAll,
   registerSurface,
   resetSurfaces,
+  siweWalletAuthSurface,
   stripeCheckoutSurface,
   x402DepositSurface,
 } from "eloquentsurfaces";
@@ -53,6 +54,16 @@ export interface AppDeps {
   auth0Secret: string;
   /** Canonical base URL of this deployment; must match Auth0 callback. */
   appBaseUrl: string;
+  /**
+   * SIWE configuration knobs (SPEC §15). Optional — when omitted, the
+   * backend derives a working bundle from `appBaseUrl` (host → domain,
+   * full URL → uri, chain id 1, statement "Sign in to Eloquent"). Hosts
+   * embedding a different SIWE domain (e.g. running behind a custom CDN
+   * host) override the defaults here.
+   */
+  siweDomain?: string;
+  siweStatement?: string;
+  siweChainId?: number;
   /** When true, Set-Cookie includes `; Secure`. Defaults to true. */
   secureCookies?: boolean;
   /**
@@ -115,6 +126,9 @@ export function createAccountApp(deps: AppDeps): Hono {
     auth0ClientSecret,
     auth0Secret,
     appBaseUrl,
+    siweDomain,
+    siweStatement,
+    siweChainId,
     secureCookies = true,
     e2eTestMode = false,
   } = deps;
@@ -201,6 +215,18 @@ export function createAccountApp(deps: AppDeps): Hono {
   // routing contract is part of the §6 JSON API and not the HTML shell. When
   // x402 is unconfigured (empty facilitator or receive address) the handler
   // returns a 503 envelope and the surface renders it.
+  // Build the SIWE options bundle once so every wallet_* dispatch sees the
+  // same domain/uri/chain id. Default the EIP-4361 domain to the host of
+  // `appBaseUrl` — Auth0 callbacks already require these to align.
+  const resolvedSiweDomain = siweDomain
+    ?? (() => {
+      try {
+        return appBaseUrl ? new URL(appBaseUrl).host : "localhost";
+      } catch {
+        return "localhost";
+      }
+    })();
+
   const backendHandlers = createAccountBackend({
     db,
     stripe,
@@ -210,12 +236,22 @@ export function createAccountApp(deps: AppDeps): Hono {
     x402Asset,
     serviceFeeRate,
     appBaseUrl,
+    siweOptions: {
+      domain: resolvedSiweDomain,
+      appBaseUrl: appBaseUrl || "http://localhost",
+      statement: siweStatement ?? "Sign in to Eloquent",
+      chainId: siweChainId ?? 1,
+    },
   });
 
   resetSurfaces();
   registerSurface(x402DepositSurface);
   registerSurface(billingBalanceSurface);
   registerSurface(stripeCheckoutSurface);
+  // /api/wallet/* routes — NOT bearer-authenticated (the SIWE signature on
+  // the request body is the auth, per SPEC §13.5). Note the absence of any
+  // `app.use("/api/wallet/*", authMiddleware)` above — that is intentional.
+  registerSurface(siweWalletAuthSurface);
 
   // If the web mount is configured, register its surfaces too — they
   // contribute discovery + the homepage view. The single `mountAll` below

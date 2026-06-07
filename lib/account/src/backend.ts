@@ -5,6 +5,7 @@ import {
   upsertSpecialist,
   createWalletSpecialist,
   getSpecialistById,
+  getSpecialistByWallet,
   createAgentSpecialist,
   setSpendCaps,
   disableSpecialist,
@@ -14,7 +15,14 @@ import {
 import {
   createApiKey,
   revokeApiKey,
+  listApiKeys,
 } from "./lib/api-keys.js";
+import {
+  createSiweChallenge,
+  verifySiweSignature,
+  normalizeAddress,
+  type SiweOptions,
+} from "./lib/siwe.js";
 import {
   ensureStripeCustomer,
   getEffectiveBalance,
@@ -62,6 +70,14 @@ export interface AccountBackendDeps {
    * real value through.
    */
   appBaseUrl?: string;
+  /**
+   * SIWE (Sign-In With Ethereum) options bundle (SPEC §15.2, §15.4) used by
+   * the four wallet_* handlers. When omitted, the handlers fall back to a
+   * derived bundle that uses the host of `appBaseUrl` as the EIP-4361
+   * domain, `"Sign in to Eloquent"` as the statement, and chain id 1
+   * (mainnet). `createAccountApp` derives these from its own deps.
+   */
+  siweOptions?: SiweOptions;
 }
 
 export interface ToolHandler {
@@ -85,7 +101,26 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
     x402Asset = "USDC",
     serviceFeeRate = 0,
     appBaseUrl = "",
+    siweOptions,
   } = deps;
+
+  // Derive a working SiweOptions bundle when the host didn't pass one. We
+  // pull the EIP-4361 `domain` from the host of `appBaseUrl` and fall back
+  // to `"localhost"` if `appBaseUrl` is empty or unparseable — tests run
+  // with these defaults and the canonical service always supplies the real
+  // bundle from `createAccountApp`.
+  const resolvedSiweOptions: SiweOptions = siweOptions ?? {
+    domain: (() => {
+      try {
+        return appBaseUrl ? new URL(appBaseUrl).host : "localhost";
+      } catch {
+        return "localhost";
+      }
+    })(),
+    appBaseUrl: appBaseUrl || "http://localhost",
+    statement: "Sign in to Eloquent",
+    chainId: 1,
+  };
 
   return {
     async upsert_specialist(args) {
@@ -527,6 +562,203 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
           tx_hash: txHash,
         },
         headers: { "X-Payment-Response": xPaymentResponse },
+      };
+    },
+
+    // -----------------------------------------------------------------------
+    // wallet_challenge / wallet_verify / wallet_revoke_key / wallet_rotate_key
+    // (SPEC §15.4) — the four ToolHandlers dispatched by
+    // `siwe_wallet_auth_surface`. Wallet routes are NOT bearer-authenticated;
+    // the SIWE signature on each request body is the auth, so these handlers
+    // derive caller identity from the recovered signer address rather than
+    // from `ctx.principal`. Errors are returned as `{status, body}` envelopes
+    // so the surface renders precise 400/401/404 codes without the handler
+    // depending on Hono.
+    // -----------------------------------------------------------------------
+
+    async wallet_challenge(args) {
+      const { address } = args as { address?: unknown };
+
+      if (typeof address !== "string" || address.length === 0) {
+        return {
+          status: 400,
+          body: { error: "address query parameter required" },
+        };
+      }
+
+      // `normalizeAddress` throws on any input that isn't a well-formed
+      // Ethereum address. Catch + return a 400 envelope so the surface
+      // renders the right status without leaking stack frames.
+      let normalized: string;
+      try {
+        normalized = normalizeAddress(address);
+      } catch (err) {
+        return {
+          status: 400,
+          body: { error: err instanceof Error ? err.message : "Invalid address" },
+        };
+      }
+
+      const { message, nonce } = await createSiweChallenge(
+        db,
+        normalized,
+        resolvedSiweOptions,
+      );
+      return { message, nonce };
+    },
+
+    async wallet_verify(args) {
+      const { message, signature } = args as {
+        message?: unknown;
+        signature?: unknown;
+      };
+
+      if (typeof message !== "string" || typeof signature !== "string") {
+        return {
+          status: 400,
+          body: { error: "message and signature required" },
+        };
+      }
+
+      const recovered = await verifySiweSignature(
+        db,
+        message,
+        signature,
+        resolvedSiweOptions,
+      );
+      if (recovered === null) {
+        return {
+          status: 401,
+          body: { error: "Invalid or expired signature" },
+        };
+      }
+
+      // `verifySiweSignature` returns the EIP-55 checksummed address. We
+      // look up the specialists row by the lowercased form to match how
+      // `createWalletSpecialist` stores the address.
+      const existing = await getSpecialistByWallet(db, recovered);
+      if (existing) {
+        return {
+          address: recovered,
+          user_id: existing.id,
+          is_new_user: false,
+        };
+      }
+
+      const { specialist, apiKey } = await createWalletSpecialist(db, recovered);
+      return {
+        address: recovered,
+        user_id: specialist.id,
+        is_new_user: true,
+        api_key: apiKey,
+      };
+    },
+
+    async wallet_revoke_key(args) {
+      const { message, signature, key_id } = args as {
+        message?: unknown;
+        signature?: unknown;
+        key_id?: unknown;
+      };
+
+      if (
+        typeof message !== "string"
+        || typeof signature !== "string"
+        || typeof key_id !== "string"
+      ) {
+        return {
+          status: 400,
+          body: { error: "message, signature, and key_id required" },
+        };
+      }
+
+      const recovered = await verifySiweSignature(
+        db,
+        message,
+        signature,
+        resolvedSiweOptions,
+      );
+      if (recovered === null) {
+        return {
+          status: 401,
+          body: { error: "Invalid or expired signature" },
+        };
+      }
+
+      const specialist = await getSpecialistByWallet(db, recovered);
+      if (!specialist) {
+        return {
+          status: 404,
+          body: { error: "No account found for this wallet" },
+        };
+      }
+
+      // Scope the revoke to this wallet's specialist so one wallet cannot
+      // revoke another wallet's key by guessing its uuid.
+      const revoked = await revokeApiKey(db, key_id, specialist.id);
+      if (!revoked) {
+        return {
+          status: 404,
+          body: { error: "Key not found or already revoked" },
+        };
+      }
+
+      return { revoked: true, key_id };
+    },
+
+    async wallet_rotate_key(args) {
+      const { message, signature } = args as {
+        message?: unknown;
+        signature?: unknown;
+      };
+
+      if (typeof message !== "string" || typeof signature !== "string") {
+        return {
+          status: 400,
+          body: { error: "message and signature required" },
+        };
+      }
+
+      const recovered = await verifySiweSignature(
+        db,
+        message,
+        signature,
+        resolvedSiweOptions,
+      );
+      if (recovered === null) {
+        return {
+          status: 401,
+          body: { error: "Invalid or expired signature" },
+        };
+      }
+
+      const specialist = await getSpecialistByWallet(db, recovered);
+      if (!specialist) {
+        return {
+          status: 404,
+          body: { error: "No account found for this wallet" },
+        };
+      }
+
+      // Revoke each active key individually so each emits its own
+      // `key.revoked` audit event with the wallet's specialist as actor.
+      // `listApiKeys` returns rows in newest-first order; we only attempt to
+      // revoke rows that aren't already revoked (revokedAt is null).
+      const existingKeys = await listApiKeys(db, specialist.id);
+      let revokedCount = 0;
+      for (const key of existingKeys) {
+        if (key.revokedAt) continue;
+        const ok = await revokeApiKey(db, key.id, specialist.id);
+        if (ok) revokedCount += 1;
+      }
+
+      const created = await createApiKey(db, specialist.id, "rotated via SIWE");
+      return {
+        revoked_count: revokedCount,
+        api_key: created.plaintextKey,
+        key_id: created.id,
+        key_prefix: created.keyPrefix,
+        warning: "Store this API key now — it cannot be retrieved later.",
       };
     },
   };
