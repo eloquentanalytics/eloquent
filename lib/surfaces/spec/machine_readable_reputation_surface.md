@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -47,7 +47,6 @@ GET request to /api/reputation or /api/reputation/models
 | impl | `src/surfaces/machine_readable_reputation_surface.ts` |
 | test | `test/surfaces/machine-readable-reputation-surface.test.ts` |
 | task | project:eloquent port task 53 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/machine_readable_reputation_surface.ts` |
 
 ## Host notes
 
