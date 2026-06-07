@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** service-light
 - **registration:** active (mount)
 
@@ -52,7 +52,6 @@ GET request to /api/models or /models
 | impl | `src/surfaces/model_variant_seo_surface.ts` |
 | test | `test/surfaces/model-variant-seo-surface.test.ts` |
 | task | project:eloquent port task 71 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/model_variant_seo_surface.ts` |
 
 ## Host notes
 
