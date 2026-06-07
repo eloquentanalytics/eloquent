@@ -126,9 +126,21 @@ describe("agent shell at GET / (web-agent.md)", () => {
     const res = await app.request("/");
     const html = await res.text();
     // Visible-equivalence rule: no cloaking, no off-screen prompt-injection text.
-    expect(html).not.toMatch(/color:\s*#?fff[a-f0-9]*;[^"]*background:\s*#?fff/i);
+    // White-on-white: scan each CSS declaration block and reject any that
+    // sets both color and background to white. Tolerate newlines + line
+    // continuations but stop at the closing brace so unrelated rules don't
+    // bleed together.
+    const blocks = html.match(/\{[^{}]*\}/g) ?? [];
+    for (const blk of blocks) {
+      const hasWhiteText = /color:\s*(#fff(?:fff)?\b|white\b|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\))/i.test(blk);
+      const hasWhiteBg = /background(?:-color)?:\s*(?:[^;]*?\s)?(#fff(?:fff)?\b|white\b|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\))/i.test(blk);
+      expect(hasWhiteText && hasWhiteBg, `white-on-white in CSS block: ${blk}`).toBe(false);
+    }
     expect(html).not.toMatch(/left:\s*-9999px/i);
     expect(html).not.toMatch(/font-size:\s*0\b/i);
+    // Also reject opacity:0 paired with absolute positioning (common
+    // off-screen / invisible-text idiom).
+    expect(html).not.toMatch(/opacity:\s*0[^.\d]/i);
   });
 
   it("does not put aria-hidden on any focusable content", async () => {
