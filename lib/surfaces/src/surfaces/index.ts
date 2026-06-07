@@ -29,6 +29,7 @@ import { schemaFirstRoutingDescriptionsSurface } from "./schema_first_routing_de
 import { composableGraphExportSurface } from "./composable_graph_export.js";
 import { intentSignatureMatchingSurface } from "./intent_signature_matching.js";
 import { sdkGeneratedExamplesSurface } from "./sdk_generated_examples_and_quickstarts.js";
+import { speculativeExecutionDryRunSurface } from "./speculative_execution_dry_run.js";
 
 import type { SurfaceRegistration } from "../types.js";
 
@@ -52,6 +53,7 @@ export {
   schemaFirstRoutingDescriptionsSurface,
   sdkGeneratedExamplesSurface,
   sitemapXmlSurface,
+  speculativeExecutionDryRunSurface,
 };
 
 export const builtinSurfaces: SurfaceRegistration[] = [
@@ -76,4 +78,5 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   composableGraphExportSurface,
   intentSignatureMatchingSurface,
   sdkGeneratedExamplesSurface,
+  speculativeExecutionDryRunSurface,
 ];
