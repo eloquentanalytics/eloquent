@@ -39,6 +39,7 @@ import { webBotAuthSurface } from "./web_bot_auth_surface.js";
 import { webmcpSurface } from "./webmcp_surface.js";
 
 // Phase 5: Batch 5 — Heavy surfaces (declaration-only or lightweight)
+import { freeUnauthenticatedInvocationSurface } from "./free_unauthenticated_invocation.js";
 import { staticAnonymousHtmlSurface } from "./static_anonymous_html.js";
 import { toolExecutionServiceSurface } from "./tool_execution_service.js";
 
@@ -54,6 +55,7 @@ export {
   composableGraphExportSurface,
   costAwareInvocationSurface,
   discoveryMetadataCardsSurface,
+  freeUnauthenticatedInvocationSurface,
   humanHomepageSurface,
   intentSignatureMatchingSurface,
   linkHeadersSurface,
@@ -104,6 +106,7 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   webBotAuthSurface,
   webmcpSurface,
   // Batch 5 — Heavy surfaces
+  freeUnauthenticatedInvocationSurface,
   staticAnonymousHtmlSurface,
   toolExecutionServiceSurface,
 ];
