@@ -830,6 +830,55 @@ Response: `200 {"stripe_customer_id": <text>}`.
 
 ---
 
+`POST /api/checkout` — authenticated.
+
+Served by the **`stripe_checkout_surface`** federated surface (`lib/surfaces`),
+not by a hand-rolled route in this library. The surface dispatches the
+in-process **`create_checkout_session`** tool handler (§8). The
+`createAccountApp` adapter merges `specialistId` from the authenticated
+principal into the args (the request body, which carries `{amount_cents}`)
+before invoking the handler. The surface itself short-circuits with `401
+{"error":"Authentication required"}` when the principal is anonymous, so the
+handler runs only for authenticated callers.
+
+Body: `{"amount_cents": <int>}`. Required. `amount_cents` must be an integer
+in the inclusive range `[100, 100000]`; otherwise the handler throws and the
+surface renders an error response (HTTP 400 problem+json via the surface
+library's common error handler).
+
+The handler logic:
+1. Validate `amount_cents` (integer, `100 ≤ amount_cents ≤ 100000`).
+2. Look up the specialist via `getSpecialistById` (§9). If missing, error.
+3. Ensure a Stripe customer via `ensureStripeCustomer` (§7.1) — idempotent.
+4. Compute the gross charge: `gross = round(amount_cents * (1 +
+   SERVICE_FEE_RATE))`. The customer pays the gross; the platform retains
+   the fee and credits the user with `amount_cents` once the webhook fires.
+5. Call `stripe.checkout.sessions.create({...})` with:
+   - `payment_method_types: ["card"]`, `mode: "payment"`
+   - `customer: <stripe_customer_id>`
+   - one line item with `price_data.currency = "usd"`,
+     `product_data.name = "Eloquent Credits"`, `unit_amount = gross`,
+     `quantity: 1`
+   - `metadata: {credit_amount_cents: String(amount_cents), source_app:
+     "account"}` — read back by the `checkout.session.completed` webhook
+     (§6.5) when minting the eventual internal credit grant.
+   - `success_url: <APP_BASE_URL>/pricing?success=true`
+   - `cancel_url:  <APP_BASE_URL>/pricing?canceled=true`
+6. Return `{"url": <session.url>, "session_id": <session.id>}`.
+
+Response on success: `200 {"url": <text>, "session_id": <text>}`. The actual
+credit grant is created later by the `checkout.session.completed` webhook
+(§6.5); this endpoint only *initiates* the hosted-checkout flow.
+
+Errors:
+- `401 {"error":"Authentication required"}` if no principal (surface
+  short-circuit, before the handler runs).
+- `400` on invalid `amount_cents` (missing, non-integer, below 100, above
+  100000) — surfaced as RFC 9457 problem+json by the surface library's
+  common error handler when the handler throws.
+
+---
+
 `GET /api/billing/balance/:id` — owner only.
 
 Behavior:
@@ -1388,6 +1437,7 @@ takes a single object of arguments and returns a value (typed per tool).
 | `create_api_key`           | `{specialistId, label?}`                                                                                | `{plaintextKey, id, keyPrefix, label, createdAt}`        |
 | `revoke_api_key`           | `{keyId, specialistId?}`                                                                                | `boolean` (true iff a row was revoked)                   |
 | `ensure_stripe_customer`   | `{specialistId, email}`                                                                                 | `stripeCustomerId: string`                               |
+| `create_checkout_session`  | `{specialistId, amount_cents}` (specialistId filled by adapter from `ctx.principal.id` when dispatched by `stripe_checkout_surface`)            | `{url: string, session_id: string}`                      |
 | `get_balance`              | `{specialistId}` (filled by adapter from `ctx.principal.id` when dispatched by `billing_balance_surface`) | `{balanceCents, usageCents, heldCents}`                  |
 | `record_usage_event`       | `{specialistId, costMills, identifier, metadata?}`                                                      | `{recorded: boolean, eventId?, reason?, cap?}`           |
 | `create_credit_grant`      | `{specialistId, amountCents, idempotencyKey, category?, source?, expiresAt?}`                           | `{granted: boolean, grantId: string}`                    |
@@ -1770,12 +1820,13 @@ service can satisfy (DB + Stripe + chain access). They are registered
 explicitly inside `createAccountApp`, and the single `mountAll(...)` call
 in `createAccountApp` mounts them onto the Hono app **regardless of
 whether `deps.web` is configured**. The federated surfaces always serve
-their HTTP routes (e.g. `POST /api/deposit`, `GET /api/balance`) so a
-headless JSON-only deployment that omits the web shells still exposes the
-payment endpoints. `billing_balance_surface` and `x402_deposit_surface` are
-both registered against the same `mountAll` invocation; the API bearer
-middleware (§5.1) is applied to `/api/balance` alongside `/api/deposit` so
-the surface's `resolvePrincipal` sees the stamped `specialistId` and the
+their HTTP routes (e.g. `POST /api/deposit`, `GET /api/balance`, `POST
+/api/checkout`) so a headless JSON-only deployment that omits the web
+shells still exposes the payment endpoints. `billing_balance_surface`,
+`x402_deposit_surface`, and `stripe_checkout_surface` are all registered
+against the same `mountAll` invocation; the API bearer middleware (§5.1)
+is applied to `/api/balance`, `/api/deposit`, and `/api/checkout` so each
+surface's `resolvePrincipal` sees the stamped `specialistId` and the
 adapter can merge it into the dispatched tool args.
 
 `mountAccountWeb` (the helper for the homepage + distribution surfaces)
