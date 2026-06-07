@@ -5,6 +5,7 @@
  * registers each via registerSurface().
  */
 
+// Phase 1: Original builtins
 import { a2aAgentCardSurface } from "./a2a_agent_card.js";
 import { agentHomepageSurface } from "./agent_homepage.js";
 import { apiCatalogSurface } from "./api_catalog.js";
@@ -15,12 +16,17 @@ import { mcpServerCardSurface } from "./mcp_server_card.js";
 import { oauthDiscoverySurface } from "./oauth_discovery.js";
 import { robotsTxtSurface } from "./robots_txt.js";
 import { sitemapXmlSurface } from "./sitemap_xml.js";
+
+// Phase 2: Batch 1 — Pure document surfaces
+import { discoveryMetadataCardsSurface } from "./discovery_metadata_cards.js";
+
 import type { SurfaceRegistration } from "../types.js";
 
 export {
   a2aAgentCardSurface,
   agentHomepageSurface,
   apiCatalogSurface,
+  discoveryMetadataCardsSurface,
   humanHomepageSurface,
   linkHeadersSurface,
   llmsTxtSurface,
@@ -41,4 +47,6 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   linkHeadersSurface,
   agentHomepageSurface,
   humanHomepageSurface,
+  // Batch 1 — Pure document surfaces
+  discoveryMetadataCardsSurface,
 ];
