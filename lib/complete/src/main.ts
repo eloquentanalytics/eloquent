@@ -7,6 +7,7 @@ import {
   DEFAULT_KEY_CACHE_TTL_MS,
   registerKeyRoutes,
 } from "./auth/index.js";
+import { AccountClient } from "./auth/account-client.js";
 import type { KeyStore } from "./auth/index.js";
 import type { HandlerDeps } from "./handler.js";
 import { ensureSchema } from "./schema.js";
@@ -16,6 +17,8 @@ import { registerWorkerRoutes, registerClientJobRoutes } from "./jobs-routes.js"
 const port = parseInt(process.env.PORT ?? "3000", 10);
 const eloquentApiKey = process.env.ELOQUENT_API_KEY ?? "";
 const databaseUrl = process.env.DATABASE_URL ?? "";
+const accountBaseUrl = process.env.ACCOUNT_BASE_URL ?? "";
+const accountApiKey = process.env.ACCOUNT_API_KEY ?? "";
 const keyCacheTtlMs = parseInt(
   process.env.KEY_CACHE_TTL_MS ?? String(DEFAULT_KEY_CACHE_TTL_MS),
   10,
@@ -73,9 +76,23 @@ const handlerDeps: HandlerDeps = {
 
 let keyStore: KeyStore | undefined;
 
-const accountStore = new AccountKeyStore(pgPool);
+if (!accountBaseUrl || !accountApiKey) {
+  logger.error(
+    "ACCOUNT_BASE_URL and ACCOUNT_API_KEY are required (writes are delegated over HTTP per SPEC §1.2)",
+  );
+  process.exit(1);
+}
+
+const accountClient = new AccountClient({
+  baseUrl: accountBaseUrl,
+  apiKey: accountApiKey,
+});
+const accountStore = new AccountKeyStore(pgPool, accountClient);
 keyStore = new CachingKeyStore(accountStore, keyCacheTtlMs);
-logger.info("API key store enabled (account schema)");
+logger.info(
+  { accountBaseUrl },
+  "API key store enabled (reads: cross-schema SELECT; writes: HTTP to account)",
+);
 
 const app = createApp(handlerDeps, {
   logger,

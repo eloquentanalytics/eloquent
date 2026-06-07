@@ -1,7 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import type { AccountClient } from "./account-client.js";
 import type { KeyMetadata, KeyStore } from "./store.js";
 
-const KEY_PREFIX = "eqk-";
 const ACCOUNT_SCHEMA = "account";
 
 /**
@@ -11,56 +10,43 @@ export interface PgLike {
   query(text: string, params?: unknown[]): Promise<{ rows: Record<string, unknown>[]; rowCount: number | null }>;
 }
 
-function generateKey(): string {
-  return KEY_PREFIX + randomBytes(32).toString("base64url");
-}
-
-function hashKey(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
-
 /**
- * KeyStore adapter that reads from the account schema's api_keys table.
- * Complete's CachingKeyStore wraps this adapter.
+ * KeyStore adapter for account-owned API keys.
  *
- * Read operations (getByHash, listKeys) query account.api_keys directly
- * via cross-schema SELECT (granted in db/bootstrap.sql).
+ * Reads (`getByHash`, `listKeys`) query `account.api_keys` directly via the
+ * documented hot-path cross-schema SELECT exception (CLAUDE.md §Auth,
+ * SPEC §1.2, db/bootstrap.sql, dev/DATA_MODEL.md).
+ *
+ * Writes (`createKey`, `revokeById`, `touchLastUsed`) are delegated over
+ * HTTP to the sibling account container via `AccountClient` — the
+ * `complete` Postgres role only has SELECT on `account.api_keys`, so any
+ * direct INSERT/UPDATE here would fail with `permission denied for table
+ * api_keys`. The HTTP target is the in-network docker-compose service
+ * (`ACCOUNT_BASE_URL=http://account:3000`), not the public origin.
  *
  * Auth-path gates applied in `getByHash` (kept in sync with
  * lib/account/src/lib/api-keys.ts `lookupApiKey`):
  *   - key.revoked_at must be null
  *   - key.expires_at must be null or in the future
  *   - specialist.disabled_at must be null (when the key has a specialist)
- *   - if the specialist has an owner_id, the owner's disabled_at must also be null
+ *   - if the specialist has an owner_id, the owner's disabled_at must also
+ *     be null
  * Any failed gate maps to `revoked: true` so the downstream middleware
  * (which only checks `meta.revoked`) rejects the key. This collapses all
  * rejection reasons into one outcome, matching SPEC §5.2.
- *
- * Write operations (createKey, revokeById) also go directly to the account
- * schema for now. In production, these will be delegated to the account
- * service HTTP API once service keys are fully managed there.
  */
 export class AccountKeyStore implements KeyStore {
-  constructor(private readonly db: PgLike) {}
+  constructor(
+    private readonly db: PgLike,
+    private readonly client: AccountClient,
+  ) {}
 
+  /** Issue a service key. Delegates to `POST /api/keys` on the account container. */
   async createKey(opts?: { label?: string }): Promise<{
     key: string;
     metadata: KeyMetadata;
   }> {
-    const key = generateKey();
-    const hash = hashKey(key);
-    const id = crypto.randomUUID();
-    const label = opts?.label ?? "";
-    const prefix = key.slice(0, 8);
-
-    const res = await this.db.query(
-      `INSERT INTO ${ACCOUNT_SCHEMA}.api_keys (id, specialist_id, key_hash, key_prefix, label)
-       VALUES ($1, NULL, $2, $3, $4)
-       RETURNING id, specialist_id, label, created_at, last_used_at, revoked_at, expires_at`,
-      [id, hash, prefix, label],
-    );
-
-    return { key, metadata: rowToMetadata(res.rows[0]) };
+    return this.client.createServiceKey(opts?.label ?? "");
   }
 
   async getByHash(hash: string): Promise<KeyMetadata | null> {
@@ -95,23 +81,34 @@ export class AccountKeyStore implements KeyStore {
     return res.rows.map(rowToMetadata);
   }
 
+  /**
+   * Revoke a service key. Delegates to `DELETE /api/keys/{id}` on the
+   * account container. Returns null if the account service reports the
+   * key was not found (or was already revoked).
+   *
+   * NOTE: account does not yet expose `DELETE /api/keys/{id}` as of this
+   * change — only `DELETE /api/specialists/:id/keys/:keyId` (owner-only).
+   * Revocation will 404 against the current account container; tracked
+   * as a follow-up so account can add the service-key revoke surface.
+   * We still route through the HTTP client (not direct UPDATE) because
+   * the complete role does not have UPDATE on `account.api_keys`.
+   */
   async revokeById(id: string): Promise<KeyMetadata | null> {
-    const res = await this.db.query(
-      `UPDATE ${ACCOUNT_SCHEMA}.api_keys
-       SET revoked_at = now()
-       WHERE id = $1 AND revoked_at IS NULL
-       RETURNING id, specialist_id, label, created_at, last_used_at, revoked_at, expires_at`,
-      [id],
-    );
-    if (res.rows.length === 0) return null;
-    return rowToMetadata(res.rows[0]);
+    return this.client.revokeServiceKey(id);
   }
 
-  async touchLastUsed(hash: string): Promise<void> {
-    await this.db.query(
-      `UPDATE ${ACCOUNT_SCHEMA}.api_keys SET last_used_at = now() WHERE key_hash = $1`,
-      [hash],
-    );
+  /**
+   * No-op. Account auto-touches `last_used_at` as a best-effort side
+   * effect of its own auth lookup (SPEC §5.2 step 7); there is no
+   * dedicated HTTP endpoint for an external service to call, and the
+   * complete role does not have UPDATE on `account.api_keys`, so we
+   * cannot write directly either. The hot auth path on complete still
+   * resolves keys correctly via `getByHash`; staleness of `last_used_at`
+   * relative to complete-only traffic is the accepted trade-off until
+   * account exposes a touch-by-hash endpoint.
+   */
+  async touchLastUsed(_hash: string): Promise<void> {
+    /* intentional no-op — see method docstring */
   }
 }
 
