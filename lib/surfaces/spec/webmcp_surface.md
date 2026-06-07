@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -50,7 +50,6 @@ Browser detects WebMCP tools via navigator.modelContext API
 | impl | `src/surfaces/webmcp_surface.ts` |
 | test | `test/surfaces/webmcp-surface.test.ts` |
 | task | project:eloquent port task 62 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/webmcp_surface.ts` |
 
 ## Host notes
 
