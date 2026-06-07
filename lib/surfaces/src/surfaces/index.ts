@@ -27,6 +27,7 @@ import { schemaFirstRoutingDescriptionsSurface } from "./schema_first_routing_de
 
 // Phase 3: Batch 2 — Interactive surfaces
 import { composableGraphExportSurface } from "./composable_graph_export.js";
+import { costAwareInvocationSurface } from "./cost_aware_invocation.js";
 import { intentSignatureMatchingSurface } from "./intent_signature_matching.js";
 import { sdkGeneratedExamplesSurface } from "./sdk_generated_examples_and_quickstarts.js";
 import { speculativeExecutionDryRunSurface } from "./speculative_execution_dry_run.js";
@@ -47,6 +48,7 @@ export {
   apiCatalogSurface,
   behavioralProfileRiskPostureSurface,
   composableGraphExportSurface,
+  costAwareInvocationSurface,
   discoveryMetadataCardsSurface,
   humanHomepageSurface,
   intentSignatureMatchingSurface,
@@ -86,6 +88,7 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   machineReadableReputationSurface,
   // Batch 2 — Interactive surfaces
   composableGraphExportSurface,
+  costAwareInvocationSurface,
   intentSignatureMatchingSurface,
   sdkGeneratedExamplesSurface,
   speculativeExecutionDryRunSurface,
