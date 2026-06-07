@@ -1,0 +1,48 @@
+# Surface spec index
+
+One spec file per `pattern_id`. Reference as `surface:<pattern_id>` → `spec/<pattern_id>.md`.
+
+Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `moderation.md` (gate — not a surface).
+
+| pattern_id | status | tier | task | spec |
+| --- | --- | --- | --- | --- |
+| `a2a_agent_card` | shipped | builtin | — | [a2a_agent_card.md](./a2a_agent_card.md) |
+| `a2a_delegation_surface` | pending | routing | 63 | [a2a_delegation_surface.md](./a2a_delegation_surface.md) |
+| `agent_homepage` | shipped | builtin | — | [agent_homepage.md](./agent_homepage.md) |
+| `agent_skills_index_surface` | pending | routing | 55 | [agent_skills_index_surface.md](./agent_skills_index_surface.md) |
+| `api_catalog` | shipped | builtin | — | [api_catalog.md](./api_catalog.md) |
+| `behavioral_profile_risk_posture` | pending | routing | 54 | [behavioral_profile_risk_posture.md](./behavioral_profile_risk_posture.md) |
+| `billing_balance_surface` | pending | account-federated | 72 | [billing_balance_surface.md](./billing_balance_surface.md) |
+| `composable_graph_export` | pending | routing | 57 | [composable_graph_export.md](./composable_graph_export.md) |
+| `cost_aware_invocation` | pending | routing | 64 | [cost_aware_invocation.md](./cost_aware_invocation.md) |
+| `discovery_metadata_cards` | pending | routing | 50 | [discovery_metadata_cards.md](./discovery_metadata_cards.md) |
+| `feedback_loop_endpoint` | pending | service-light | 69 | [feedback_loop_endpoint.md](./feedback_loop_endpoint.md) |
+| `free_unauthenticated_invocation` | pending | routing | 67 | [free_unauthenticated_invocation.md](./free_unauthenticated_invocation.md) |
+| `human_homepage` | shipped | builtin | — | [human_homepage.md](./human_homepage.md) |
+| `intent_signature_matching` | pending | routing | 56 | [intent_signature_matching.md](./intent_signature_matching.md) |
+| `link_headers` | shipped | builtin | — | [link_headers.md](./link_headers.md) |
+| `llms_txt` | shipped | builtin | — | [llms_txt.md](./llms_txt.md) |
+| `machine_readable_recovery_guidance` | pending | routing | 52 | [machine_readable_recovery_guidance.md](./machine_readable_recovery_guidance.md) |
+| `machine_readable_reputation_surface` | pending | routing | 53 | [machine_readable_reputation_surface.md](./machine_readable_reputation_surface.md) |
+| `markdown_negotiation_surface` | pending | routing | 60 | [markdown_negotiation_surface.md](./markdown_negotiation_surface.md) |
+| `mcp_server_card` | shipped | builtin | — | [mcp_server_card.md](./mcp_server_card.md) |
+| `model_variant_seo_surface` | pending | service-light | 71 | [model_variant_seo_surface.md](./model_variant_seo_surface.md) |
+| `oauth_discovery` | shipped | builtin | — | [oauth_discovery.md](./oauth_discovery.md) |
+| `robots_txt` | shipped | builtin | — | [robots_txt.md](./robots_txt.md) |
+| `schema_first_routing_descriptions` | pending | routing | 51 | [schema_first_routing_descriptions.md](./schema_first_routing_descriptions.md) |
+| `sdk_generated_examples_and_quickstarts` | pending | routing | 58 | [sdk_generated_examples_and_quickstarts.md](./sdk_generated_examples_and_quickstarts.md) |
+| `site_tool_invocation` | shipped | site | — | [site_tool_invocation.md](./site_tool_invocation.md) |
+| `sitemap_xml` | shipped | builtin | — | [sitemap_xml.md](./sitemap_xml.md) |
+| `siwe_wallet_auth_surface` | pending | account-federated | 75 | [siwe_wallet_auth_surface.md](./siwe_wallet_auth_surface.md) |
+| `speculative_execution_dry_run` | pending | routing | 59 | [speculative_execution_dry_run.md](./speculative_execution_dry_run.md) |
+| `static_anonymous_html` | pending | routing | 65 | [static_anonymous_html.md](./static_anonymous_html.md) |
+| `streaming_status_partial_progress` | pending | service-bound | 76 | [streaming_status_partial_progress.md](./streaming_status_partial_progress.md) |
+| `stripe_checkout_surface` | pending | account-federated | 73 | [stripe_checkout_surface.md](./stripe_checkout_surface.md) |
+| `tool_execution_service` | pending | routing | 66 | [tool_execution_service.md](./tool_execution_service.md) |
+| `user_home_mirror_skills` | pending | service-light | 70 | [user_home_mirror_skills.md](./user_home_mirror_skills.md) |
+| `web_bot_auth_surface` | pending | routing | 61 | [web_bot_auth_surface.md](./web_bot_auth_surface.md) |
+| `webmcp_surface` | pending | routing | 62 | [webmcp_surface.md](./webmcp_surface.md) |
+| `x402_deposit_surface` | pending | account-federated | 74 | [x402_deposit_surface.md](./x402_deposit_surface.md) |
+| `zero_context_invocation` | pending | routing | 68 | [zero_context_invocation.md](./zero_context_invocation.md) |
+
+Total: 38 surfaces (11 shipped, 27 pending).
