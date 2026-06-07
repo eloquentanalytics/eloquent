@@ -1,5 +1,6 @@
 /**
- * Minimal worker SDK for the spec §5.4–§5.7 pull surface.
+ * Minimal worker SDK for the spec §5.4–§5.7 pull surface, after the
+ * task-42 1:1 collapse.
  *
  *   const worker = new CompleteWorker({
  *     baseUrl: "https://complete.eloquentanalytics.com",
@@ -8,8 +9,8 @@
  *   });
  *
  *   await worker.runForever(async (job) => {
- *     // job.id, job.claim_epoch, job.request (OpenAI Chat Completions
- *     // request body), job.claim_expires_at
+ *     // job.id, job.request (OpenAI Chat Completions request body),
+ *     // job.claim_expires_at
  *     return openaiShapedResponse;
  *   });
  *
@@ -17,15 +18,17 @@
  * shape the caller produces. The service's POST /v1/jobs/{id}/result
  * route validates that shape on receive.
  *
+ * The worker authenticates as the specialist that owns the rows it is
+ * eligible for; the server reads the specialist from the auth context,
+ * so the SDK no longer carries it in any request body. There is no
+ * fencing token to echo.
+ *
  * Heartbeat policy: half the claim window. If JOB_CLAIM_WINDOW_MS is
- * 30s (server default), the SDK heartbeats every 15s. The handler
- * timeout is the full window — workers that exceed it lose the
- * lease via the fencing-token mismatch on the next state-change.
+ * 30s (server default), the SDK heartbeats every 15s.
  */
 
-export interface ClaimedJob {
+export interface FetchedJob {
   id: string;
-  claim_epoch: number;
   claim_expires_at: string;
   request: Record<string, unknown>;
   deadline_at: string;
@@ -34,6 +37,12 @@ export interface ClaimedJob {
 export interface CompleteWorkerOptions {
   baseUrl: string;
   apiKey: string;
+  /**
+   * The worker specialist this SDK instance polls as. The server
+   * validates that the bearer key belongs to this specialist; the SDK
+   * only uses this for logging and (eventually) for distinguishing
+   * multiple in-process workers behind one key.
+   */
   workerSpecialistId: string;
   /** Poll interval when the queue is empty (ms). Default 2000. */
   idlePollMs?: number;
@@ -49,7 +58,7 @@ export interface CompleteWorkerOptions {
 }
 
 export interface WorkerHandler {
-  (job: ClaimedJob): Promise<Record<string, unknown>>;
+  (job: FetchedJob): Promise<Record<string, unknown>>;
 }
 
 export class CompleteWorker {
@@ -76,42 +85,37 @@ export class CompleteWorker {
   }
 
   /**
-   * Claim the next pending job. Returns null when the queue is empty.
+   * Fetch the next pending job bound to this worker's specialist.
+   * Returns null when the queue is empty.
    */
-  async claim(): Promise<ClaimedJob | null> {
-    const res = await this.fetchImpl(`${this.baseUrl}/v1/jobs/claim`, {
+  async fetchNext(): Promise<FetchedJob | null> {
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/jobs/next`, {
       method: "POST",
       headers: this.authHeaders(),
-      body: JSON.stringify({ claim_specialist_id: this.workerSpecialistId }),
+      body: JSON.stringify({}),
     });
     if (res.status === 204) return null;
     if (!res.ok) {
-      throw new Error(`claim failed: ${res.status} ${await res.text()}`);
+      throw new Error(`fetchNext failed: ${res.status} ${await res.text()}`);
     }
-    return (await res.json()) as ClaimedJob;
+    return (await res.json()) as FetchedJob;
   }
 
   /**
    * Extend the lease. Returns the new claim_expires_at, or throws on
-   * a stale fencing token (the worker has lost the claim).
+   * a 409 (the row is bound to a different specialist or is terminal).
    */
-  async heartbeat(
-    jobId: string,
-    claimEpoch: number,
-  ): Promise<{ claim_expires_at: string }> {
+  async heartbeat(jobId: string): Promise<{ claim_expires_at: string }> {
     const res = await this.fetchImpl(
       `${this.baseUrl}/v1/jobs/${jobId}/heartbeat`,
       {
         method: "POST",
         headers: this.authHeaders(),
-        body: JSON.stringify({
-          claim_specialist_id: this.workerSpecialistId,
-          claim_epoch: claimEpoch,
-        }),
+        body: JSON.stringify({}),
       },
     );
     if (res.status === 409) {
-      throw new StaleFencingTokenError(jobId, claimEpoch);
+      throw new JobBindingLostError(jobId);
     }
     if (!res.ok) {
       throw new Error(`heartbeat failed: ${res.status} ${await res.text()}`);
@@ -124,20 +128,15 @@ export class CompleteWorker {
    */
   async deliverResult(
     jobId: string,
-    claimEpoch: number,
     result: Record<string, unknown>,
   ): Promise<void> {
     const res = await this.fetchImpl(`${this.baseUrl}/v1/jobs/${jobId}/result`, {
       method: "POST",
       headers: this.authHeaders(),
-      body: JSON.stringify({
-        claim_specialist_id: this.workerSpecialistId,
-        claim_epoch: claimEpoch,
-        result,
-      }),
+      body: JSON.stringify({ result }),
     });
     if (res.status === 409) {
-      throw new StaleFencingTokenError(jobId, claimEpoch);
+      throw new JobBindingLostError(jobId);
     }
     if (!res.ok) {
       throw new Error(`deliver result failed: ${res.status} ${await res.text()}`);
@@ -150,20 +149,15 @@ export class CompleteWorker {
    */
   async deliverError(
     jobId: string,
-    claimEpoch: number,
     error: Record<string, unknown>,
   ): Promise<void> {
     const res = await this.fetchImpl(`${this.baseUrl}/v1/jobs/${jobId}/result`, {
       method: "POST",
       headers: this.authHeaders(),
-      body: JSON.stringify({
-        claim_specialist_id: this.workerSpecialistId,
-        claim_epoch: claimEpoch,
-        error,
-      }),
+      body: JSON.stringify({ error }),
     });
     if (res.status === 409) {
-      throw new StaleFencingTokenError(jobId, claimEpoch);
+      throw new JobBindingLostError(jobId);
     }
     if (!res.ok) {
       throw new Error(`deliver error failed: ${res.status} ${await res.text()}`);
@@ -171,21 +165,18 @@ export class CompleteWorker {
   }
 
   /**
-   * Voluntarily abandon a claim and return it to 'pending'. Use this
-   * on graceful shutdown so the sweeper doesn't have to wait the full
-   * lease window.
+   * Voluntarily abandon the lease and return the row to 'pending'.
+   * The row stays bound to this specialist; it will resume on the next
+   * `fetchNext`. Use this on graceful shutdown so the sweeper doesn't
+   * have to wait the full lease window.
    */
-  async release(jobId: string, claimEpoch: number, reason: string): Promise<void> {
+  async release(jobId: string, reason: string): Promise<void> {
     const res = await this.fetchImpl(
       `${this.baseUrl}/v1/jobs/${jobId}/release`,
       {
         method: "POST",
         headers: this.authHeaders(),
-        body: JSON.stringify({
-          claim_specialist_id: this.workerSpecialistId,
-          claim_epoch: claimEpoch,
-          reason,
-        }),
+        body: JSON.stringify({ reason }),
       },
     );
     if (res.status === 409) {
@@ -198,22 +189,22 @@ export class CompleteWorker {
   }
 
   /**
-   * Run the handler once: claim, heartbeat-while-running, deliver.
+   * Run the handler once: fetch, heartbeat-while-running, deliver.
    * Returns true if a job was handled, false if the queue was empty.
    * Errors from the handler are forwarded as a 'failed' delivery; the
    * function does NOT re-throw them.
    */
   async runOnce(handler: WorkerHandler): Promise<boolean> {
-    const job = await this.claim();
+    const job = await this.fetchNext();
     if (!job) return false;
 
     const stopHeartbeat = this.startHeartbeat(job);
     try {
       const result = await handler(job);
-      await this.deliverResult(job.id, job.claim_epoch, result);
+      await this.deliverResult(job.id, result);
     } catch (err) {
       const message = err instanceof Error ? err.message : "worker error";
-      await this.deliverError(job.id, job.claim_epoch, {
+      await this.deliverError(job.id, {
         error: { type: "worker_error", message },
       }).catch((e) => {
         this.logger.error(
@@ -228,8 +219,8 @@ export class CompleteWorker {
   }
 
   /**
-   * Loop forever: claim → run → deliver, then claim again. Sleeps
-   * `idlePollMs` between empty claims. Call `stop()` to break out at
+   * Loop forever: fetch → run → deliver, then fetch again. Sleeps
+   * `idlePollMs` between empty fetches. Call `stop()` to break out at
    * the next idle boundary.
    */
   async runForever(handler: WorkerHandler): Promise<void> {
@@ -253,14 +244,18 @@ export class CompleteWorker {
     this.stopped = true;
   }
 
-  private startHeartbeat(job: ClaimedJob): () => void {
+  private startHeartbeat(job: FetchedJob): () => void {
     const handle = setInterval(async () => {
       try {
-        await this.heartbeat(job.id, job.claim_epoch);
+        await this.heartbeat(job.id);
       } catch (err) {
         this.logger.error(
-          { job_id: job.id, claim_epoch: job.claim_epoch, err: String(err) },
-          "heartbeat failed — worker may have lost the lease",
+          {
+            job_id: job.id,
+            worker_specialist_id: this.workerSpecialistId,
+            err: String(err),
+          },
+          "heartbeat failed — worker may have lost the binding",
         );
       }
     }, this.heartbeatIntervalMs);
@@ -279,13 +274,17 @@ export class CompleteWorker {
   }
 }
 
-export class StaleFencingTokenError extends Error {
+/**
+ * Thrown when a state-change call against a job returns 409, meaning
+ * the row is bound to a different specialist (shouldn't happen for a
+ * correctly-configured worker), or the row is already terminal (the
+ * caller cancelled or the sweeper expired it).
+ */
+export class JobBindingLostError extends Error {
   readonly jobId: string;
-  readonly claimEpoch: number;
-  constructor(jobId: string, claimEpoch: number) {
-    super(`Stale fencing token for job ${jobId} @ epoch ${claimEpoch}`);
-    this.name = "StaleFencingTokenError";
+  constructor(jobId: string) {
+    super(`Job ${jobId} is no longer bound to this specialist or is terminal`);
+    this.name = "JobBindingLostError";
     this.jobId = jobId;
-    this.claimEpoch = claimEpoch;
   }
 }

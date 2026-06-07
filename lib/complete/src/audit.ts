@@ -13,7 +13,7 @@ import type { Pool, PoolClient } from "pg";
 export type AuditEventType =
   | "job.submitted"
   | "job.replayed"
-  | "job.claimed"
+  | "job.started"
   | "job.heartbeat"
   | "job.delivered"
   | "job.failed"

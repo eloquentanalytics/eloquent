@@ -6,22 +6,18 @@ import type { JobRow } from "../../../src/jobs.js";
 import { CapturingPool } from "./_pool.js";
 
 /**
- * §5.4–§5.7 of lib/complete/spec/SPEC.md — worker-pull HTTP surface.
+ * §5.4–§5.7 of lib/complete/spec/SPEC.md — worker-pull HTTP surface
+ * AFTER the 1:1 collapse (task 42).
  *
- *   POST /v1/jobs/claim                 — pull the next pending job
- *   POST /v1/jobs/{id}/heartbeat        — extend the lease
- *   POST /v1/jobs/{id}/result           — deliver (success branch)
- *   POST /v1/jobs/{id}/result           — deliver (error branch — same path)
- *   POST /v1/jobs/{id}/release          — voluntarily abandon a claim
+ *   POST /v1/jobs/next                  — replaces /v1/jobs/claim; no body
+ *   POST /v1/jobs/{id}/heartbeat        — no body
+ *   POST /v1/jobs/{id}/result           — { result } | { error }
+ *   POST /v1/jobs/{id}/release          — { reason }
  *
- * The pre-spec routes lived under /v1/internal/{claim,heartbeat/{id},
- * deliver/{id}}; they're renamed to the spec-canonical paths and
- * /v1/jobs/{id}/release joins the family.
- *
- * Auth is mounted at the /v1/* prefix in src/server.ts (resolveAuth +
- * requireAuth). These tests skip auth — they're route-shape tests, not
- * end-to-end gates. The §4 gate (kind='worker') is exercised by the
- * server-level test suite once §4.2 lands (task 40).
+ * The auth middleware sets c.get("callerSpecialistId") to the worker
+ * specialist. Routes read that — there is no specialist or claim_epoch
+ * in any request body. The §4 gate (kind='worker') is exercised by the
+ * server-level test suite.
  */
 
 const JOB_ID = randomUUID();
@@ -33,12 +29,11 @@ function rowAt(over: Partial<JobRow> = {}): JobRow {
   return {
     id: JOB_ID,
     caller_specialist_id: CALLER_ID,
+    specialist_id: WORKER_ID,
     idempotency_key: null,
     request_hash: "h",
     request_json: { model: "m", messages: [] } as JobRow["request_json"],
-    status: "claimed",
-    claim_specialist_id: WORKER_ID,
-    claim_epoch: 1,
+    status: "in_progress",
     claimed_at: now,
     claim_expires_at: new Date(now.getTime() + 30_000),
     claim_heartbeat_at: now,
@@ -51,72 +46,115 @@ function rowAt(over: Partial<JobRow> = {}): JobRow {
   };
 }
 
-function createApp(pool: CapturingPool) {
+/**
+ * Mount the worker routes on a Hono app, with a stub middleware that
+ * pretends the auth layer has resolved `callerSpecialistId` to WORKER_ID.
+ * This is the contract the real auth middleware satisfies; we test the
+ * route in isolation by simulating the result.
+ */
+function createApp(pool: CapturingPool, specialistId: string = WORKER_ID) {
   const app = new OpenAPIHono();
+  app.use(async (c, next) => {
+    (c as unknown as { set(k: string, v: unknown): void }).set(
+      "callerSpecialistId",
+      specialistId,
+    );
+    await next();
+  });
   registerWorkerRoutes(app, { pool: pool as never, claimWindowMs: 30_000 });
   return app;
 }
 
-describe("POST /v1/jobs/claim", () => {
-  it("returns 200 + the leased job + claim_epoch when a row is claimed", async () => {
-    const claimed = rowAt({ status: "claimed", claim_epoch: 5 });
+describe("POST /v1/jobs/next (replaces /v1/jobs/claim)", () => {
+  it("returns 200 + the fetched job when a row is returned", async () => {
+    const fetched = rowAt({ status: "in_progress" });
     const pool = new CapturingPool(({ text }) =>
       /^UPDATE jobs/i.test(text)
-        ? { rows: [claimed], rowCount: 1 }
+        ? { rows: [fetched], rowCount: 1 }
         : { rows: [], rowCount: 0 },
     );
     const app = createApp(pool);
 
-    const res = await app.request("/v1/jobs/claim", {
+    const res = await app.request("/v1/jobs/next", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ claim_specialist_id: WORKER_ID }),
+      body: JSON.stringify({}),
     });
 
     expect(res.status).toBe(200);
     const json: {
       id: string;
-      claim_epoch: number;
       claim_expires_at: string;
       request: Record<string, unknown>;
+      deadline_at: string;
     } = await res.json();
     expect(json.id).toBe(JOB_ID);
-    expect(json.claim_epoch).toBe(5);
     expect(json.claim_expires_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(json.request).toMatchObject({ model: "m" });
+    // No claim_epoch on the response — fencing is gone.
+    expect(json).not.toHaveProperty("claim_epoch");
   });
 
-  it("returns 204 when the queue is empty", async () => {
+  it("returns 204 when the queue is empty for this specialist", async () => {
     const pool = new CapturingPool(() => ({ rows: [], rowCount: 0 }));
     const app = createApp(pool);
 
-    const res = await app.request("/v1/jobs/claim", {
+    const res = await app.request("/v1/jobs/next", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ claim_specialist_id: WORKER_ID }),
+      body: JSON.stringify({}),
     });
 
     expect(res.status).toBe(204);
   });
 
-  it("returns 400 on a malformed body", async () => {
+  it("passes the auth-resolved specialist into the SQL WHERE", async () => {
+    const pool = new CapturingPool(() => ({ rows: [], rowCount: 0 }));
+    const app = createApp(pool, WORKER_ID);
+
+    await app.request("/v1/jobs/next", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+
+    const update = pool.findQueryRegex(/UPDATE jobs/, /specialist_id\s*=\s*\$\d+/);
+    expect(update, "fetch UPDATE should bind the specialist into WHERE").toBeDefined();
+    expect(update!.values).toContain(WORKER_ID);
+  });
+
+  it("returns 401 when no specialist is resolved (auth failure)", async () => {
+    const pool = new CapturingPool();
+    const app = new OpenAPIHono();
+    // No middleware sets callerSpecialistId — simulates unauthenticated.
+    registerWorkerRoutes(app, { pool: pool as never, claimWindowMs: 30_000 });
+
+    const res = await app.request("/v1/jobs/next", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("legacy /v1/jobs/claim is gone", () => {
+  it("POST /v1/jobs/claim returns 404 (no deprecation alias)", async () => {
     const pool = new CapturingPool();
     const app = createApp(pool);
-
     const res = await app.request("/v1/jobs/claim", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ wrong_field: "x" }),
+      body: JSON.stringify({ claim_specialist_id: WORKER_ID }),
     });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(404);
   });
 });
 
 describe("POST /v1/jobs/{id}/heartbeat", () => {
   it("returns 200 + new claim_expires_at when the lease is extended", async () => {
     const row = rowAt({
-      status: "claimed",
-      claim_epoch: 4,
+      status: "in_progress",
       claim_expires_at: new Date(Date.now() + 30_000),
     });
     const pool = new CapturingPool(({ text }) =>
@@ -129,10 +167,8 @@ describe("POST /v1/jobs/{id}/heartbeat", () => {
     const res = await app.request(`/v1/jobs/${JOB_ID}/heartbeat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        claim_specialist_id: WORKER_ID,
-        claim_epoch: 4,
-      }),
+      // No body — specialist comes from auth context.
+      body: JSON.stringify({}),
     });
 
     expect(res.status).toBe(200);
@@ -140,26 +176,42 @@ describe("POST /v1/jobs/{id}/heartbeat", () => {
     expect(json.claim_expires_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
-  it("returns 409 when the fencing token is stale (rowCount=0)", async () => {
+  it("returns 409 when the row no longer matches (wrong specialist or terminal)", async () => {
     const pool = new CapturingPool(() => ({ rows: [], rowCount: 0 }));
     const app = createApp(pool);
 
     const res = await app.request(`/v1/jobs/${JOB_ID}/heartbeat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        claim_specialist_id: WORKER_ID,
-        claim_epoch: 1,
-      }),
+      body: JSON.stringify({}),
     });
 
     expect(res.status).toBe(409);
+  });
+
+  it("passes the auth-resolved specialist into the SQL WHERE", async () => {
+    const pool = new CapturingPool(({ text }) =>
+      /^UPDATE jobs/i.test(text)
+        ? { rows: [rowAt()], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const app = createApp(pool, WORKER_ID);
+
+    await app.request(`/v1/jobs/${JOB_ID}/heartbeat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+
+    const update = pool.findQueryRegex(/UPDATE jobs/, /specialist_id\s*=\s*\$\d+/);
+    expect(update).toBeDefined();
+    expect(update!.values).toContain(WORKER_ID);
   });
 });
 
 describe("POST /v1/jobs/{id}/result", () => {
   it("delivers a success response and returns 200", async () => {
-    const delivered = rowAt({ status: "delivered", claim_epoch: 4 });
+    const delivered = rowAt({ status: "delivered" });
     const pool = new CapturingPool(({ text }) =>
       /^UPDATE jobs/i.test(text)
         ? { rows: [delivered], rowCount: 1 }
@@ -171,8 +223,6 @@ describe("POST /v1/jobs/{id}/result", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        claim_specialist_id: WORKER_ID,
-        claim_epoch: 4,
         result: {
           id: "chatcmpl-1",
           object: "chat.completion",
@@ -185,7 +235,7 @@ describe("POST /v1/jobs/{id}/result", () => {
   });
 
   it("accepts an error payload and writes status='failed'", async () => {
-    const failed = rowAt({ status: "failed", claim_epoch: 4 });
+    const failed = rowAt({ status: "failed" });
     const pool = new CapturingPool(({ text }) =>
       /^UPDATE jobs/i.test(text)
         ? { rows: [failed], rowCount: 1 }
@@ -197,8 +247,6 @@ describe("POST /v1/jobs/{id}/result", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        claim_specialist_id: WORKER_ID,
-        claim_epoch: 4,
         error: { error: { type: "upstream_error", message: "boom" } },
       }),
     });
@@ -206,18 +254,14 @@ describe("POST /v1/jobs/{id}/result", () => {
     expect(res.status).toBe(200);
   });
 
-  it("returns 409 on a stale fencing token", async () => {
+  it("returns 409 when the row no longer matches (wrong specialist or terminal)", async () => {
     const pool = new CapturingPool(() => ({ rows: [], rowCount: 0 }));
     const app = createApp(pool);
 
     const res = await app.request(`/v1/jobs/${JOB_ID}/result`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        claim_specialist_id: WORKER_ID,
-        claim_epoch: 1,
-        result: { id: "r" },
-      }),
+      body: JSON.stringify({ result: { id: "r" } }),
     });
 
     expect(res.status).toBe(409);
@@ -230,23 +274,39 @@ describe("POST /v1/jobs/{id}/result", () => {
     const res = await app.request(`/v1/jobs/${JOB_ID}/result`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        claim_specialist_id: WORKER_ID,
-        claim_epoch: 4,
-      }),
+      body: JSON.stringify({}),
     });
 
     expect(res.status).toBe(400);
   });
+
+  it("passes the auth-resolved specialist into the SQL WHERE on success", async () => {
+    const pool = new CapturingPool(({ text }) =>
+      /^UPDATE jobs/i.test(text)
+        ? { rows: [rowAt({ status: "delivered" })], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const app = createApp(pool, WORKER_ID);
+
+    await app.request(`/v1/jobs/${JOB_ID}/result`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ result: { id: "r" } }),
+    });
+
+    const update = pool.findQueryRegex(/UPDATE jobs/, /specialist_id\s*=\s*\$\d+/);
+    expect(update).toBeDefined();
+    expect(update!.values).toContain(WORKER_ID);
+  });
 });
 
 describe("POST /v1/jobs/{id}/release", () => {
-  it("releases the claim and returns 200 with the reverted row", async () => {
+  it("releases the lease and returns 200 with the row flipped to 'pending'", async () => {
     const released = rowAt({
       status: "pending",
-      claim_specialist_id: null,
       claim_expires_at: null,
       claim_heartbeat_at: null,
+      // specialist_id stays bound — sticky per §7.5.
     });
     const pool = new CapturingPool(({ text }) =>
       /^UPDATE jobs/i.test(text)
@@ -258,11 +318,7 @@ describe("POST /v1/jobs/{id}/release", () => {
     const res = await app.request(`/v1/jobs/${JOB_ID}/release`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        claim_specialist_id: WORKER_ID,
-        claim_epoch: 4,
-        reason: "graceful shutdown",
-      }),
+      body: JSON.stringify({ reason: "graceful shutdown" }),
     });
 
     expect(res.status).toBe(200);
@@ -271,18 +327,14 @@ describe("POST /v1/jobs/{id}/release", () => {
     expect(json.status).toBe("pending");
   });
 
-  it("returns 409 on a stale fencing token", async () => {
+  it("returns 409 when the row no longer matches", async () => {
     const pool = new CapturingPool(() => ({ rows: [], rowCount: 0 }));
     const app = createApp(pool);
 
     const res = await app.request(`/v1/jobs/${JOB_ID}/release`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        claim_specialist_id: WORKER_ID,
-        claim_epoch: 1,
-        reason: "stale",
-      }),
+      body: JSON.stringify({ reason: "stale" }),
     });
 
     expect(res.status).toBe(409);
@@ -295,12 +347,31 @@ describe("POST /v1/jobs/{id}/release", () => {
     const res = await app.request(`/v1/jobs/${JOB_ID}/release`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        claim_specialist_id: WORKER_ID,
-        claim_epoch: 4,
-      }),
+      body: JSON.stringify({}),
     });
     expect(res.status).toBe(400);
+  });
+
+  it("does NOT clear specialist_id in the UPDATE — sticky per §7.5", async () => {
+    const pool = new CapturingPool(({ text }) =>
+      /^UPDATE jobs/i.test(text)
+        ? { rows: [rowAt({ status: "pending" })], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const app = createApp(pool, WORKER_ID);
+
+    await app.request(`/v1/jobs/${JOB_ID}/release`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "graceful shutdown" }),
+    });
+
+    const update = pool.findQueryRegex(
+      /UPDATE jobs/,
+      /status\s*=\s*'pending'/,
+    );
+    expect(update).toBeDefined();
+    expect(update!.text).not.toMatch(/specialist_id\s*=\s*NULL/i);
   });
 });
 
@@ -311,7 +382,7 @@ describe("legacy /v1/internal/* paths are gone", () => {
     const res = await app.request("/v1/internal/claim", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ claim_specialist_id: WORKER_ID }),
+      body: JSON.stringify({}),
     });
     expect(res.status).toBe(404);
   });

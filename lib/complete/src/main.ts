@@ -51,11 +51,9 @@ if (!databaseUrl) {
 }
 
 const { default: pg } = await import("pg");
-// `claim_epoch` is bigint in DDL so the column won't roll over the life
-// of a long-running queue; the JS-side mirror stays a number because
-// per-row fencing tokens won't realistically exceed Number.MAX_SAFE_INTEGER.
-// pg returns bigint (OID 20 = int8) as string by default — override the
-// parser globally so JobRow.claim_epoch is a JS number.
+// audit_events still carries a nullable bigint claim_epoch column for
+// pre-task-42 rows. Override the int8 parser so the JS-side mirror is
+// a number, not a string, on the (rare) read path.
 pg.types.setTypeParser(20, (val: string) => parseInt(val, 10));
 const pgPool = new pg.Pool({
   connectionString: databaseUrl,

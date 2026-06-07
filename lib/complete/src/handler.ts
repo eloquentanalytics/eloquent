@@ -48,10 +48,18 @@ export class JobFailedError extends Error {
   }
 }
 
+/**
+ * §5.2.2 — the sync facade's wait budget expired with the job still in
+ * a non-terminal status. The handler throws this so server.ts can emit
+ * HTTP 202 with the pending envelope. It is NOT an error condition;
+ * the job is healthy, the worker just hasn't delivered yet. Callers
+ * retry by re-POSTing with the same Idempotency-Key (which replays the
+ * same row into another wait cycle) or by polling GET /v1/jobs/{id}.
+ */
 export class JobPendingError extends Error {
   readonly job: JobRow;
   constructor(job: JobRow) {
-    super("No claimer delivered within wait budget");
+    super("No worker delivered within the sync facade wait budget");
     this.name = "JobPendingError";
     this.job = job;
   }
@@ -60,14 +68,16 @@ export class JobPendingError extends Error {
 export interface HandleArgs {
   request: ChatCompletionRequest;
   callerSpecialistId: string;
+  specialistId: string;
   idempotencyKey: string | null;
 }
 
 /**
  * Post a job, block while DB-polling for delivery, return the delivered
- * result. Complete does not know how the completion is produced; the job
- * is fulfilled by an external claimer agent that calls
- * /v1/internal/claim and /v1/internal/deliver.
+ * result. The job is fulfilled by the worker specialist bound to the
+ * row at INSERT (§2.2). The wait budget timeout is a soft signal — it
+ * surfaces as JobPendingError which the server maps to HTTP 202, not
+ * a hard failure.
  */
 export async function handleChatCompletion(
   args: HandleArgs,
@@ -80,11 +90,13 @@ export async function handleChatCompletion(
   log?.info({
     event: "complete.post",
     callerSpecialistId: args.callerSpecialistId,
+    specialistId: args.specialistId,
     hasIdempotencyKey: !!args.idempotencyKey,
   });
 
   const job = await postJob(deps.pool, {
     callerSpecialistId: args.callerSpecialistId,
+    specialistId: args.specialistId,
     idempotencyKey: args.idempotencyKey,
     request: args.request,
     deadlineMs: deps.jobDeadlineMs,
@@ -112,6 +124,8 @@ export async function handleChatCompletion(
   if (final.status === "failed") throw new JobFailedError(final);
   if (final.status === "cancelled") throw new JobCancelledError(final);
 
+  // Non-terminal past wait budget: pending or in_progress. §5.2.2 says
+  // emit 202 + pending envelope, not 504.
   throw new JobPendingError(final);
 }
 

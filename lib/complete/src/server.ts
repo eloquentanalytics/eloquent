@@ -19,6 +19,8 @@ import type { RequestContext } from "./observability/context.js";
 
 const ChatCompletionRequestSchema = z
   .object({
+    // §5.3.2 Eloquent extension — required worker specialist binding.
+    specialist_id: z.string().uuid(),
     model: z.string(),
     messages: z.array(
       z
@@ -48,6 +50,15 @@ const ChatCompletionRequestSchema = z
     stream: z.boolean().optional(),
   })
   .passthrough();
+
+const PendingEnvelopeSchema = z.object({
+  id: z.string(),
+  object: z.literal("chat.completion.pending"),
+  created: z.number(),
+  status: z.string(),
+  retry_after_ms: z.number().int().positive(),
+  status_url: z.string(),
+});
 
 const ChatCompletionResponseSchema = z.object({}).passthrough();
 
@@ -79,7 +90,12 @@ const chatCompletionRoute = createRoute({
       content: {
         "application/json": { schema: ChatCompletionResponseSchema },
       },
-      description: "Completion delivered by a claimer agent",
+      description: "Completion delivered by the bound worker (§5.2.1)",
+    },
+    202: {
+      content: { "application/json": { schema: PendingEnvelopeSchema } },
+      description:
+        "Wait budget expired with the job still non-terminal. Caller re-POSTs with the same Idempotency-Key or polls /v1/jobs/{id} (§5.2.2).",
     },
     400: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
@@ -103,11 +119,11 @@ const chatCompletionRoute = createRoute({
     },
     502: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
-      description: "Worker reported a terminal failure (spec §5.2.3, status='failed')",
+      description: "Worker reported a terminal failure (status='failed')",
     },
     504: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
-      description: "No claimer delivered within the wait budget or before deadline",
+      description: "Job reached its deadline_at without delivery (status='expired')",
     },
   },
 });
@@ -220,7 +236,12 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
 
     try {
       const response = await handleChatCompletion(
-        { request: request as any, callerSpecialistId, idempotencyKey },
+        {
+          request: request as any,
+          callerSpecialistId,
+          specialistId: (request as { specialist_id: string }).specialist_id,
+          idempotencyKey,
+        },
         deps,
         ctx,
       );
@@ -244,8 +265,25 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
           typeof raw?.error?.type === "string" ? raw.error.type : "upstream_error";
         return c.json(errorEnvelope(message, type), 502);
       }
-      if (err instanceof JobExpiredError || err instanceof JobPendingError) {
+      if (err instanceof JobExpiredError) {
+        // §5.2.3 — past deadline_at. 504.
         return c.json(errorEnvelope(err.message, "timeout"), 504);
+      }
+      if (err instanceof JobPendingError) {
+        // §5.2.2 — wait budget expired, job still healthy. 202 + pending
+        // envelope. Caller re-POSTs (idempotency-replay) or polls.
+        const job = err.job;
+        return c.json(
+          {
+            id: job.id,
+            object: "chat.completion.pending" as const,
+            created: Math.floor(job.created_at.getTime() / 1000),
+            status: job.status,
+            retry_after_ms: 1000,
+            status_url: `/v1/jobs/${job.id}`,
+          },
+          202,
+        );
       }
       const msg = err instanceof Error ? err.message : "Internal server error";
       return c.json(errorEnvelope(msg, "server_error"), 500);

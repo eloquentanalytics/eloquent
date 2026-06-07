@@ -4,17 +4,19 @@ import type { ChatCompletionRequest, ChatCompletionResponse } from "./types.js";
 import { runInTx, emitAudit, asPool, type Queryable } from "./audit.js";
 
 /**
- * Status vocabulary aligned with lib/complete/spec/SPEC.md §6.
+ * Status vocabulary aligned with lib/complete/spec/SPEC.md §6 after the
+ * task-42 1:1 collapse.
  *
- *   non-terminal: 'pending' | 'claimed'
+ *   non-terminal: 'pending' | 'in_progress'
  *   terminal:     'delivered' | 'failed' | 'expired' | 'cancelled'
  *
- * Pre-spec names ('posted', 'cancelled_by_requestor') are migrated to
- * the new values by ensureSchema().
+ * The pre-task-42 status 'claimed' is renamed to 'in_progress'.
+ * Pre-spec names ('posted', 'cancelled_by_requestor') are migrated by
+ * ensureSchema().
  */
 export type JobStatus =
   | "pending"
-  | "claimed"
+  | "in_progress"
   | "delivered"
   | "failed"
   | "expired"
@@ -23,14 +25,18 @@ export type JobStatus =
 export interface JobRow {
   id: string;
   caller_specialist_id: string;
+  /**
+   * §2.2 sticky worker binding. Set at INSERT, never reset. The sweeper
+   * (§7.5) clears the lease timestamps but leaves this column intact so
+   * the same worker resumes on its next POST /v1/jobs/next.
+   */
+  specialist_id: string;
   idempotency_key: string | null;
   request_hash: string;
   request_json: ChatCompletionRequest;
   status: JobStatus;
-  claim_specialist_id: string | null;
-  /** §7.2 fencing token. Incremented on every successful claim. */
-  claim_epoch: number;
   claimed_at: Date | null;
+  /** Lease deadline. Liveness only, not concurrency control. */
   claim_expires_at: Date | null;
   claim_heartbeat_at: Date | null;
   result_json: ChatCompletionResponse | null;
@@ -64,6 +70,8 @@ export async function postJob(
   pool: Pool,
   args: {
     callerSpecialistId: string;
+    /** §5.3.2 — the worker specialist the row binds to at INSERT. Sticky. */
+    specialistId: string;
     idempotencyKey: string | null;
     request: ChatCompletionRequest;
     deadlineMs: number;
@@ -81,9 +89,7 @@ export async function postJob(
     if (existing.rows.length > 0) {
       const row = existing.rows[0];
       if (row.request_hash !== requestHash) throw new IdempotencyConflictError();
-      // Replay: emit job.replayed but don't insert. Audit lives in its
-      // own one-statement tx; the read above is racy but the §5.3.1
-      // contract treats the original row as authoritative either way.
+      // Replay: emit job.replayed but don't insert.
       await runInTx(asPool(pool), (tx) =>
         emitAudit(tx, {
           event_type: "job.replayed",
@@ -104,11 +110,12 @@ export async function postJob(
   return runInTx(asPool(pool), async (tx) => {
     const inserted = await tx.query(
       `INSERT INTO jobs
-         (caller_specialist_id, idempotency_key, request_hash, request_json, deadline_at)
-       VALUES ($1, $2, $3, $4, $5)
+         (caller_specialist_id, specialist_id, idempotency_key, request_hash, request_json, deadline_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
       [
         args.callerSpecialistId,
+        args.specialistId,
         args.idempotencyKey,
         requestHash,
         args.request,
@@ -127,6 +134,7 @@ export async function postJob(
         idempotency_key: args.idempotencyKey,
         deadline_at: row.deadline_at,
         model_alias: (args.request as { model?: string }).model ?? null,
+        specialist_id: args.specialistId,
       },
     });
     return row;
@@ -167,45 +175,46 @@ export async function waitForTerminal(
 }
 
 /**
- * §7.1 atomic claim. Selects the oldest pending row via FOR UPDATE SKIP
- * LOCKED, marks it 'claimed' for `claimSpecialistId`, and increments
- * `claim_epoch` — the fencing token (§7.2) the caller must echo on
- * subsequent heartbeat/deliver/release calls. Emits job.claimed.
+ * §7.1 atomic fetch. Selects the oldest 'pending' row bound to the
+ * authenticated worker specialist and transitions it to 'in_progress'.
+ *
+ * There is NO FOR UPDATE SKIP LOCKED — each row has exactly one
+ * eligible reader (the bound specialist), so there is no contention
+ * to resolve. Emits job.started (renamed from job.claimed).
  */
-export async function claimNextJob(
+export async function fetchNext(
   pool: Pool,
-  args: { claimSpecialistId: string; claimWindowMs: number } & AuditContext,
+  args: { specialistId: string; claimWindowMs: number } & AuditContext,
 ): Promise<JobRow | null> {
   const expires = new Date(Date.now() + args.claimWindowMs);
   return runInTx(asPool(pool), async (tx) => {
     const res = await tx.query(
       `UPDATE jobs SET
-         status              = 'claimed',
-         claim_specialist_id = $1,
-         claim_epoch         = claim_epoch + 1,
+         status              = 'in_progress',
          claimed_at          = now(),
          claim_expires_at    = $2,
          claim_heartbeat_at  = now(),
          updated_at          = now()
         WHERE id = (
           SELECT id FROM jobs
-           WHERE status = 'pending'
+           WHERE specialist_id = $1
+             AND status        = 'pending'
            ORDER BY created_at ASC
-           FOR UPDATE SKIP LOCKED
            LIMIT 1
         )
         RETURNING *`,
-      [args.claimSpecialistId, expires],
+      [args.specialistId, expires],
     );
     const row = (res.rows as JobRow[])[0] ?? null;
     if (row) {
       await emitAudit(tx, {
-        event_type: "job.claimed",
+        event_type: "job.started",
         job_id: row.id,
-        actor_specialist_id: args.claimSpecialistId,
-        claim_epoch: row.claim_epoch,
+        actor_specialist_id: args.specialistId,
+        claim_epoch: null,
         correlation_id: args.correlationId ?? null,
         payload: {
+          worker_specialist_id: args.specialistId,
           claim_window_ms: args.claimWindowMs,
           claim_expires_at: row.claim_expires_at,
         },
@@ -216,16 +225,17 @@ export async function claimNextJob(
 }
 
 /**
- * §5.5 / §7.3 heartbeat. Extends the lease iff the caller still holds
- * the matching `claim_epoch`. A stale fencing token returns null and
- * emits no audit (nothing happened).
+ * §5.5 / §7.3 heartbeat. Extends the lease iff the row is bound to
+ * the calling specialist and is still pre-terminal. The
+ * status IN ('pending','in_progress') predicate is the late-recover
+ * path: a sweeper-repost between fetch and heartbeat doesn't lose the
+ * worker's lease.
  */
 export async function heartbeatClaim(
   pool: Pool,
   args: {
     jobId: string;
-    claimSpecialistId: string;
-    claimEpoch: number;
+    specialistId: string;
     claimWindowMs: number;
   } & AuditContext,
 ): Promise<JobRow | null> {
@@ -234,24 +244,26 @@ export async function heartbeatClaim(
     const res = await tx.query(
       `UPDATE jobs SET
          claim_heartbeat_at = now(),
-         claim_expires_at = $4,
+         claim_expires_at = $3,
          updated_at = now()
         WHERE id = $1
-          AND status = 'claimed'
-          AND claim_specialist_id = $2
-          AND claim_epoch = $3
+          AND specialist_id = $2
+          AND status IN ('pending','in_progress')
         RETURNING *`,
-      [args.jobId, args.claimSpecialistId, args.claimEpoch, expires],
+      [args.jobId, args.specialistId, expires],
     );
     const row = (res.rows as JobRow[])[0] ?? null;
     if (row) {
       await emitAudit(tx, {
         event_type: "job.heartbeat",
         job_id: row.id,
-        actor_specialist_id: args.claimSpecialistId,
-        claim_epoch: row.claim_epoch,
+        actor_specialist_id: args.specialistId,
+        claim_epoch: null,
         correlation_id: args.correlationId ?? null,
-        payload: { new_claim_expires_at: row.claim_expires_at },
+        payload: {
+          worker_specialist_id: args.specialistId,
+          new_claim_expires_at: row.claim_expires_at,
+        },
       });
     }
     return row;
@@ -259,22 +271,21 @@ export async function heartbeatClaim(
 }
 
 /**
- * §5.6 deliver. Discriminated by `result` vs. `error`. Same fencing
- * token rule as heartbeat; a stale token means rowCount=0 and no audit.
+ * §5.6 deliver. Discriminated by `result` vs. `error`. The row's bound
+ * specialist must match; late deliveries after a sweeper repost just
+ * work because the binding is sticky.
  */
 export async function deliverJob(
   pool: Pool,
   args:
     | ({
         jobId: string;
-        claimSpecialistId: string;
-        claimEpoch: number;
+        specialistId: string;
         result: ChatCompletionResponse;
       } & AuditContext)
     | ({
         jobId: string;
-        claimSpecialistId: string;
-        claimEpoch: number;
+        specialistId: string;
         error: Record<string, unknown>;
       } & AuditContext),
 ): Promise<JobRow | null> {
@@ -283,24 +294,24 @@ export async function deliverJob(
       const res = await tx.query(
         `UPDATE jobs SET
            status      = 'delivered',
-           result_json = $4,
+           result_json = $3,
            updated_at  = now()
           WHERE id = $1
-            AND status = 'claimed'
-            AND claim_specialist_id = $2
-            AND claim_epoch = $3
+            AND specialist_id = $2
+            AND status IN ('pending','in_progress')
           RETURNING *`,
-        [args.jobId, args.claimSpecialistId, args.claimEpoch, args.result],
+        [args.jobId, args.specialistId, args.result],
       );
       const row = (res.rows as JobRow[])[0] ?? null;
       if (row) {
         await emitAudit(tx, {
           event_type: "job.delivered",
           job_id: row.id,
-          actor_specialist_id: args.claimSpecialistId,
-          claim_epoch: row.claim_epoch,
+          actor_specialist_id: args.specialistId,
+          claim_epoch: null,
           correlation_id: args.correlationId ?? null,
           payload: {
+            worker_specialist_id: args.specialistId,
             finish_reason:
               (args.result as { choices?: Array<{ finish_reason?: string }> })
                 .choices?.[0]?.finish_reason ?? null,
@@ -314,14 +325,13 @@ export async function deliverJob(
     const res = await tx.query(
       `UPDATE jobs SET
          status     = 'failed',
-         error_json = $4,
+         error_json = $3,
          updated_at = now()
         WHERE id = $1
-          AND status = 'claimed'
-          AND claim_specialist_id = $2
-          AND claim_epoch = $3
+          AND specialist_id = $2
+          AND status IN ('pending','in_progress')
         RETURNING *`,
-      [args.jobId, args.claimSpecialistId, args.claimEpoch, args.error],
+      [args.jobId, args.specialistId, args.error],
     );
     const row = (res.rows as JobRow[])[0] ?? null;
     if (row) {
@@ -330,10 +340,11 @@ export async function deliverJob(
       await emitAudit(tx, {
         event_type: "job.failed",
         job_id: row.id,
-        actor_specialist_id: args.claimSpecialistId,
-        claim_epoch: row.claim_epoch,
+        actor_specialist_id: args.specialistId,
+        claim_epoch: null,
         correlation_id: args.correlationId ?? null,
         payload: {
+          worker_specialist_id: args.specialistId,
           error_type: typeof err?.type === "string" ? err.type : null,
           error_message: typeof err?.message === "string" ? err.message : null,
         },
@@ -344,16 +355,15 @@ export async function deliverJob(
 }
 
 /**
- * §5.7 voluntary release. Returns a claimed job to 'pending' iff the
- * caller still holds the matching `claim_epoch`. Emits job.released
- * with the worker-supplied reason.
+ * §5.7 voluntary release. Flips the row back to 'pending' iff the
+ * calling specialist is the bound one. specialist_id is NOT cleared —
+ * the binding is sticky per §7.5.
  */
 export async function releaseClaim(
   pool: Pool,
   args: {
     jobId: string;
-    claimSpecialistId: string;
-    claimEpoch: number;
+    specialistId: string;
     reason: string;
   } & AuditContext,
 ): Promise<JobRow | null> {
@@ -361,26 +371,27 @@ export async function releaseClaim(
     const res = await tx.query(
       `UPDATE jobs SET
          status              = 'pending',
-         claim_specialist_id = NULL,
          claim_expires_at    = NULL,
          claim_heartbeat_at  = NULL,
          updated_at          = now()
         WHERE id = $1
-          AND status = 'claimed'
-          AND claim_specialist_id = $2
-          AND claim_epoch = $3
+          AND specialist_id = $2
+          AND status IN ('pending','in_progress')
         RETURNING *`,
-      [args.jobId, args.claimSpecialistId, args.claimEpoch],
+      [args.jobId, args.specialistId],
     );
     const row = (res.rows as JobRow[])[0] ?? null;
     if (row) {
       await emitAudit(tx, {
         event_type: "job.released",
         job_id: row.id,
-        actor_specialist_id: args.claimSpecialistId,
-        claim_epoch: args.claimEpoch,
+        actor_specialist_id: args.specialistId,
+        claim_epoch: null,
         correlation_id: args.correlationId ?? null,
-        payload: { reason: args.reason },
+        payload: {
+          worker_specialist_id: args.specialistId,
+          reason: args.reason,
+        },
       });
     }
     return row;
@@ -388,12 +399,8 @@ export async function releaseClaim(
 }
 
 /**
- * §5.10 caller-initiated cancel. Pending or claimed → 'cancelled'.
+ * §5.10 caller-initiated cancel. Pending or in_progress → 'cancelled'.
  * Already-terminal rows are an idempotent no-op (no audit).
- *
- * The worker holding the lease (if any) discovers the cancel at its
- * next heartbeat via the status check — claim_epoch on the row is
- * unchanged but status='cancelled' fails the WHERE clause.
  */
 export async function cancelJob(
   pool: Pool,
@@ -409,7 +416,7 @@ export async function cancelJob(
     );
     const prior = (existing.rows as JobRow[])[0] ?? null;
     if (!prior) return null;
-    if (prior.status !== "pending" && prior.status !== "claimed") {
+    if (prior.status !== "pending" && prior.status !== "in_progress") {
       // Terminal — idempotent no-op, no audit.
       return prior;
     }
@@ -418,7 +425,7 @@ export async function cancelJob(
          status     = 'cancelled',
          updated_at = now()
         WHERE id = $1
-          AND status IN ('pending','claimed')
+          AND status IN ('pending','in_progress')
         RETURNING *`,
       [args.jobId],
     );
@@ -439,14 +446,12 @@ export async function cancelJob(
 
 /**
  * §7.5 sweeper. Two passes:
- *   1. Lease-expiry: reposts 'claimed' rows whose lease has lapsed
- *      back to 'pending' so a fresh worker can pick them up.
+ *   1. Lease-expiry: reposts 'in_progress' rows whose lease has lapsed
+ *      back to 'pending'. specialist_id is NOT cleared — the binding
+ *      is sticky.
  *   2. Deadline-expiry: moves over-deadline rows to terminal 'expired'.
  *
- * Both passes emit one audit row per affected job. UPDATE … RETURNING
- * gives us the affected row IDs and (for the reposted pass) the
- * worker-specialist that lost the lease, so audit attribution is
- * preserved.
+ * Both passes emit one audit row per affected job inside the same tx.
  */
 export async function sweepStale(
   pool: Pool,
@@ -456,29 +461,30 @@ export async function sweepStale(
     const repostedRes = await tx.query(
       `UPDATE jobs SET
          status              = 'pending',
-         claim_specialist_id = NULL,
          claim_expires_at    = NULL,
          claim_heartbeat_at  = NULL,
          updated_at          = now()
-        WHERE status = 'claimed'
+        WHERE status           = 'in_progress'
           AND claim_expires_at < now()
-          AND deadline_at >= now()
-        RETURNING id, claim_epoch, claim_expires_at, claim_specialist_id`,
+          AND deadline_at     >= now()
+        RETURNING id, claim_expires_at, specialist_id`,
     );
     type RepostedRow = {
       id: string;
-      claim_epoch: number;
       claim_expires_at: Date | null;
-      claim_specialist_id: string | null;
+      specialist_id: string;
     };
     for (const row of repostedRes.rows as RepostedRow[]) {
       await emitAudit(tx, {
         event_type: "job.abandoned",
         job_id: row.id,
-        actor_specialist_id: row.claim_specialist_id ?? null,
-        claim_epoch: row.claim_epoch,
+        actor_specialist_id: row.specialist_id,
+        claim_epoch: null,
         correlation_id: ctx?.correlationId ?? null,
-        payload: { lease_overran: true },
+        payload: {
+          lease_overran: true,
+          worker_specialist_id: row.specialist_id,
+        },
       });
     }
 
@@ -486,7 +492,7 @@ export async function sweepStale(
       `UPDATE jobs SET
          status     = 'expired',
          updated_at = now()
-        WHERE status     IN ('pending','claimed')
+        WHERE status     IN ('pending','in_progress')
           AND deadline_at < now()
         RETURNING id, deadline_at`,
     );
