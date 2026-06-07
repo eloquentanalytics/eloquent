@@ -18,6 +18,7 @@ import { robotsTxtSurface } from "./robots_txt.js";
 import { sitemapXmlSurface } from "./sitemap_xml.js";
 
 // Phase 2: Batch 1 — Pure document surfaces
+import { agentSkillsIndexSurface } from "./agent_skills_index_surface.js";
 import { behavioralProfileRiskPostureSurface } from "./behavioral_profile_risk_posture.js";
 import { discoveryMetadataCardsSurface } from "./discovery_metadata_cards.js";
 import { machineReadableRecoveryGuidanceSurface } from "./machine_readable_recovery_guidance.js";
@@ -29,6 +30,7 @@ import type { SurfaceRegistration } from "../types.js";
 export {
   a2aAgentCardSurface,
   agentHomepageSurface,
+  agentSkillsIndexSurface,
   apiCatalogSurface,
   behavioralProfileRiskPostureSurface,
   discoveryMetadataCardsSurface,
@@ -56,6 +58,7 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   agentHomepageSurface,
   humanHomepageSurface,
   // Batch 1 — Pure document surfaces
+  agentSkillsIndexSurface,
   behavioralProfileRiskPostureSurface,
   discoveryMetadataCardsSurface,
   schemaFirstRoutingDescriptionsSurface,
