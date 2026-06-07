@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -52,7 +52,6 @@ Presence of X-Bot-Signature or similar authentication headers in requests
 | impl | `src/surfaces/web_bot_auth_surface.ts` |
 | test | `test/surfaces/web-bot-auth-surface.test.ts` |
 | task | project:eloquent port task 61 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/web_bot_auth_surface.ts` |
 
 ## Host notes
 
