@@ -22,7 +22,9 @@
     "jose": "^6.2.2",
     "nanoid": "^5.0.9",
     "postgres": "^3.4.5",
-    "stripe": "^17.4.0"
+    "siwe": "^3.0.0",
+    "stripe": "^17.4.0",
+    "viem": "^2.52.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

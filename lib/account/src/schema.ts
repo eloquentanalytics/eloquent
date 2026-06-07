@@ -144,4 +144,13 @@ export async function ensureSchema(sql: postgres.Sql): Promise<void> {
       processed_at  timestamptz NOT NULL DEFAULT now()
     )
   `;
+
+  // siwe_nonces — SIWE (Sign-In With Ethereum) single-use challenge nonces (SPEC §15)
+  await sql`
+    CREATE TABLE IF NOT EXISTS siwe_nonces (
+      nonce       text PRIMARY KEY,
+      expires_at  timestamptz NOT NULL,
+      created_at  timestamptz NOT NULL DEFAULT now()
+    )
+  `;
 }
