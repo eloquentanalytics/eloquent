@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** account-federated
 - **registration:** active (mount)
 
@@ -54,7 +54,6 @@ GET /api/wallet/challenge to obtain SIWE message, then POST /api/wallet/verify w
 | test | `test/surfaces/siwe-wallet-auth-surface.test.ts` |
 | task | project:eloquent port task 75 |
 | wire task | project:eloquent task 90 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/siwe_wallet_auth_surface.ts` |
 
 ## Federation (account authority)
 
