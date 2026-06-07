@@ -1188,6 +1188,16 @@ So: querying balance for an owner or for any of their agents returns the
 matches the previous Stripe-derived "current period usage" semantic so that
 callers don't need to change their interpretation.
 
+`getEffectiveBalance` is also exposed over HTTP as `GET /api/balance` via the
+**`billing_balance_surface`** federated from `lib/surfaces` (§13.5). The
+surface dispatches the in-process `get_balance` tool (§8) with empty args; the
+`createAccountApp` adapter merges `specialistId` from the authenticated
+principal before invoking this handler, so the over-the-wire contract is
+"caller's own balance" without the client having to pass an id. The surface
+itself short-circuits with `401 {"error":"Authentication required"}` when the
+principal is anonymous, so the handler is only invoked for an authenticated
+caller.
+
 ### 7.3 Record usage event (internal)
 
 Input: `specialistId` (the *actor* — owner or agent), `costMills`
@@ -1378,7 +1388,7 @@ takes a single object of arguments and returns a value (typed per tool).
 | `create_api_key`           | `{specialistId, label?}`                                                                                | `{plaintextKey, id, keyPrefix, label, createdAt}`        |
 | `revoke_api_key`           | `{keyId, specialistId?}`                                                                                | `boolean` (true iff a row was revoked)                   |
 | `ensure_stripe_customer`   | `{specialistId, email}`                                                                                 | `stripeCustomerId: string`                               |
-| `get_balance`              | `{specialistId}`                                                                                        | `{balanceCents, usageCents}`                             |
+| `get_balance`              | `{specialistId}` (filled by adapter from `ctx.principal.id` when dispatched by `billing_balance_surface`) | `{balanceCents, usageCents, heldCents}`                  |
 | `record_usage_event`       | `{specialistId, costMills, identifier, metadata?}`                                                      | `{recorded: boolean, eventId?, reason?, cap?}`           |
 | `create_credit_grant`      | `{specialistId, amountCents, idempotencyKey, category?, source?, expiresAt?}`                           | `{granted: boolean, grantId: string}`                    |
 | `process_x402_deposit`     | `{amount_usd: number, x_payment_header: string \| null}` (specialistId from `ctx.principal`)            | `{status, body, headers}` HTTP envelope (see §6.6)       |
@@ -1760,8 +1770,13 @@ service can satisfy (DB + Stripe + chain access). They are registered
 explicitly inside `createAccountApp`, and the single `mountAll(...)` call
 in `createAccountApp` mounts them onto the Hono app **regardless of
 whether `deps.web` is configured**. The federated surfaces always serve
-their HTTP routes (e.g. `POST /api/deposit`) so a headless JSON-only
-deployment that omits the web shells still exposes the payment endpoints.
+their HTTP routes (e.g. `POST /api/deposit`, `GET /api/balance`) so a
+headless JSON-only deployment that omits the web shells still exposes the
+payment endpoints. `billing_balance_surface` and `x402_deposit_surface` are
+both registered against the same `mountAll` invocation; the API bearer
+middleware (§5.1) is applied to `/api/balance` alongside `/api/deposit` so
+the surface's `resolvePrincipal` sees the stamped `specialistId` and the
+adapter can merge it into the dispatched tool args.
 
 `mountAccountWeb` (the helper for the homepage + distribution surfaces)
 only **registers** the web-facing builtin surfaces; it no longer calls
