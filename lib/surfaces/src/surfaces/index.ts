@@ -32,6 +32,7 @@ import { sdkGeneratedExamplesSurface } from "./sdk_generated_examples_and_quicks
 import { speculativeExecutionDryRunSurface } from "./speculative_execution_dry_run.js";
 
 // Phase 4: Batch 3 — Browser/middleware surfaces
+import { a2aDelegationSurface } from "./a2a_delegation_surface.js";
 import { markdownNegotiationSurface } from "./markdown_negotiation_surface.js";
 import { webBotAuthSurface } from "./web_bot_auth_surface.js";
 import { webmcpSurface } from "./webmcp_surface.js";
@@ -40,6 +41,7 @@ import type { SurfaceRegistration } from "../types.js";
 
 export {
   a2aAgentCardSurface,
+  a2aDelegationSurface,
   agentHomepageSurface,
   agentSkillsIndexSurface,
   apiCatalogSurface,
@@ -88,6 +90,7 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   sdkGeneratedExamplesSurface,
   speculativeExecutionDryRunSurface,
   // Batch 3 — Browser/middleware surfaces
+  a2aDelegationSurface,
   markdownNegotiationSurface,
   webBotAuthSurface,
   webmcpSurface,
