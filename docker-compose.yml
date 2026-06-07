@@ -45,8 +45,14 @@ services:
       DATABASE_URL: ${COMPLETE_DATABASE_URL}
       ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__COMPLETE}
       REDIS_URL: redis://redis:6379
+      # Account service is the owner of api_keys: complete's role has
+      # SELECT-only on account.api_keys (CLAUDE.md §Auth, SPEC §1.2),
+      # so writes are delegated over HTTP to the sibling container.
+      ACCOUNT_BASE_URL: http://account:3000
+      ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__COMPLETE}
     depends_on:
       - redis
+      - account
 
   polls:
     build: .
