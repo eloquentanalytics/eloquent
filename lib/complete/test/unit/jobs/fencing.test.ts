@@ -6,6 +6,7 @@ import {
   releaseClaim,
   type JobRow,
 } from "../../../src/jobs.js";
+import { CapturingPool, type CapturedQuery } from "./_pool.js";
 
 /**
  * §7.2 of lib/complete/spec/SPEC.md: claim_epoch is the fencing token.
@@ -23,30 +24,10 @@ import {
  * against a live Postgres in test/integration/jobs/.
  */
 
-interface CapturedQuery {
-  text: string;
-  values: readonly unknown[];
-}
-
-class CapturingPool {
-  readonly calls: CapturedQuery[] = [];
-  private readonly responder: (q: CapturedQuery) => { rows: unknown[]; rowCount?: number };
-
-  constructor(responder?: (q: CapturedQuery) => { rows: unknown[]; rowCount?: number }) {
-    this.responder = responder ?? (() => ({ rows: [], rowCount: 0 }));
-  }
-
-  async query(text: string, values: readonly unknown[] = []) {
-    const q: CapturedQuery = { text, values };
-    this.calls.push(q);
-    return this.responder(q);
-  }
-
-  lastQuery(): CapturedQuery {
-    const q = this.calls.at(-1);
-    if (!q) throw new Error("no query captured");
-    return q;
-  }
+function lastQuery(pool: CapturingPool): CapturedQuery {
+  const q = pool.calls.at(-1);
+  if (!q) throw new Error("no query captured");
+  return q;
 }
 
 function freshRow(over: Partial<JobRow> = {}): JobRow {
@@ -79,7 +60,7 @@ describe("§7.2 claim_epoch fencing token", () => {
       claimWindowMs: 30_000,
     });
 
-    const update = pool.lastQuery();
+    const update = lastQuery(pool);
     expect(update.text).toMatch(/claim_epoch\s*=\s*claim_epoch\s*\+\s*1/);
   });
 
@@ -105,7 +86,7 @@ describe("§7.2 claim_epoch fencing token", () => {
       claimWindowMs: 30_000,
     });
 
-    const q = pool.lastQuery();
+    const q = lastQuery(pool);
     expect(q.text).toMatch(/claim_epoch\s*=\s*\$\d+/);
     expect(q.values).toContain(4);
   });
@@ -133,7 +114,7 @@ describe("§7.2 claim_epoch fencing token", () => {
       result: { id: "r" } as never,
     });
 
-    const q = pool.lastQuery();
+    const q = lastQuery(pool);
     expect(q.text).toMatch(/claim_epoch\s*=\s*\$\d+/);
     expect(q.values).toContain(4);
   });
@@ -160,7 +141,7 @@ describe("§7.2 claim_epoch fencing token", () => {
       reason: "worker shutting down",
     });
 
-    const q = pool.lastQuery();
+    const q = lastQuery(pool);
     expect(q.text).toMatch(/UPDATE jobs/);
     expect(q.text).toMatch(/status\s*=\s*'pending'/);
     expect(q.text).toMatch(/claim_epoch\s*=\s*\$\d+/);

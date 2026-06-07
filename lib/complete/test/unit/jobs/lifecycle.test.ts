@@ -8,6 +8,7 @@ import {
   type JobRow,
   type JobStatus,
 } from "../../../src/jobs.js";
+import { CapturingPool } from "./_pool.js";
 
 /**
  * §6 of lib/complete/spec/SPEC.md renames the status vocabulary:
@@ -24,39 +25,6 @@ import {
  *   - SQL emitted by claimNextJob/sweepStale must reference 'pending'.
  *   - waitForTerminal must treat 'failed' and 'cancelled' as terminal.
  */
-
-interface CapturedQuery {
-  text: string;
-  values: readonly unknown[];
-}
-
-class CapturingPool {
-  readonly calls: CapturedQuery[] = [];
-  private readonly responder: (q: CapturedQuery) => { rows: unknown[]; rowCount?: number };
-
-  constructor(responder?: (q: CapturedQuery) => { rows: unknown[]; rowCount?: number }) {
-    this.responder = responder ?? (() => ({ rows: [], rowCount: 0 }));
-  }
-
-  async query(text: string, values: readonly unknown[] = []) {
-    const q: CapturedQuery = { text, values };
-    this.calls.push(q);
-    return this.responder(q);
-  }
-
-  /** First captured query whose SQL contains every fragment in `needles`. */
-  findQuery(...needles: string[]): CapturedQuery | undefined {
-    return this.calls.find((q) => needles.every((n) => q.text.includes(n)));
-  }
-
-  /**
-   * Regex-based finder. More tolerant than findQuery because src SQL
-   * uses variable column-alignment whitespace.
-   */
-  findQueryRegex(...patterns: RegExp[]): CapturedQuery | undefined {
-    return this.calls.find((q) => patterns.every((p) => p.test(q.text)));
-  }
-}
 
 function rowAt(over: Partial<JobRow> = {}): JobRow {
   return {
