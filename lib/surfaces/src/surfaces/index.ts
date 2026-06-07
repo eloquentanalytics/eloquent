@@ -34,6 +34,7 @@ import { speculativeExecutionDryRunSurface } from "./speculative_execution_dry_r
 // Phase 4: Batch 3 — Browser/middleware surfaces
 import { markdownNegotiationSurface } from "./markdown_negotiation_surface.js";
 import { webBotAuthSurface } from "./web_bot_auth_surface.js";
+import { webmcpSurface } from "./webmcp_surface.js";
 
 import type { SurfaceRegistration } from "../types.js";
 
@@ -60,6 +61,7 @@ export {
   sitemapXmlSurface,
   speculativeExecutionDryRunSurface,
   webBotAuthSurface,
+  webmcpSurface,
 };
 
 export const builtinSurfaces: SurfaceRegistration[] = [
@@ -88,4 +90,5 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   // Batch 3 — Browser/middleware surfaces
   markdownNegotiationSurface,
   webBotAuthSurface,
+  webmcpSurface,
 ];
