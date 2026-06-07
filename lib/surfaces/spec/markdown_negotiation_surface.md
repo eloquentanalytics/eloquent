@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -50,7 +50,6 @@ Request with Accept: text/markdown header receives text/markdown response
 | impl | `src/surfaces/markdown_negotiation_surface.ts` |
 | test | `test/surfaces/markdown-negotiation-surface.test.ts` |
 | task | project:eloquent port task 60 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/markdown_negotiation_surface.ts` |
 
 ## Host notes
 
