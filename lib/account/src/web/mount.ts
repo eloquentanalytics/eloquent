@@ -1,13 +1,18 @@
 /**
- * mountAccountWeb — bolts the two browser-facing web surfaces onto the account
- * Hono app using eloquentsurfaces. The account service does NOT re-implement any
+ * registerAccountWebSurfaces — registers the browser-facing web surfaces with
+ * eloquentsurfaces and arranges static-asset serving for the prebuilt agent
+ * + human distributions. The account service does NOT re-implement any
  * discovery, catalog, homepage-view, or static-serving logic; all of that is
- * imported from the library (SPEC §13.1). This module only:
+ * imported from the library (SPEC §13.1). This module:
  *
- *   1. registers the library's builtin surfaces,
- *   2. supplies the account ServiceProfile + the agent prebuilt distribution,
- *   3. serves the agent distribution assets under /_agent,
- *   4. mounts the human SPA at /app/* (via @hono/node-server/serve-static).
+ *   1. registers the library's builtin (web-only) surfaces,
+ *   2. builds the SurfacesConfig that `createAccountApp` threads into the
+ *      single `mountAll` call (so x402 + web surfaces share one mount pass),
+ *   3. serves the agent distribution assets under `/_agent`,
+ *   4. mounts the human SPA at `/app/*` (via @hono/node-server/serve-static).
+ *
+ * The actual `mountAll` happens in `createAccountApp` — this module is
+ * mount-time setup, not the mount itself.
  *
  * Three-face routing (dev/SERVICE_ACTIVATION.md):
  *   - GET /         agent console + discovery (eloquentsurfaces, no UA sniff)
@@ -21,20 +26,16 @@
 import { relative } from "node:path";
 import type { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { honoAdapter } from "eloquentsurfaces/hono";
 import {
   builtinSurfaces,
-  defaultSink,
-  mountAll,
   registerSurface,
-  resetSurfaces,
 } from "eloquentsurfaces";
 import {
   loadDistributions,
   mountDistributionAssets,
   type DistributionDirs,
 } from "eloquentsurfaces/static";
-import type { Backend, Principal, SurfacesConfig, TelemetrySink } from "eloquentsurfaces";
+import type { SurfacesConfig, TelemetrySink } from "eloquentsurfaces";
 import { accountServiceProfile } from "./profile.js";
 
 export interface AccountWebOptions {
@@ -58,28 +59,22 @@ export interface AccountWebOptions {
 }
 
 /**
- * No tool handlers are needed: every builtin surface is a document or
- * pass-through surface (none reference a tool by name). The account JSON API
- * (SPEC §6) is what the web apps actually call.
+ * Register the web-only builtin surfaces, mount static assets, and return the
+ * SurfacesConfig that the caller threads into `mountAll`. The caller is also
+ * responsible for `resetSurfaces()` before any registration — see
+ * `createAccountApp` — so that adding a web mount on top of the always-on x402
+ * registration doesn't drop the x402 surface.
  */
-const EMPTY_BACKEND: Backend = { handlers: {} };
-
-export function mountAccountWeb(app: Hono, opts: AccountWebOptions): void {
-  resetSurfaces();
+export function registerAccountWebSurfaces(
+  app: Hono,
+  opts: AccountWebOptions,
+): SurfacesConfig {
   for (const surface of builtinSurfaces) registerSurface(surface);
 
   // GET / only ever serves the agent shell now (humans are steered to /app),
   // so we only need the agent distribution loaded into SurfacesConfig.
   const agentOnlyDirs: DistributionDirs = { agent: opts.distributionDirs.agent };
   const distributions = loadDistributions(agentOnlyDirs);
-
-  const config: SurfacesConfig = {
-    serviceName: opts.serviceName ?? "Eloquent Account",
-    baseUrl: opts.baseUrl,
-    serviceProfile: accountServiceProfile,
-    distributions,
-    humanAppPath: "/app",
-  };
 
   // Human SPA at /app/*. The static handler rewrites /app/<x> -> <x> so
   // <humanWebDir>/<x> is what gets served (e.g. GET /app/styles.css resolves
@@ -105,10 +100,11 @@ export function mountAccountWeb(app: Hono, opts: AccountWebOptions): void {
   // is intentionally NOT mounted: the human SPA lives at /app/* now.
   mountDistributionAssets(app, agentOnlyDirs);
 
-  mountAll(honoAdapter(app), {
-    backend: EMPTY_BACKEND,
-    config,
-    telemetry: opts.telemetry ?? defaultSink,
-    resolvePrincipal: async (): Promise<Principal> => ({ kind: "anonymous" }),
-  });
+  return {
+    serviceName: opts.serviceName ?? "Eloquent Account",
+    baseUrl: opts.baseUrl,
+    serviceProfile: accountServiceProfile,
+    distributions,
+    humanAppPath: "/app",
+  };
 }

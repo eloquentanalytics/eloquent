@@ -1,6 +1,21 @@
 import { Hono } from "hono";
 import type postgres from "postgres";
 import type Stripe from "stripe";
+import {
+  defaultSink,
+  mountAll,
+  registerSurface,
+  resetSurfaces,
+  x402DepositSurface,
+} from "eloquentsurfaces";
+import { honoAdapter } from "eloquentsurfaces/hono";
+import type {
+  Backend,
+  Principal,
+  RequestContext,
+  ToolCall,
+  ToolHandler as SurfaceToolHandler,
+} from "eloquentsurfaces";
 import { createAuthMiddleware, createRequireOwner } from "./middleware/auth.js";
 import { createInternalGate } from "./middleware/internal-gate.js";
 import { createWebGateMiddleware } from "./middleware/web-gate.js";
@@ -8,10 +23,10 @@ import { createHealthRoutes } from "./routes/health.js";
 import { createSpecialistRoutes } from "./routes/specialists.js";
 import { createKeyRoutes } from "./routes/keys.js";
 import { createBillingRoutes } from "./routes/billing.js";
-import { createDepositRoutes } from "./routes/deposit.js";
 import { createWebhookRoutes } from "./routes/webhooks.js";
 import { createAuthRoutes } from "./routes/auth.js";
-import { mountAccountWeb, type AccountWebOptions } from "./web/mount.js";
+import { createAccountBackend, type ToolHandler } from "./backend.js";
+import { registerAccountWebSurfaces, type AccountWebOptions } from "./web/mount.js";
 
 export interface AppDeps {
   db: postgres.Sql;
@@ -48,6 +63,35 @@ export interface AppDeps {
    * eloquentsurfaces (SPEC §13). Omit to run a headless JSON-only service.
    */
   web?: AccountWebOptions;
+}
+
+/**
+ * Adapter: the in-process backend handlers in `createAccountBackend` take
+ * `(args)`, but the eloquentsurfaces dispatch contract is `(call, ctx)` where
+ * `call.args` is what the surface passed. We bridge by extracting the
+ * caller's `specialistId` (set by the bearer middleware on the Hono context,
+ * exposed via `ctx.get`/`call.principal`) and merging it into `call.args`.
+ *
+ * The host owns this glue — surfaces are auth-agnostic.
+ */
+function wrapForSurfaces(handler: ToolHandler): SurfaceToolHandler {
+  return async (call: ToolCall, ctx: RequestContext): Promise<unknown> => {
+    const callerId =
+      call.principal?.id
+      ?? ctx.get<string>("specialistId")
+      ?? undefined;
+    const args = {
+      ...((call.args ?? {}) as Record<string, unknown>),
+      ...(callerId ? { specialistId: callerId } : {}),
+    };
+    return handler(args);
+  };
+}
+
+function buildSurfaceBackend(handlers: Record<string, ToolHandler>): Backend {
+  const wrapped: Record<string, SurfaceToolHandler> = {};
+  for (const [name, h] of Object.entries(handlers)) wrapped[name] = wrapForSurfaces(h);
+  return { handlers: wrapped };
 }
 
 export function createAccountApp(deps: AppDeps): Hono {
@@ -101,9 +145,9 @@ export function createAccountApp(deps: AppDeps): Hono {
   //   3. Webhooks       — Stripe signature, no auth
   //   4. Auth routes    — public OAuth login / callback / me / logout
   //   5. Web gate       — guards /, /app, /app/ only (HTML shells)
-  //   6. API bearer     — guards /api/specialists/*, /api/keys/*, /api/billing/*
-  //   7. API routes
-  //   8. mountAccountWeb — surfaces at /, static /app/* and /_agent/*
+  //   6. API bearer     — guards /api/specialists/*, /api/keys/*, /api/billing/*,
+  //                       /api/deposit
+  //   7. API routes     — JSON API + the registered surfaces (single mountAll)
   //
   // The web gate sits between the auth routes and the static handler so an
   // unauthenticated browser request to /app/ is redirected to /api/auth/login
@@ -143,26 +187,48 @@ export function createAccountApp(deps: AppDeps): Hono {
   app.use("/api/billing/*", authMiddleware);
   app.use("/api/deposit", authMiddleware);
 
-  // (7) API routes.
+  // (7) API routes (JSON).
   app.route("/", createSpecialistRoutes({ db, internalGate, requireOwner }));
   app.route("/", createKeyRoutes({ db, requireOwner }));
   app.route("/", createBillingRoutes({ db, stripe, internalGate, requireOwner }));
-  app.route("/", createDepositRoutes({
+
+  // (7b) Surface-mounted endpoints (SPEC §13). Always on — the x402 deposit
+  // surface mounts `POST /api/deposit` regardless of `deps.web`, because its
+  // routing contract is part of the §6 JSON API and not the HTML shell. When
+  // x402 is unconfigured (empty facilitator or receive address) the handler
+  // returns a 503 envelope and the surface renders it.
+  const backendHandlers = createAccountBackend({
     db,
+    stripe,
     x402FacilitatorUrl,
     x402ReceiveAddress,
     x402Network,
     x402Asset,
     serviceFeeRate,
-  }));
+  });
 
-  // (8) Web surfaces (homepage view resolution, discovery, distributions) —
-  // mounted last so they decorate only their own routes and never the JSON
-  // API (§6). All discovery/catalog/static logic is imported from
-  // eloquentsurfaces. The gate above has already redirected unauthenticated
-  // requests to /, /app, and /app/, so this mount only serves them when the
-  // request is authenticated (or carries a valid Bearer key).
-  if (deps.web) mountAccountWeb(app, deps.web);
+  resetSurfaces();
+  registerSurface(x402DepositSurface);
+
+  // If the web mount is configured, register its surfaces too — they
+  // contribute discovery + the homepage view. The single `mountAll` below
+  // covers both sets in one pass so tracing/telemetry stays consistent.
+  const webConfig = deps.web
+    ? registerAccountWebSurfaces(app, deps.web)
+    : undefined;
+
+  mountAll(honoAdapter(app), {
+    backend: buildSurfaceBackend(backendHandlers),
+    config: webConfig ?? {
+      serviceName: "Eloquent Account",
+      baseUrl: appBaseUrl,
+    },
+    telemetry: deps.web?.telemetry ?? defaultSink,
+    resolvePrincipal: async (ctx: RequestContext): Promise<Principal> => {
+      const id = ctx.get<string>("specialistId");
+      return id ? { kind: "agent", id } : { kind: "anonymous" };
+    },
+  });
 
   return app;
 }

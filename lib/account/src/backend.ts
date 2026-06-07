@@ -8,6 +8,7 @@ import {
   setSpendCaps,
   disableSpecialist,
   enableSpecialist,
+  resolveBillingRoot,
 } from "./lib/specialists.js";
 import {
   createApiKey,
@@ -23,10 +24,34 @@ import {
   releaseHold,
 } from "./lib/billing.js";
 import { listAuditEvents } from "./lib/audit.js";
+import {
+  buildPaywall,
+  computeCreditCents,
+  decodePaymentHeader,
+  encodeXPaymentResponse,
+  settlePayment,
+  verifyPayment,
+} from "./lib/x402.js";
 
 export interface AccountBackendDeps {
   db: postgres.Sql;
   stripe: Stripe;
+  /**
+   * x402 deposit configuration (SPEC §6.6). When `x402FacilitatorUrl` or
+   * `x402ReceiveAddress` is empty, `process_x402_deposit` returns a 503
+   * envelope; the surface still mounts so discovery/OpenAPI stay in sync, but
+   * every request is short-circuited before any network or DB I/O.
+   *
+   * These are optional only because non-account hosts (tests, other services
+   * sharing this backend) may not configure x402 — `createAccountApp` always
+   * passes them through.
+   */
+  x402FacilitatorUrl?: string;
+  x402ReceiveAddress?: string;
+  x402Network?: string;
+  x402Asset?: string;
+  /** Fraction added to deposits as a service fee. `0.1` → 10%. Defaults to 0. */
+  serviceFeeRate?: number;
 }
 
 export interface ToolHandler {
@@ -41,7 +66,15 @@ export interface ToolHandler {
  * land in Chunk B, agents + disable/enable land in Chunk C.
  */
 export function createAccountBackend(deps: AccountBackendDeps): Record<string, ToolHandler> {
-  const { db, stripe } = deps;
+  const {
+    db,
+    stripe,
+    x402FacilitatorUrl = "",
+    x402ReceiveAddress = "",
+    x402Network = "base",
+    x402Asset = "USDC",
+    serviceFeeRate = 0,
+  } = deps;
 
   return {
     async upsert_specialist(args) {
@@ -195,6 +228,214 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
         eventTypes?: string[];
       };
       return listAuditEvents(db, { specialistId, limit, before, eventTypes });
+    },
+
+    // -----------------------------------------------------------------------
+    // process_x402_deposit (SPEC §6.6)
+    // -----------------------------------------------------------------------
+    //
+    // Surface-facing tool consumed by `x402_deposit_surface`. Composes the
+    // two-phase HTTP 402 handshake — paywall challenge generation, facilitator
+    // verify + settle, and credit-grant insertion — and returns an HTTP
+    // ENVELOPE `{status, body, headers}` so the surface can render the right
+    // status code and headers without the handler depending on Hono.
+    //
+    // The adapter in `createAccountApp` merges `specialistId` from
+    // `ctx.principal.id` into the args before calling here.
+    async process_x402_deposit(args) {
+      const {
+        specialistId,
+        amount_usd,
+        x_payment_header,
+        resource_url,
+      } = args as {
+        specialistId?: string;
+        amount_usd?: unknown;
+        x_payment_header?: string | null;
+        resource_url?: string;
+      };
+
+      // --- Unconfigured: 503 envelope ----------------------------------------
+      if (!x402FacilitatorUrl || !x402ReceiveAddress) {
+        return {
+          status: 503,
+          body: { error: "x402 deposit not configured" },
+        };
+      }
+
+      // --- Body validation ---------------------------------------------------
+      if (
+        typeof amount_usd !== "number"
+        || !Number.isFinite(amount_usd)
+        || amount_usd <= 0
+      ) {
+        return {
+          status: 400,
+          body: { error: "amount_usd required (positive number)" },
+        };
+      }
+
+      const paywall = buildPaywall(
+        amount_usd,
+        x402Network,
+        x402Asset,
+        x402ReceiveAddress,
+        resource_url ?? "",
+      );
+
+      // --- Phase 1: no X-Payment → 402 with paywall --------------------------
+      if (!x_payment_header) {
+        return {
+          status: 402,
+          body: { x402Version: 1, error: "Payment required", accepts: [paywall] },
+        };
+      }
+
+      // --- Phase 2: decode the header ----------------------------------------
+      const paymentPayload = decodePaymentHeader(x_payment_header);
+      if (paymentPayload === null) {
+        return {
+          status: 402,
+          body: {
+            x402Version: 1,
+            error: "invalid X-Payment header",
+            accepts: [paywall],
+          },
+        };
+      }
+
+      // --- Verify ------------------------------------------------------------
+      const verifyJson = await verifyPayment(
+        x402FacilitatorUrl,
+        paymentPayload,
+        paywall,
+      );
+      if (verifyJson === null) {
+        return { status: 502, body: { error: "x402 verify failed" } };
+      }
+      if (verifyJson.isValid === false) {
+        const reason = verifyJson.invalidReason ?? "payment rejected";
+        return {
+          status: 402,
+          body: { x402Version: 1, error: reason, accepts: [paywall] },
+        };
+      }
+
+      // --- Settle ------------------------------------------------------------
+      const settleJson = await settlePayment(
+        x402FacilitatorUrl,
+        paymentPayload,
+        paywall,
+      );
+      if (settleJson === null) {
+        return { status: 502, body: { error: "x402 settle failed" } };
+      }
+      if (!settleJson.success || !settleJson.txHash) {
+        return { status: 502, body: { error: "x402 settle failed" } };
+      }
+
+      const txHash = settleJson.txHash;
+      const networkId = settleJson.networkId ?? x402Network;
+
+      // --- Compute credit ----------------------------------------------------
+      const { paidCents, creditedCents } = computeCreditCents(
+        paywall.maxAmountRequired,
+        serviceFeeRate,
+      );
+
+      // --- Guard: settled payments MUST attribute to a caller ---------------
+      // Phase 2 must NOT credit `null` — surface-mounted dispatch should always
+      // resolve a specialistId via the bearer middleware before this runs.
+      if (!specialistId) {
+        console.error("x402 deposit settled but caller has no specialistId", {
+          tx_hash: txHash,
+        });
+        return {
+          status: 502,
+          body: {
+            error: "settled but credit grant failed",
+            tx_hash: txHash,
+          },
+        };
+      }
+
+      // --- Resolve billing root + credit ------------------------------------
+      const rootId = (await resolveBillingRoot(db, specialistId)) ?? specialistId;
+      const idempotencyKey = `x402:${txHash}`;
+      let grantResult: Awaited<ReturnType<typeof createCreditGrant>>;
+      try {
+        grantResult = await createCreditGrant(db, {
+          specialistId: rootId,
+          amountCents: creditedCents,
+          category: "paid",
+          source: "x402",
+          idempotencyKey,
+          actorSpecialistId: specialistId,
+          metadata: {
+            tx_hash: txHash,
+            network_id: networkId,
+            payer: settleJson.payer ?? null,
+            paid_cents: paidCents,
+          },
+        });
+      } catch (err) {
+        // Settlement is final; this needs operator reconciliation.
+        console.error(JSON.stringify({
+          timestamp: new Date().toISOString(),
+          level: "error",
+          service: "account",
+          event: "x402_grant_failed_after_settle",
+          tx_hash: txHash,
+          network_id: networkId,
+          specialist_id: rootId,
+          idempotency_key: idempotencyKey,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+        return {
+          status: 502,
+          body: {
+            error: "settled but credit grant failed",
+            tx_hash: txHash,
+          },
+        };
+      }
+
+      if (!grantResult.granted && grantResult.reason !== "duplicate") {
+        // sign_mismatch shouldn't happen here (paid + positive), but treat
+        // anything that isn't success or idempotency as a reconciliation case.
+        console.error(JSON.stringify({
+          timestamp: new Date().toISOString(),
+          level: "error",
+          service: "account",
+          event: "x402_grant_failed_after_settle",
+          tx_hash: txHash,
+          network_id: networkId,
+          specialist_id: rootId,
+          idempotency_key: idempotencyKey,
+          reason: grantResult.reason,
+        }));
+        return {
+          status: 502,
+          body: {
+            error: "settled but credit grant failed",
+            tx_hash: txHash,
+          },
+        };
+      }
+
+      const grantId = grantResult.grantId;
+      const xPaymentResponse = encodeXPaymentResponse(txHash, networkId);
+
+      return {
+        status: 200,
+        body: {
+          deposited_cents: paidCents,
+          credited_cents: creditedCents,
+          grant_id: grantId,
+          tx_hash: txHash,
+        },
+        headers: { "X-Payment-Response": xPaymentResponse },
+      };
     },
   };
 }
