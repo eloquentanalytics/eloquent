@@ -159,18 +159,23 @@ or "result" table; the lifecycle lives entirely on `jobs` plus an audit
 row in §2.3. This trades a slightly wider row for far fewer cross-table
 joins on the hot read path.
 
+The row is bound at INSERT to exactly one caller (the billing root) and
+exactly one worker specialist (the producer). Both bindings are sticky
+for the row's lifetime — `caller_specialist_id` and `specialist_id` are
+set once and never reset. There is no second-claimant scenario by design:
+each row has exactly one eligible reader on the worker pull path (§5.4).
+
 | Column                    | Type          | Constraints                                                                                                                  |
 |---------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------|
 | `id`                      | `uuid`        | PRIMARY KEY, default `<server-generated>`                                                                                    |
 | `caller_specialist_id`    | `uuid`        | NOT NULL — billing root for this job, resolved from auth (§4)                                                                |
+| `specialist_id`           | `uuid`        | NOT NULL — the worker specialist bound to this row at INSERT. Sticky for life; sweeper repost does not clear it.              |
 | `idempotency_key`         | `text`        | nullable — caller-supplied `Idempotency-Key` header value                                                                    |
 | `request_hash`            | `text`        | NOT NULL — SHA-256 hex of the canonically-ordered request JSON                                                               |
 | `request_json`            | `jsonb`       | NOT NULL — the validated request as a JSON document                                                                          |
-| `status`                  | `text`        | NOT NULL, default `'pending'`, CHECK in `('pending','claimed','delivered','failed','expired','cancelled')`                   |
-| `claim_specialist_id`     | `uuid`        | nullable — the worker specialist holding the lease (NULL when `status='pending'`)                                             |
-| `claim_epoch`             | `bigint`      | NOT NULL, default `0` — fencing token: incremented on every successful claim (§7.2)                                          |
-| `claimed_at`              | `timestamptz` | nullable — wall-clock of the most recent claim                                                                               |
-| `claim_expires_at`        | `timestamptz` | nullable — lease deadline; the sweeper (§7.5) reposts jobs whose lease has passed                                            |
+| `status`                  | `text`        | NOT NULL, default `'pending'`, CHECK in `('pending','in_progress','delivered','failed','expired','cancelled')`               |
+| `claimed_at`              | `timestamptz` | nullable — wall-clock of the most recent transition to `'in_progress'`                                                       |
+| `claim_expires_at`        | `timestamptz` | nullable — lease deadline; the sweeper (§7.5) reposts jobs whose lease has lapsed. Liveness only, not concurrency control.   |
 | `claim_heartbeat_at`      | `timestamptz` | nullable — wall-clock of the most recent heartbeat                                                                           |
 | `result_json`             | `jsonb`       | nullable — the OpenAI-shaped response, set on terminal `'delivered'`                                                         |
 | `error_json`              | `jsonb`       | nullable — the error envelope, set on terminal `'failed'` or `'expired'`                                                     |
@@ -178,32 +183,37 @@ joins on the hot read path.
 | `created_at`              | `timestamptz` | NOT NULL, default `<now>`                                                                                                    |
 | `updated_at`              | `timestamptz` | NOT NULL, default `<now>` (re-stamped on every transition)                                                                   |
 
+The `claim_expires_at` and `claim_heartbeat_at` columns are internal
+liveness signals — the sweeper uses them to recover from worker crashes
+mid-run. They are NOT concurrency control: nothing in §5–§7 races on the
+lease, because the row has a single eligible reader (§7.1).
+
 **Indexes:**
 
 - `jobs_idem` UNIQUE on `(caller_specialist_id, idempotency_key)` WHERE
   `idempotency_key IS NOT NULL`. Powers idempotency-replay (§5.3.1) at
   O(log n). A unique partial index is the right enforcement: keys are
   per-caller, but `NULL` keys must not collide.
-- `jobs_pending` on `(created_at)` WHERE `status = 'pending'`. The
-  worker-claim hot path scans this index in `claimNextJob` (§7.1). It is
-  intentionally narrow: only unclaimed jobs are visible, so its size is
-  bounded by queue depth, not table size.
-- `jobs_sweep` on `(deadline_at)` WHERE `status IN ('pending','claimed')`.
-  The sweeper (§7.5) scans this index every 5 s. Same narrowness argument
-  — terminal-status rows are invisible to this index.
+- `jobs_pending` on `(specialist_id, created_at)` WHERE
+  `status = 'pending'`. The worker-fetch hot path scans this index in
+  `fetchNext` (§7.1). The leading `specialist_id` column lets each
+  worker pull *its own* rows directly without a heap scan; the
+  `created_at` ordering preserves FIFO drain order within a bound
+  worker's row set.
+- `jobs_sweep` on `(deadline_at)` WHERE
+  `status IN ('pending','in_progress')`. The sweeper (§7.5) scans this
+  index every 5 s. Terminal-status rows are invisible to this index.
 
 **Invariants:**
 
-- `status = 'pending'` ⇔ `claim_specialist_id IS NULL` AND
-  `claim_expires_at IS NULL`.
-- `status = 'claimed'` ⇔ `claim_specialist_id IS NOT NULL` AND
-  `claim_expires_at IS NOT NULL`.
+- `status = 'pending'` ⇔ `claim_expires_at IS NULL` AND
+  `claim_heartbeat_at IS NULL`.
+- `status = 'in_progress'` ⇔ `claim_expires_at IS NOT NULL`.
+- `specialist_id` is set at INSERT and never reset. The sweeper (§7.5)
+  clears the lease timestamps but leaves `specialist_id` intact.
 - A terminal status (`'delivered'`, `'failed'`, `'expired'`, `'cancelled'`)
   is never followed by another transition. Once terminal, the row is
   read-only except for `updated_at`.
-- `claim_epoch` is monotonically nondecreasing. Every successful claim
-  increments it by 1; the value at the time of claim is the **fencing
-  token** that the worker must present on heartbeat and result (§7.2).
 - `result_json IS NOT NULL` ⇔ `status = 'delivered'`. `error_json IS NOT
   NULL` ⇔ `status IN ('failed','expired')`.
 
@@ -401,21 +411,24 @@ for the pattern).
 
 ### 5.2 `POST /v1/chat/completions` — sync facade
 
-OpenAI-compatible. Accepts an OpenAI Chat Completions request body. The
+OpenAI-compatible. Accepts an OpenAI Chat Completions request body
+plus the Eloquent-specific `specialist_id` extension (§5.3.2). The
 service's role:
 
 1. Authenticate (§4). Require caller `kind`.
-2. Validate body against the OpenAI chat-completions schema. Reject
-   unknown top-level keys conservatively (`422`); accept passthrough on
-   nested provider-specific fields.
+2. Validate body against the OpenAI chat-completions schema, with
+   `specialist_id` as an additional required field. Reject unknown
+   top-level keys conservatively (`422`); accept passthrough on nested
+   provider-specific fields.
 3. Compute `request_hash` from the canonically-ordered request JSON.
 4. Look up `(caller_specialist_id, Idempotency-Key)` in `jobs`:
    - Match with same hash → return the cached row's lifecycle as below.
    - Match with different hash → `409 conflict`.
-   - No match → insert a new `jobs` row with `status='pending'` (§2.2).
+   - No match → insert a new `jobs` row with `status='pending'` and
+     `specialist_id` from the request body (§2.2).
 5. `waitForTerminal` against the job ID up to `JOB_WAIT_BUDGET_MS`,
    polling at `JOB_WAIT_POLL_INTERVAL_MS`.
-6. Translate the terminal state to a response:
+6. Translate the terminal state (or wait-budget expiry) to a response:
 
 #### 5.2.1 `200` — `status='delivered'`
 
@@ -428,7 +441,11 @@ Headers: `x-eq-job-id: <uuid>`, `x-eq-correlation-id: <id>`,
 
 #### 5.2.2 `202` — pending past the wait budget
 
-Return the run-shaped pending envelope:
+When `waitForTerminal` returns the row in a non-terminal state (still
+`'pending'` or `'in_progress'` past the wait budget), return the pending
+envelope with status `202`. This is **not** an error: the job is
+healthy, the worker just hasn't delivered yet within the facade's
+long-poll budget.
 
 ```json
 {
@@ -442,10 +459,18 @@ Return the run-shaped pending envelope:
 ```
 
 `Retry-After` header is set to the same integer seconds. Callers may
-re-POST with the same `Idempotency-Key` to long-poll again, or `GET
-/v1/jobs/{id}` to poll directly. This envelope is **not** the OpenAI
-Batch API's pending shape; OpenAI's batch flow is the 24-hour-SLA tier
-documented in §1.4. The shape here is Eloquent-specific.
+re-POST with the same `Idempotency-Key` to long-poll again (the
+idempotency-replay branch returns the same row into another wait
+cycle), or `GET /v1/jobs/{id}` to poll directly. This envelope is
+**not** the OpenAI Batch API's pending shape; OpenAI's batch flow is
+the 24-hour-SLA tier documented in §1.4. The shape here is
+Eloquent-specific.
+
+Note: `504 gateway_timeout` is reserved for the `status='expired'` path
+in §5.2.3 (the job's `deadline_at` was reached). Returning `504` for a
+wait-budget-only timeout is wrong — the deadline hasn't been reached,
+the worker is still allowed to deliver, and the caller's retry is well
+defined. Conformant implementations MUST distinguish the two.
 
 #### 5.2.3 Other terminal states
 
@@ -470,6 +495,20 @@ override `JOB_DEADLINE_MS`. The effective deadline is
 `min(now() + deadline_ms, now() + JOB_MAX_DEADLINE_MS)` where
 `JOB_MAX_DEADLINE_MS` is a service-side ceiling (currently `3_600_000`).
 
+#### 5.3.2 `specialist_id` (required)
+
+Both §5.2 and §5.3 require `specialist_id` (`uuid`) in the request
+body. This is the worker specialist the row binds to at INSERT —
+sticky for the row's lifetime per §2.2. This is an Eloquent extension
+to the OpenAI request shape; OpenAI Chat Completions does not have
+this field. The service rejects requests without it with `400`.
+
+No resolution policy lives in `complete` itself: callers either know
+their target specialist directly or operate behind an upstream router
+(e.g. a registry-driven dispatcher in `agents`) that resolves the
+target before forwarding here. A future task may add registry-based
+resolution inside `complete`; this spec does not promise it.
+
 #### 5.3.1 Idempotency
 
 The `Idempotency-Key` header is the OpenAI-batch-style `custom_id`
@@ -484,58 +523,74 @@ account's idempotency model in `lib/account/spec/SPEC.md` §6):
 - Keys have no TTL; an idempotency replay works as long as the original
   `jobs` row exists.
 
-### 5.4 `POST /v1/jobs/claim` — worker pull
+### 5.4 `POST /v1/jobs/next` — worker pull
 
-Auth: `kind='worker'`. Body: `{ }` for v1 (no claim filters; workers
-take the oldest pending job). Future v2 may add `model_aliases`,
-`max_latency_ms`, etc.
+Auth: `kind='worker'`. Body: none — the route fetches the oldest
+pending row bound to the authenticated worker specialist. The
+specialist is taken from the request context (resolved by the auth
+middleware at §4.1); there is no body-supplied specialist field. Future
+v2 may add a body for filters like `model_aliases`, `max_latency_ms`.
 
 Behavior:
 
-1. Execute the atomic claim (§7.1) with `claim_window_ms =
-   JOB_CLAIM_WINDOW_MS`. The UPDATE increments `claim_epoch`.
-2. If no row was claimed (queue empty), return `204 no_content`.
-3. If a row was claimed, return `200` with:
+1. Execute the atomic fetch (§7.1) with `claim_window_ms =
+   JOB_CLAIM_WINDOW_MS`. The UPDATE selects the oldest row
+   `WHERE specialist_id = <auth specialist> AND status = 'pending'`
+   and transitions it to `'in_progress'`.
+2. If no row was returned (queue empty for this specialist), return
+   `204 no_content`.
+3. If a row was returned, return `200` with:
 
 ```json
 {
   "id": "<job-uuid>",
-  "claim_epoch": <bigint>,
   "claim_expires_at": "<rfc3339>",
   "request": <validated request JSON>,
   "deadline_at": "<rfc3339>"
 }
 ```
 
-The worker MUST present `claim_epoch` on every subsequent heartbeat /
-result / release call against this job. This is the **fencing token**
-(§7.2). It does not expire on its own; it stops being valid the moment
-the sweeper (§7.5) reposts the job (which bumps the epoch on the next
-claim, leaving the old worker's token stale).
+There is no fencing token. The row is bound to a single worker
+specialist at INSERT and stays bound through its entire lifetime —
+including across sweeper-driven reposts. Late deliveries after a lease
+lapse are not a problem to defend against, because the worker that
+authenticates as that specialist is *the* eligible writer; any
+subsequent state-change call simply succeeds against the row's still-
+`specialist_id`-matching WHERE clause.
+
+The pre-spec path `POST /v1/jobs/claim` is removed (not aliased). The
+fencing-token contract (`claim_epoch` echo) is removed with it.
 
 ### 5.5 `POST /v1/jobs/{id}/heartbeat` — extend lease
 
-Auth: `kind='worker'`. Body: `{ "claim_epoch": <bigint> }`.
+Auth: `kind='worker'`. Body: none — the operating specialist is taken
+from the request context (resolved by §4.1).
 
 Behavior:
 
 1. `UPDATE jobs SET claim_heartbeat_at = now(), claim_expires_at = now()
-   + JOB_CLAIM_WINDOW_MS, updated_at = now() WHERE id = $1 AND status =
-   'claimed' AND claim_specialist_id = $2 AND claim_epoch = $3`.
-2. `rowCount = 0` → `409 conflict`: the job is no longer in this
-   worker's lease (either reposted by the sweeper, finished by a
-   different epoch, or terminal). Worker must stop work.
+   + JOB_CLAIM_WINDOW_MS, updated_at = now() WHERE id = $1 AND
+   specialist_id = $2 AND status IN ('pending','in_progress')`.
+2. `rowCount = 0` → `409 conflict`: either the row doesn't exist, the
+   authenticated specialist isn't the bound one, or the row is already
+   terminal. Worker must stop work.
 3. `rowCount = 1` → `200` with the new `claim_expires_at`.
+
+The `status IN ('pending','in_progress')` predicate handles the
+sweeper-repost case gracefully: if the sweeper flipped a stale lease
+back to `'pending'` between fetch and heartbeat, the same bound worker
+can still extend the lease.
 
 There is no "extend for N seconds" knob. Heartbeat is a single,
 fixed-length renewal; workers wanting longer leases call heartbeat more
-often. This is the simplest contract that gives correctness.
+often.
 
 ### 5.6 `POST /v1/jobs/{id}/result` — deliver
 
-Auth: `kind='worker'`. Body: `{ "claim_epoch": <bigint>, "response":
-<OpenAI-shaped chat.completion> }` for success, or `{ "claim_epoch":
-<bigint>, "error": <OpenAI-shaped error envelope> }` for failure.
+Auth: `kind='worker'`. Body: `{ "response": <OpenAI-shaped
+chat.completion> }` for success, or `{ "error": <OpenAI-shaped error
+envelope> }` for failure. The operating specialist is taken from the
+request context.
 
 Behavior:
 
@@ -543,48 +598,54 @@ Behavior:
    response schema. Reject `400` on shape mismatch. (Workers that
    return a non-OpenAI shape are buggy; the service does not normalize.)
 2. `UPDATE jobs SET status = 'delivered', result_json = $3, updated_at
-   = now() WHERE id = $1 AND status = 'claimed' AND
-   claim_specialist_id = $2 AND claim_epoch = $4 RETURNING *` (or
-   `status='failed'` with `error_json` for the error variant).
-3. `rowCount = 0` → `409 conflict` (stale fencing token, or the job has
-   already been transitioned by the sweeper or a cancel). The worker's
-   result is discarded.
+   = now() WHERE id = $1 AND specialist_id = $2 AND status IN
+   ('pending','in_progress') RETURNING *` (or `status='failed'` with
+   `error_json` for the error variant).
+3. `rowCount = 0` → `409 conflict` (wrong specialist, or the job has
+   already been transitioned by a cancel). The worker's result is
+   discarded.
 4. `rowCount = 1` → `200` with the updated row's lifecycle summary.
+
+Late deliveries after a sweeper-driven repost just work: the row's
+`specialist_id` is unchanged across the repost, so the WHERE still
+matches and the worker's result lands. No fencing needed.
 
 Audit emit: `job.delivered` or `job.failed` (§10.1) inside the same
 transaction.
 
 ### 5.7 `POST /v1/jobs/{id}/release` — voluntarily abandon
 
-Auth: `kind='worker'`. Body: `{ "claim_epoch": <bigint>, "reason":
-<short string> }`.
+Auth: `kind='worker'`. Body: `{ "reason": <short string> }`. The
+operating specialist is taken from the request context.
 
 Behavior:
 
-1. `UPDATE jobs SET status = 'pending', claim_specialist_id = NULL,
-   claim_expires_at = NULL, claim_heartbeat_at = NULL, updated_at = now()
-   WHERE id = $1 AND status = 'claimed' AND claim_specialist_id = $2
-   AND claim_epoch = $3`.
-2. `rowCount = 0` → `409 conflict` (stale fencing token, terminal, etc.).
+1. `UPDATE jobs SET status = 'pending', claim_expires_at = NULL,
+   claim_heartbeat_at = NULL, updated_at = now() WHERE id = $1 AND
+   specialist_id = $2 AND status IN ('pending','in_progress')`.
+   Note: `specialist_id` is NOT cleared — the binding is sticky.
+2. `rowCount = 0` → `409 conflict` (wrong specialist, terminal, etc.).
 3. `rowCount = 1` → `200`.
 
 `release` is the cooperative version of the lease-expiry path. A worker
 that knows it is shutting down should release rather than let the
 sweeper repost the job — the former is instant; the latter waits up to
-`JOB_CLAIM_WINDOW_MS` for the lease to lapse.
+`JOB_CLAIM_WINDOW_MS` for the lease to lapse. Either way the bound
+`specialist_id` survives, so the row resumes on the same worker's next
+`POST /v1/jobs/next`.
 
 Audit emit: `job.released` (§10.1).
 
 ### 5.8 `GET /v1/jobs/{id}` — status
 
-Auth: caller (owner of the job) or worker (currently leasing the job).
+Auth: caller (owner of the job) or worker (the bound specialist).
 
 Returns `200` with:
 
 ```json
 {
   "id": "<uuid>",
-  "status": "pending" | "claimed" | "delivered" | "failed" | "expired" | "cancelled",
+  "status": "pending" | "in_progress" | "delivered" | "failed" | "expired" | "cancelled",
   "created_at": "<rfc3339>",
   "claimed_at": "<rfc3339-or-null>",
   "claim_expires_at": "<rfc3339-or-null>",
@@ -602,14 +663,14 @@ Auth: caller (owner of the job).
 - `status='delivered'` → `200` with `result_json` as the body.
 - `status='failed'` or `status='expired'` → echo the upstream error code
   with `error_json` as the body.
-- `status IN ('pending','claimed','cancelled')` → `409 conflict` with
-  `{ "status": "<current>" }`.
+- `status IN ('pending','in_progress','cancelled')` → `409 conflict`
+  with `{ "status": "<current>" }`.
 
 ### 5.10 `DELETE /v1/jobs/{id}` — caller-initiated cancel
 
 Auth: caller (owner of the job).
 
-- `status IN ('pending','claimed')` → atomically transition to
+- `status IN ('pending','in_progress')` → atomically transition to
   `'cancelled'`. The worker holding the lease (if any) will discover
   the transition at its next heartbeat (`409`) and abandon.
 - `status` already terminal → `200` idempotently (return the existing row).
@@ -626,7 +687,7 @@ Under `/v1/admin`. Require the master key.
 - `DELETE /v1/admin/keys/{id}` — revoke a key (passthrough to account).
 - `GET /v1/admin/jobs` — operator job inspector. Pagination by
   `created_at`. Filter by `status`, `caller_specialist_id`,
-  `claim_specialist_id`. Returns the full row including `request_json`
+  `specialist_id`. Returns the full row including `request_json`
   and `result_json`. Operator-only access; not for callers.
 
 ---
@@ -640,10 +701,10 @@ a terminal state.
                   ┌──────────────┐
                   │  pending     │ ◀────────┐
                   └──────┬───────┘          │
-                         │  claim (§7.1)    │
+                         │  fetch (§7.1)    │
                          ▼                  │
                   ┌──────────────┐          │
-                  │  claimed     │          │
+                  │ in_progress  │          │
                   └──────┬───────┘          │
               ┌──────────┼───────────┐      │
               │          │           │      │
@@ -668,95 +729,119 @@ a terminal state.
 
 Transitions:
 
-| From      | To           | Trigger                                          |
-|-----------|--------------|--------------------------------------------------|
-| `pending` | `claimed`    | `POST /v1/jobs/claim` (§5.4)                     |
-| `pending` | `cancelled`  | `DELETE /v1/jobs/{id}` (§5.10)                   |
-| `pending` | `expired`    | `deadline_at < now()` at sweep (§7.5)            |
-| `claimed` | `delivered`  | `POST /v1/jobs/{id}/result` with response (§5.6) |
-| `claimed` | `failed`     | `POST /v1/jobs/{id}/result` with error (§5.6)    |
-| `claimed` | `pending`    | `POST /v1/jobs/{id}/release` (§5.7)              |
-| `claimed` | `pending`    | `claim_expires_at < now()` at sweep (§7.5)       |
-| `claimed` | `cancelled`  | `DELETE /v1/jobs/{id}` (§5.10)                   |
-| `claimed` | `expired`    | `deadline_at < now()` at sweep (§7.5)            |
+| From          | To           | Trigger                                          |
+|---------------|--------------|--------------------------------------------------|
+| `pending`     | `in_progress`| `POST /v1/jobs/next` (§5.4)                      |
+| `pending`     | `cancelled`  | `DELETE /v1/jobs/{id}` (§5.10)                   |
+| `pending`     | `expired`    | `deadline_at < now()` at sweep (§7.5)            |
+| `in_progress` | `delivered`  | `POST /v1/jobs/{id}/result` with response (§5.6) |
+| `in_progress` | `failed`     | `POST /v1/jobs/{id}/result` with error (§5.6)    |
+| `in_progress` | `pending`    | `POST /v1/jobs/{id}/release` (§5.7)              |
+| `in_progress` | `pending`    | `claim_expires_at < now()` at sweep (§7.5)       |
+| `in_progress` | `cancelled`  | `DELETE /v1/jobs/{id}` (§5.10)                   |
+| `in_progress` | `expired`    | `deadline_at < now()` at sweep (§7.5)            |
 
 `'delivered'`, `'failed'`, `'expired'`, `'cancelled'` are terminal.
-Every transition emits an audit row (§10).
+Every transition emits an audit row (§10). The row's `specialist_id`
+is sticky across all transitions including the sweeper repost — once
+INSERT bound it, it does not change.
 
 A note on vocabulary: the prior draft used `'posted'` instead of
-`'pending'` and used `'cancelled_by_requestor'` instead of
-`'cancelled'`. The new vocabulary in this spec aligns with the
-job-board literature (pending / claimed / completed-or-failed) and with
-the account spec's naming style. Migrating the existing `status` CHECK
-constraint is the first item in the trinity backlog (§ implementation
-status).
+`'pending'`, `'claimed'` instead of `'in_progress'`, and
+`'cancelled_by_requestor'` instead of `'cancelled'`. The
+`'claimed' → 'in_progress'` rename reflects the §7 redesign: there is
+no claim race to win, just a worker beginning work on a row it already
+owns by binding. Migrating the existing `status` CHECK constraint is
+covered in `src/schema.ts` and is idempotent on re-boot.
+
+### 6.1 Invariants
+
+- A row has exactly one caller (`caller_specialist_id`) and exactly
+  one worker (`specialist_id`). Both are sticky from INSERT.
+- There is never more than one in-flight specialist for a given row,
+  because the row's worker-pull surface (§5.4–§5.7) only matches the
+  bound specialist. Two workers polling against the same key but
+  different specialists never see overlapping rows.
+- The lease (`claim_expires_at`) is a liveness signal, not a lock. It
+  governs sweeper-driven recovery from a stalled worker; it does NOT
+  govern concurrent admission.
 
 ---
 
-## 7. Claim semantics
+## 7. Fetch semantics
 
-The claim primitive is the heart of the system. It must be:
+The fetch primitive replaces the §pre-spec "claim" model. Each job row
+binds to a single worker specialist at INSERT (§2.2), so the operation
+that moves work into a worker's hands is a lookup against that bound
+specialist, not a race for ownership. The properties the operation
+must preserve are:
 
-- **Safe** — two workers never both hold the same job.
-- **Cheap** — claiming is O(log queue depth), bounded by the
-  `jobs_pending` partial index size.
-- **Fair-ish** — claims drain in `created_at` order so long-pending jobs
-  don't starve.
-- **Recoverable** — a worker crash releases the job within
-  `JOB_CLAIM_WINDOW_MS` even if no heartbeat or release ever arrives.
+- **Bound** — only the specialist named on the row may transition it
+  out of `'pending'`. Auth at §4 enforces this; the SQL WHERE clause
+  enforces it again as defense in depth.
+- **Cheap** — fetching is O(log queue depth) within the bound
+  specialist's slice of the index, bounded by `jobs_pending`.
+- **FIFO within a specialist** — pending rows drain in `created_at`
+  order so long-waiting jobs don't starve.
+- **Recoverable** — if the worker dies mid-run, the sweeper (§7.5)
+  flips the row back to `'pending'` within `JOB_CLAIM_WINDOW_MS`. The
+  row resumes on the same specialist's next fetch — `specialist_id`
+  is unchanged.
 
-### 7.1 Atomic claim
+### 7.1 Atomic fetch
 
 The canonical implementation is a single `UPDATE` that selects the
-oldest pending row through a `SELECT … FOR UPDATE SKIP LOCKED` subquery
-and updates it. Pseudocode:
+oldest `'pending'` row bound to the auth specialist and transitions
+it. There is **no** `SELECT … FOR UPDATE SKIP LOCKED` — there is no
+contention to resolve. Each pending row is visible to exactly one
+worker (the one authenticated as its bound `specialist_id`), so the
+common-case `UPDATE … WHERE id = (SELECT … LIMIT 1)` is sufficient
+without SKIP LOCKED. Pseudocode:
 
 ```sql
 UPDATE jobs SET
-  status              = 'claimed',
-  claim_specialist_id = :worker_id,
-  claim_epoch         = claim_epoch + 1,
-  claimed_at          = now(),
-  claim_expires_at    = now() + :claim_window_ms,
-  claim_heartbeat_at  = now(),
-  updated_at          = now()
+  status             = 'in_progress',
+  claimed_at         = now(),
+  claim_expires_at   = now() + :claim_window_ms,
+  claim_heartbeat_at = now(),
+  updated_at         = now()
 WHERE id = (
   SELECT id FROM jobs
-   WHERE status = 'pending'
+   WHERE specialist_id = :worker_id
+     AND status        = 'pending'
    ORDER BY created_at ASC
-   FOR UPDATE SKIP LOCKED
    LIMIT 1
 )
 RETURNING *;
 ```
 
-The `FOR UPDATE SKIP LOCKED` clause is the standard concurrent-claim
-primitive (PostgreSQL 9.5+). When N workers race to claim, each gets a
-*different* row instead of waiting on a single lock — workers that
-encounter a locked row skip it and look further down the index. Empty
-result → queue is empty (no row to skip, no row to claim).
+If the queue empty for this specialist, the inner SELECT returns no
+row and the UPDATE matches nothing — the route returns `204`. The
+`jobs_pending` partial index on `(specialist_id, created_at)` makes
+this O(log queue-depth-for-this-specialist).
 
-### 7.2 Fencing token
+### 7.2 No fencing token
 
-`claim_epoch` is a monotonically increasing per-row counter. Every
-successful claim increments it by 1. The worker receives the new value
-in the claim response and MUST echo it on every subsequent operation
-against the job (heartbeat, result, release).
+The pre-spec design used a `claim_epoch` fencing token to reject
+late-delivered work from a stalled worker after the sweeper reposted
+the row to a fresh claimer. That mechanism is removed: there is no
+"fresh claimer" in the 1:1 model. After a sweeper repost, the bound
+worker still owns the row and a late delivery from that same worker
+is exactly what the system wants — the response is real work, the
+caller is still waiting for it, and the WHERE clause on `id +
+specialist_id + status IN (...)` still matches.
 
-This is the **fencing token** pattern: the same name and the same
-mechanic as Hatchet and Faktory use. The purpose: if a worker stalls
-past its lease, the sweeper reposts the job, a *new* worker claims it,
-and the new worker's epoch is one higher than the old one. When the
-stalled worker eventually delivers, its WHERE clause includes
-`claim_epoch = <old value>`, the row's actual `claim_epoch` is now the
-new value, the `rowCount` is 0, and the stale result is rejected with
-`409`. No silent overwrite of fresh work by a zombie writer.
+There is therefore no fencing column, no per-call epoch echo, and no
+409-on-stale-token path. The 409 path remains only for "wrong
+specialist" and "row already terminal" — both of which the WHERE
+clause covers directly.
 
 ### 7.3 Lease and heartbeat
 
-A successful claim grants a `JOB_CLAIM_WINDOW_MS`-long lease, recorded
-as `claim_expires_at = now() + window`. The lease is the worker's
-exclusive right to deliver a result for this `claim_epoch`.
+A successful fetch grants a `JOB_CLAIM_WINDOW_MS`-long lease, recorded
+as `claim_expires_at = now() + window`. The lease is a liveness signal
+the sweeper uses to detect stalled workers, not a lock granting
+exclusive access (the row's `specialist_id` already does that).
 
 Heartbeat (§5.5) resets `claim_expires_at` to `now() + window`. There
 is no maximum number of heartbeats; a long-running inference job
@@ -766,31 +851,29 @@ half the window (the worked-example default is 15s heartbeats inside a
 
 Workers that cannot honor a lease — they need to shut down, or they
 hit an unrecoverable internal error — call `release` (§5.7) to return
-the job to `pending` instantly. This is preferable to letting the
-sweeper notice the lease lapse, because release is O(1) and sweeper
-detection waits up to a full `JOB_CLAIM_WINDOW_MS`.
+the row to `'pending'` instantly. The bound `specialist_id` survives
+the release; the row resumes when the same specialist next polls.
 
 ### 7.4 Contention ceiling
 
-The SKIP LOCKED pattern's ceiling is well-documented in the literature:
+The 1:1 binding removes the SKIP-LOCKED contention concerns that
+dominated the pre-spec design's ceiling. Two workers authenticated as
+different specialists never see overlapping rows; the head-of-queue
+row-lock thrashing the SKIP LOCKED literature warns about cannot
+happen by construction.
 
-- At modest concurrency (≤ ~100 active workers per instance), claim
-  contention is negligible. The partial-index lookup is O(log n) and
-  the row-lock overhead is dominated by the single UPDATE WAL write.
-- Beyond ~1000 concurrent workers, MultiXact SLRU contention can
-  emerge. Many workers attempting to lock the same head-of-queue rows
-  inflate MultiXact IDs faster than vacuum can collapse them, and
-  `LWLock:MultiXactSLRU` waits begin to show up in `pg_stat_activity`.
-- The WAL volume of "claim + heartbeat + deliver" per job (three full
-  writes) is the second ceiling. At thousands of jobs/sec, `wal_writer`
-  and checkpoint pressure compete with everything else on the database.
+The remaining ceilings are ordinary database limits:
 
-This service targets the **modest** end of that range (≤ 100 concurrent
-workers). Operators monitoring `LWLock:MultiXactSLRU` waits crossing 1%
-of backend time, or WAL flush latency creeping above 5ms p99, should
-treat that as a signal to migrate the claim path off Postgres rather
-than tune around it. The migration path is out of scope for this spec
-but the trigger is named here so operators have a yardstick.
+- WAL volume from `fetch + heartbeat + deliver` per job (three full
+  writes). At thousands of jobs/sec, `wal_writer` and checkpoint
+  pressure compete with the rest of the cluster.
+- Connection pool depth: each in-flight worker poll consumes a
+  connection while the UPDATE runs. The standard pgbouncer / pgpool
+  guidance applies.
+
+Operators should monitor those rather than MultiXact SLRU. A future
+spec revision may revisit migration triggers when there is operational
+data on the new shape.
 
 ### 7.5 Sweeper
 
@@ -798,14 +881,14 @@ A single in-process background loop runs every `JOB_SWEEP_INTERVAL_MS`
 (default 5s):
 
 ```sql
--- repost stale leases
+-- repost stale leases. specialist_id stays bound; only the lease
+-- timestamps are cleared.
 UPDATE jobs SET
   status              = 'pending',
-  claim_specialist_id = NULL,
   claim_expires_at    = NULL,
   claim_heartbeat_at  = NULL,
   updated_at          = now()
-WHERE status           = 'claimed'
+WHERE status           = 'in_progress'
   AND claim_expires_at < now()
   AND deadline_at     >= now();
 
@@ -814,19 +897,22 @@ UPDATE jobs SET
   status     = 'expired',
   error_json = '{"type":"timeout","message":"job deadline exceeded"}'::jsonb,
   updated_at = now()
-WHERE status     IN ('pending','claimed')
+WHERE status     IN ('pending','in_progress')
   AND deadline_at < now();
 ```
 
-Both writes emit `job.abandoned` (for the repost) and `job.expired`
-(for the expiry) audit rows, one per affected row. The sweeper writes
-audits in the same transaction as the state change.
+The repost UPDATE deliberately does NOT clear `specialist_id` — the
+row stays bound to its worker so the same worker resumes on its next
+`POST /v1/jobs/next`. Both writes emit `job.abandoned` (for the
+repost) and `job.expired` (for the expiry) audit rows, one per
+affected row. The sweeper writes audits in the same transaction as
+the state change.
 
-A multi-instance deployment (e.g. two complete containers behind a load
-balancer) runs the sweeper in every instance. The `WHERE` clauses are
-idempotent and concurrent execution simply means whichever instance
-wins the row-level lock takes the work — no leader election is
-required.
+A multi-instance deployment (e.g. two complete containers behind a
+load balancer) runs the sweeper in every instance. The `WHERE` clauses
+are idempotent and concurrent execution simply means whichever
+instance wins the row-level lock takes the work — no leader election
+is required.
 
 ---
 
@@ -876,17 +962,26 @@ reconstruction.
 
 | `event_type`         | Trigger                                              | Payload                                                                                                       |
 |----------------------|------------------------------------------------------|---------------------------------------------------------------------------------------------------------------|
-| `job.submitted`      | `postJob` insert (§5.2, §5.3)                        | `{ request_hash, idempotency_key, deadline_at, model_alias }`                                                 |
+| `job.submitted`      | `postJob` insert (§5.2, §5.3)                        | `{ request_hash, idempotency_key, deadline_at, model_alias, specialist_id }`                                  |
 | `job.replayed`       | `postJob` hit an existing `(caller, key)` row        | `{ matched_job_id, request_hash, idempotency_key }`                                                           |
-| `job.claimed`        | `claimNextJob` returned a row (§5.4, §7.1)           | `{ worker_specialist_id, claim_epoch, claim_window_ms, claim_expires_at }`                                    |
-| `job.heartbeat`      | `heartbeatClaim` matched (§5.5)                      | `{ worker_specialist_id, claim_epoch, new_claim_expires_at }`                                                 |
-| `job.delivered`      | `deliverJob` matched (§5.6, success branch)          | `{ worker_specialist_id, claim_epoch, finish_reason, usage }`                                                 |
-| `job.failed`         | `deliverJob` matched (§5.6, error branch)            | `{ worker_specialist_id, claim_epoch, error_code, error_message }`                                            |
-| `job.released`       | `releaseClaim` matched (§5.7)                        | `{ worker_specialist_id, claim_epoch, reason }`                                                               |
-| `job.abandoned`      | Sweeper reposted a stale claim (§7.5)                | `{ worker_specialist_id, claim_epoch, lease_overran_by_ms }`                                                  |
+| `job.started`        | `fetchNext` returned a row (§5.4, §7.1)              | `{ worker_specialist_id, claim_window_ms, claim_expires_at }`                                                 |
+| `job.heartbeat`      | `heartbeatClaim` matched (§5.5)                      | `{ worker_specialist_id, new_claim_expires_at }`                                                              |
+| `job.delivered`      | `deliverJob` matched (§5.6, success branch)          | `{ worker_specialist_id, finish_reason, usage }`                                                              |
+| `job.failed`         | `deliverJob` matched (§5.6, error branch)            | `{ worker_specialist_id, error_code, error_message }`                                                         |
+| `job.released`       | `releaseClaim` matched (§5.7)                        | `{ worker_specialist_id, reason }`                                                                            |
+| `job.abandoned`      | Sweeper reposted a stale lease (§7.5)                | `{ worker_specialist_id, lease_overran: true }`                                                               |
 | `job.expired`        | Sweeper transitioned past-deadline (§7.5)            | `{ deadline_at, deadline_overran_by_ms }`                                                                     |
 | `job.cancelled`      | `DELETE /v1/jobs/{id}` (§5.10)                       | `{ requester_specialist_id, prior_status }`                                                                   |
 | `model.dispatched`   | Worker recorded which provider it dispatched to      | `{ provider, provider_model_slug, attempt_no }`                                                               |
+
+The `job.claimed` event from the pre-spec design is renamed to
+`job.started` to reflect the §7 redesign (the row is bound at INSERT;
+the worker is not winning a claim race, just beginning work). The
+`job.abandoned` payload no longer carries a `claim_epoch` (there is
+no fencing token); `worker_specialist_id` on the payload is redundant
+with the row's `specialist_id` but is kept for query convenience so
+operators can histogram abandonment per worker without joining back
+to `jobs`.
 
 `model.dispatched` is a worker-emitted event: the worker calls a
 dedicated `POST /v1/jobs/{id}/dispatched` route as soon as it has chosen
