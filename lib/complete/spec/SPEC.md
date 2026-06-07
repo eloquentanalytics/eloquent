@@ -38,7 +38,7 @@ expires.
 
 - The OpenAI-compatible synchronous chat-completion surface.
 - The async job-submit / job-status / job-result surface (`/v1/jobs/*`).
-- The worker-pull surface (`/v1/jobs/claim`, heartbeat, result, release).
+- The worker-pull surface (`/v1/jobs/next`, heartbeat, result, release).
 - The `complete` Postgres schema (jobs, claims, audit, idempotency keys).
 - The complete-side audit ledger for every job lifecycle transition.
 
@@ -83,11 +83,12 @@ targets. Every choice in §2–§7 is sized for them.
   partial-index strategy in §2.2 keeps the unclaimed-jobs lookup cheap
   even when the table holds millions of terminal-status rows. No cleanup
   cron is required for correctness.
-- **Claim contention.** The `SELECT … FOR UPDATE SKIP LOCKED` pattern (§7)
-  scales linearly with worker count up to ~100 concurrent claimers on a
-  single Postgres instance. Beyond ~1000 concurrent workers, the
-  literature reports rising MultiXact SLRU contention and WAL pressure
-  (see §7.4 for the operational ceiling and migration trigger).
+- **Fetch contention.** The 1:1 specialist↔job binding (§2.2, §7)
+  removes head-of-queue claim contention by construction: each pending
+  row is visible to exactly one worker specialist, so workers
+  authenticated as different specialists never see overlapping rows.
+  The remaining ceiling is ordinary database load — WAL volume per job
+  and connection-pool depth — covered in §7.4.
 - **Result delivery.** v1 of this spec ships **GET-poll only** for result
   retrieval. The synchronous facade hides this behind a long-poll loop;
   external callers using `/v1/jobs/{id}` poll directly. Server-Sent
@@ -127,9 +128,11 @@ Unicode). Constraints (`UNIQUE`, `CHECK`, `NOT NULL`) name *invariants*; how
 a particular store enforces them is its own affair.
 
 Operations in §5–§7 are described in storage-neutral pseudocode. Where the
-pseudocode says "atomically claim the oldest posted row," an implementation
-chooses how (`SELECT … FOR UPDATE SKIP LOCKED` on Postgres, an equivalent
-on another store) as long as the operation preserves the named invariant.
+pseudocode says "atomically transition the oldest pending row bound to
+this specialist," an implementation chooses how (the canonical Postgres
+form is the single bound-`specialist_id` `UPDATE … WHERE id = (SELECT …
+LIMIT 1)` in §7.1; another store would use an equivalent atomic-pick
+primitive) as long as the operation preserves the named invariant.
 
 ### 2.1 Provisioning (out of scope for this lib, documented for context)
 
@@ -361,11 +364,13 @@ the in-memory cache.
   `caller_specialist_id` (or any ancestor in the owner chain) to match
   the row's `caller_specialist_id`. Workers cannot read jobs they did
   not claim.
-- **Claim a job** (`POST /v1/jobs/claim`), **heartbeat** (`POST
+- **Fetch a job** (`POST /v1/jobs/next`), **heartbeat** (`POST
   /v1/jobs/{id}/heartbeat`), **deliver a result** (`POST
   /v1/jobs/{id}/result`), **release a claim** (`POST
   /v1/jobs/{id}/release`): require `kind='worker'`. Master bypasses
-  (master can also act as a worker in tests).
+  (master can also act as a worker in tests). The authenticated
+  worker specialist must match the row's bound `specialist_id` (§2.2);
+  this is enforced by the SQL WHERE clause on every state-change route.
 - **Admin routes** (`/v1/admin/*`): require the master key.
 
 ### 4.4 Rate limiting
@@ -926,11 +931,11 @@ This service exposes its surfaces through the `lib/surfaces` framework
 | `submit_job`      | Submit a chat completion async. Mirrors `POST /v1/jobs`. Returns the job ID and pending envelope.    |
 | `get_job_status`  | Fetch a job's status. Mirrors `GET /v1/jobs/{id}`.                                                   |
 | `get_job_result`  | Fetch a finished job's body. Mirrors `GET /v1/jobs/{id}/result`.                                     |
-| `cancel_job`      | Cancel a pending or claimed job. Mirrors `DELETE /v1/jobs/{id}`.                                     |
-| `claim_job`       | Worker-only. Mirrors `POST /v1/jobs/claim`. Returns the next pending job, or null.                   |
-| `heartbeat_job`   | Worker-only. Mirrors `POST /v1/jobs/{id}/heartbeat`. Extends the lease.                              |
-| `deliver_job`     | Worker-only. Mirrors `POST /v1/jobs/{id}/result`. Posts the OpenAI-shaped response back.             |
-| `release_job`     | Worker-only. Mirrors `POST /v1/jobs/{id}/release`. Voluntarily abandons a claim.                     |
+| `cancel_job`      | Cancel a pending or in-progress job. Mirrors `DELETE /v1/jobs/{id}`.                                 |
+| `fetch_next_job`  | Worker-only. Mirrors `POST /v1/jobs/next`. Returns the oldest pending job bound to the authenticated worker specialist, or null. |
+| `heartbeat_job`   | Worker-only. Mirrors `POST /v1/jobs/{id}/heartbeat`. Extends the lease on a row bound to this specialist. |
+| `deliver_job`     | Worker-only. Mirrors `POST /v1/jobs/{id}/result`. Posts the OpenAI-shaped response back on a row bound to this specialist. |
+| `release_job`     | Worker-only. Mirrors `POST /v1/jobs/{id}/release`. Voluntarily returns a row to `'pending'`; `specialist_id` stays bound. |
 
 Tools are auto-derived from the route definitions. A route added in §5
 without a matching tool entry here is a spec bug.
@@ -1033,7 +1038,8 @@ least:
 - `caller_specialist_id` (if authenticated)
 - `principal_kind` (`owner`, `agent`, `worker`, `master`)
 - `latency_ms`
-- For job-touching routes: `job_id`, `claim_epoch` (if applicable)
+- For job-touching routes: `job_id`, `specialist_id` (the row's bound
+  worker, if the route resolves to a row)
 
 The logger is Pino, configured by `src/observability/logger.ts`. In
 production (`NODE_ENV=production`) logs are JSON; in development they
@@ -1070,23 +1076,31 @@ require it.
 This spec is the target. The current source tree implements the
 following subset:
 
-- **In place:** `jobs` table DDL with the pre-rename column names
-  (`'posted'` instead of `'pending'`, `'cancelled_by_requestor'`
-  instead of `'cancelled'`); `postJob` with hash-based idempotency;
-  `claimNextJob` with `FOR UPDATE SKIP LOCKED`; `heartbeatClaim` with
-  worker-ID match; `deliverJob` with worker-ID match; `sweepStale`
-  background loop; bearer-token auth via the account keystore with
-  in-memory TTL cache; sync long-poll facade at
+- **In place:** `jobs` table DDL with the §6 status vocabulary
+  (`'pending'`, `'in_progress'`, `'delivered'`, `'failed'`,
+  `'expired'`, `'cancelled'`) and the sticky-`specialist_id` binding
+  (§2.2); `audit_events` table with the `runInTx` + same-transaction
+  `emitAudit` helper (§10.2); `postJob` with hash-based idempotency
+  (§5.3); `fetchNext` with the bound-specialist single-row UPDATE and
+  no fencing token (§5.4, §7.1); `heartbeatClaim`, `deliverJob`,
+  `releaseClaim` with bound-`specialist_id` WHERE clauses (§5.5–§5.7);
+  worker HTTP routes `POST /v1/jobs/next`, `/v1/jobs/{id}/heartbeat`,
+  `/v1/jobs/{id}/result`, `/v1/jobs/{id}/release` (§5.4–§5.7); caller
+  async HTTP routes `POST /v1/jobs`, `GET /v1/jobs/{id}`,
+  `GET /v1/jobs/{id}/result`, `DELETE /v1/jobs/{id}` (§5.3, §5.8–§5.10);
+  `sweepStale` background loop reposting stale leases without clearing
+  `specialist_id` (§7.5); bearer-token auth via the account keystore
+  with in-memory TTL cache; sync long-poll facade at
   `POST /v1/chat/completions`; rate limiter for unauthenticated traffic;
   in-memory trace buffer scaffolding.
-- **Missing:** the worker-facing HTTP routes (§5.4–§5.7, §5.10); the
-  fencing-token column (`claim_epoch`) and the WHERE clauses that
-  consume it (§7.2); the status-vocabulary rename to align with §6; the
-  audit table (§2.2) and `runInTx` helper (§10.2); the worker `kind`
-  discriminator in account (dependency on a separate account-spec
-  change, §4.2); the async routes `/v1/jobs` and `/v1/jobs/{id}*`
-  (§5.3, §5.8–§5.10); the trace-buffer wiring into the handler error
-  path (§11.2).
+- **Missing:** the worker `kind` discriminator in account (dependency
+  on a separate account-spec change, §4.2) — until that lands, every
+  authed principal is treated as a caller and the worker routes accept
+  any authenticated specialist; the dedicated `POST /v1/jobs/{id}/dispatched`
+  audit route that emits `model.dispatched` (§10.1) — workers currently
+  cannot record provider attribution; the trace-buffer wiring into the
+  handler error path (§11.2); the `/v1/admin/metrics` route (§11.3,
+  backlog only).
 
 Each missing item is filed as a Taskwarrior task under task 34 (the
 `complete` epic) with the §-reference, and each will land as a
