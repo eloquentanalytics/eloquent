@@ -2,6 +2,10 @@ import { describe, it, expect } from "vitest";
 import { app } from "../../src/app.js";
 import { MIRROR_HTTP_PATHS } from "../../src/surfaces/user_home_mirror_skills.js";
 
+// /api/checkout, /api/deposit, /api/wallet/*, and /api/balance are served
+// by the account service (account.eloquentanalytics.com) and intentionally
+// absent from polls' OpenAPI doc; the matching surfaces no longer register
+// here.
 const EXPECTED_SURFACE_PATHS = [
   "/.well-known/agent.json",
   "/api/a2a/tasks/send",
@@ -25,17 +29,14 @@ const EXPECTED_SURFACE_PATHS = [
   "/api/graph/node-spec",
   "/api/graph/mermaid/{pollId}",
   "/api/profiles",
-  "/api/checkout",
-  "/api/deposit",
-  "/api/wallet/challenge",
-  "/api/wallet/verify",
-  "/api/wallet/revoke-key",
-  "/api/wallet/rotate-key",
-  "/api/balance",
   "/api/models",
 ];
 
-const ALL_30_PATTERN_IDS = [
+// Billing / wallet pattern_ids (stripe_checkout_surface, x402_deposit_surface,
+// siwe_wallet_auth_surface, billing_balance_surface, free_trial_credits_surface,
+// prepaid_api_key_surface) live in lib/account; they're not part of polls'
+// llms.txt anymore.
+const ALL_PATTERN_IDS = [
   "canonical_api_surface",
   "mcp_tool_surface",
   "cli_wrapper",
@@ -60,12 +61,6 @@ const ALL_30_PATTERN_IDS = [
   "composable_graph_export",
   "behavioral_profile_risk_posture",
   "zero_context_invocation",
-  "stripe_checkout_surface",
-  "x402_deposit_surface",
-  "siwe_wallet_auth_surface",
-  "billing_balance_surface",
-  "free_trial_credits_surface",
-  "prepaid_api_key_surface",
 ];
 
 describe("OpenAPI surface integration", () => {
@@ -80,14 +75,15 @@ describe("OpenAPI surface integration", () => {
     }
   });
 
-  it("has at least 42 total paths (20 core + 22 surface)", async () => {
+  it("has at least 34 total paths (core + remaining surface)", async () => {
+    // Path count drops after billing/wallet surfaces moved to lib/account.
     const res = await app.request("/api/openapi.json");
     const spec = await res.json();
     const pathCount = Object.keys(spec.paths).length;
-    expect(pathCount).toBeGreaterThanOrEqual(42);
+    expect(pathCount).toBeGreaterThanOrEqual(34);
   });
 
-  it("includes new surface tags", async () => {
+  it("includes the surface-driven tags polls still owns", async () => {
     const res = await app.request("/api/openapi.json");
     const spec = await res.json();
     const tagNames = spec.tags.map((t: { name: string }) => t.name);
@@ -96,7 +92,9 @@ describe("OpenAPI surface integration", () => {
     expect(tagNames).toContain("Analytics");
     expect(tagNames).toContain("Invocation");
     expect(tagNames).toContain("Surfaces");
-    expect(tagNames).toContain("Payment");
+    // The "Payment" tag moved to the account service with the
+    // checkout/deposit/balance/wallet endpoints; polls no longer declares it.
+    expect(tagNames).not.toContain("Payment");
   });
 });
 
@@ -108,10 +106,10 @@ describe("llms.txt surface listing", () => {
     expect(text).toContain("Discovery & Interaction Surfaces");
   });
 
-  it("lists all 30 pattern_ids", async () => {
+  it("lists all polls-owned pattern_ids", async () => {
     const res = await app.request("/llms.txt");
     const text = await res.text();
-    for (const id of ALL_30_PATTERN_IDS) {
+    for (const id of ALL_PATTERN_IDS) {
       expect(text).toContain(id);
     }
   });
