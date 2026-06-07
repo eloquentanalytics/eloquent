@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -51,7 +51,6 @@ GET request to /.well-known/ai-plugin.json or /api/agent-card
 | impl | `src/surfaces/discovery_metadata_cards.ts` |
 | test | `test/surfaces/discovery-metadata-cards.test.ts` |
 | task | project:eloquent port task 50 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/discovery_metadata_cards.ts` |
 
 ## Host notes
 
