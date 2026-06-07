@@ -43,6 +43,7 @@ import { webmcpSurface } from "./webmcp_surface.js";
 import { freeUnauthenticatedInvocationSurface } from "./free_unauthenticated_invocation.js";
 import { staticAnonymousHtmlSurface } from "./static_anonymous_html.js";
 import { toolExecutionServiceSurface } from "./tool_execution_service.js";
+import { userHomeMirrorSkillsSurface } from "./user_home_mirror_skills.js";
 import { zeroContextInvocationSurface } from "./zero_context_invocation.js";
 
 import type { SurfaceRegistration } from "../types.js";
@@ -75,6 +76,7 @@ export {
   speculativeExecutionDryRunSurface,
   staticAnonymousHtmlSurface,
   toolExecutionServiceSurface,
+  userHomeMirrorSkillsSurface,
   webBotAuthSurface,
   webmcpSurface,
   zeroContextInvocationSurface,
@@ -114,5 +116,6 @@ export const builtinSurfaces: SurfaceRegistration[] = [
   freeUnauthenticatedInvocationSurface,
   staticAnonymousHtmlSurface,
   toolExecutionServiceSurface,
+  userHomeMirrorSkillsSurface,
   zeroContextInvocationSurface,
 ];
