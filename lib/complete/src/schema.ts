@@ -90,4 +90,30 @@ export async function ensureSchema(pool: Pool): Promise<void> {
       ON jobs (deadline_at)
       WHERE status IN ('pending','claimed')
   `);
+
+  // §2.2 / §10 audit ledger. Append-only. The service never reads from
+  // this table on a hot path; it exists for operator inspection and
+  // compliance reconstructions. Retention is an operator concern.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS audit_events (
+      id                       uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      event_type               text NOT NULL,
+      job_id                   uuid REFERENCES jobs(id),
+      actor_specialist_id      uuid,
+      claim_epoch              bigint,
+      correlation_id           text,
+      payload                  jsonb NOT NULL DEFAULT '{}'::jsonb,
+      created_at               timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS audit_events_job
+      ON audit_events (job_id, created_at)
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS audit_events_type_time
+      ON audit_events (event_type, created_at)
+  `);
 }
