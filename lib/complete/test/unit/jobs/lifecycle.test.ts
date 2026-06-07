@@ -177,8 +177,8 @@ describe("§6 terminal idempotency", () => {
       expect(out).toBeNull();
       // sanity: the predicate `status = 'claimed'` is what guarantees
       // a terminal row doesn't match. Test that the WHERE clause names it.
-      const call = pool.calls.at(-1);
-      expect(call?.text).toMatch(/status\s*=\s*'claimed'/);
+      const update = pool.findQueryRegex(/UPDATE jobs/, /status\s*=\s*'claimed'/);
+      expect(update, "heartbeat UPDATE should require status='claimed'").toBeDefined();
     },
   );
 });

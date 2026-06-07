@@ -60,8 +60,11 @@ describe("§7.2 claim_epoch fencing token", () => {
       claimWindowMs: 30_000,
     });
 
-    const update = lastQuery(pool);
-    expect(update.text).toMatch(/claim_epoch\s*=\s*claim_epoch\s*\+\s*1/);
+    const update = pool.findQueryRegex(
+      /UPDATE jobs/,
+      /claim_epoch\s*=\s*claim_epoch\s*\+\s*1/,
+    );
+    expect(update, "claim UPDATE should set claim_epoch = claim_epoch + 1").toBeDefined();
   });
 
   it("claimNextJob returns the new claim_epoch on the row", async () => {
@@ -86,9 +89,9 @@ describe("§7.2 claim_epoch fencing token", () => {
       claimWindowMs: 30_000,
     });
 
-    const q = lastQuery(pool);
-    expect(q.text).toMatch(/claim_epoch\s*=\s*\$\d+/);
-    expect(q.values).toContain(4);
+    const q = pool.findQueryRegex(/UPDATE jobs/, /claim_epoch\s*=\s*\$\d+/);
+    expect(q, "heartbeat UPDATE should bind claim_epoch in its WHERE").toBeDefined();
+    expect(q!.values).toContain(4);
   });
 
   it("heartbeatClaim with a stale epoch returns null (no row matched)", async () => {
@@ -114,9 +117,9 @@ describe("§7.2 claim_epoch fencing token", () => {
       result: { id: "r" } as never,
     });
 
-    const q = lastQuery(pool);
-    expect(q.text).toMatch(/claim_epoch\s*=\s*\$\d+/);
-    expect(q.values).toContain(4);
+    const q = pool.findQueryRegex(/UPDATE jobs/, /claim_epoch\s*=\s*\$\d+/);
+    expect(q, "deliver UPDATE should bind claim_epoch in its WHERE").toBeDefined();
+    expect(q!.values).toContain(4);
   });
 
   it("deliverJob with a stale epoch returns null (stale fencing token rejected)", async () => {
@@ -141,12 +144,14 @@ describe("§7.2 claim_epoch fencing token", () => {
       reason: "worker shutting down",
     });
 
-    const q = lastQuery(pool);
-    expect(q.text).toMatch(/UPDATE jobs/);
-    expect(q.text).toMatch(/status\s*=\s*'pending'/);
-    expect(q.text).toMatch(/claim_epoch\s*=\s*\$\d+/);
-    expect(q.text).toMatch(/claim_specialist_id\s*=\s*NULL/);
-    expect(q.values).toContain(4);
+    const q = pool.findQueryRegex(
+      /UPDATE jobs/,
+      /status\s*=\s*'pending'/,
+      /claim_epoch\s*=\s*\$\d+/,
+      /claim_specialist_id\s*=\s*NULL/,
+    );
+    expect(q, "release UPDATE should null out claim cols and bind claim_epoch").toBeDefined();
+    expect(q!.values).toContain(4);
   });
 
   it("releaseClaim with a stale epoch returns null (release was rejected)", async () => {
