@@ -4,7 +4,7 @@
 
 ## Status
 
-- **status:** pending
+- **status:** shipped
 - **tier:** routing
 - **registration:** active (mount)
 
@@ -46,7 +46,6 @@ GET request to /api/profiles
 | impl | `src/surfaces/behavioral_profile_risk_posture.ts` |
 | test | `test/surfaces/behavioral-profile-risk-posture.test.ts` |
 | task | project:eloquent port task 54 |
-| upstream | `../../../eloquentsurfaces/src/surfaces/behavioral_profile_risk_posture.ts` |
 
 ## Host notes
 

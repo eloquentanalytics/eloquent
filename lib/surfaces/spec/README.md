@@ -11,7 +11,7 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `agent_homepage` | shipped | builtin | — | [agent_homepage.md](./agent_homepage.md) |
 | `agent_skills_index_surface` | pending | routing | 55 | [agent_skills_index_surface.md](./agent_skills_index_surface.md) |
 | `api_catalog` | shipped | builtin | — | [api_catalog.md](./api_catalog.md) |
-| `behavioral_profile_risk_posture` | pending | routing | 54 | [behavioral_profile_risk_posture.md](./behavioral_profile_risk_posture.md) |
+| `behavioral_profile_risk_posture` | shipped | routing | 54 | [behavioral_profile_risk_posture.md](./behavioral_profile_risk_posture.md) |
 | `billing_balance_surface` | pending | account-federated | 72 | [billing_balance_surface.md](./billing_balance_surface.md) |
 | `composable_graph_export` | pending | routing | 57 | [composable_graph_export.md](./composable_graph_export.md) |
 | `cost_aware_invocation` | pending | routing | 64 | [cost_aware_invocation.md](./cost_aware_invocation.md) |
@@ -45,4 +45,4 @@ Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `m
 | `x402_deposit_surface` | pending | account-federated | 74 | [x402_deposit_surface.md](./x402_deposit_surface.md) |
 | `zero_context_invocation` | pending | routing | 68 | [zero_context_invocation.md](./zero_context_invocation.md) |
 
-Total: 38 surfaces (15 shipped, 23 pending).
+Total: 38 surfaces (16 shipped, 22 pending).
