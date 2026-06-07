@@ -7,6 +7,7 @@ import {
   mountAll,
   registerSurface,
   resetSurfaces,
+  stripeCheckoutSurface,
   x402DepositSurface,
 } from "eloquentsurfaces";
 import { honoAdapter } from "eloquentsurfaces/hono";
@@ -188,6 +189,7 @@ export function createAccountApp(deps: AppDeps): Hono {
   app.use("/api/billing/*", authMiddleware);
   app.use("/api/deposit", authMiddleware);
   app.use("/api/balance", authMiddleware);
+  app.use("/api/checkout", authMiddleware);
 
   // (7) API routes (JSON).
   app.route("/", createSpecialistRoutes({ db, internalGate, requireOwner }));
@@ -207,11 +209,13 @@ export function createAccountApp(deps: AppDeps): Hono {
     x402Network,
     x402Asset,
     serviceFeeRate,
+    appBaseUrl,
   });
 
   resetSurfaces();
   registerSurface(x402DepositSurface);
   registerSurface(billingBalanceSurface);
+  registerSurface(stripeCheckoutSurface);
 
   // If the web mount is configured, register its surfaces too — they
   // contribute discovery + the homepage view. The single `mountAll` below

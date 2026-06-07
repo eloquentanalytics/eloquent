@@ -1,5 +1,6 @@
 import type postgres from "postgres";
 import type Stripe from "stripe";
+import { ValidationError } from "eloquentsurfaces";
 import {
   upsertSpecialist,
   createWalletSpecialist,
@@ -52,6 +53,15 @@ export interface AccountBackendDeps {
   x402Asset?: string;
   /** Fraction added to deposits as a service fee. `0.1` → 10%. Defaults to 0. */
   serviceFeeRate?: number;
+  /**
+   * Canonical base URL of this deployment, used to build Stripe Checkout
+   * success/cancel URLs (SPEC §6.4). Defaults to an empty string when the
+   * host omits it; `create_checkout_session` then produces relative
+   * `/pricing?...` URLs, which still work for same-origin browsers but are
+   * not recommended for production. `createAccountApp` always passes the
+   * real value through.
+   */
+  appBaseUrl?: string;
 }
 
 export interface ToolHandler {
@@ -74,6 +84,7 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
     x402Network = "base",
     x402Asset = "USDC",
     serviceFeeRate = 0,
+    appBaseUrl = "",
   } = deps;
 
   return {
@@ -109,6 +120,87 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
     async ensure_stripe_customer(args) {
       const { specialistId, email } = args as { specialistId: string; email: string };
       return ensureStripeCustomer(db, stripe, specialistId, email);
+    },
+
+    // -----------------------------------------------------------------------
+    // create_checkout_session (SPEC §6.4)
+    // -----------------------------------------------------------------------
+    //
+    // Surface-facing tool consumed by `stripe_checkout_surface`. Validates the
+    // requested `amount_cents`, ensures a Stripe customer for the caller,
+    // applies the service-fee gross-up, and creates a hosted Stripe Checkout
+    // session. Returns `{url, session_id}` for the browser to redirect into.
+    //
+    // The actual credit grant is minted later by the
+    // `checkout.session.completed` webhook (§6.5), not here — this endpoint
+    // only kicks off the hosted-checkout flow.
+    //
+    // The adapter in `createAccountApp` merges `specialistId` from
+    // `ctx.principal.id` into the args before calling here; the surface
+    // short-circuits anonymous callers with 401 before dispatch.
+    //
+    // Validation is part of the handler: bad input throws, and the surface
+    // library's `commonErrorHandler` renders that as RFC 9457 problem+json
+    // with status 400.
+    async create_checkout_session(args) {
+      const { specialistId, amount_cents } = args as {
+        specialistId?: string;
+        amount_cents?: unknown;
+      };
+
+      // The adapter normally fills this in from ctx.principal.id; if it's
+      // missing we are being called outside of a surface dispatch in a way
+      // that doesn't make sense for a checkout flow.
+      if (!specialistId) {
+        throw new Error("create_checkout_session requires specialistId from principal");
+      }
+
+      if (
+        typeof amount_cents !== "number"
+        || !Number.isInteger(amount_cents)
+        || amount_cents < 100
+        || amount_cents > 100000
+      ) {
+        // ValidationError → commonErrorHandler renders 400 problem+json.
+        throw new ValidationError(
+          "amount_cents must be an integer between 100 and 100000",
+        );
+      }
+
+      const specialist = await getSpecialistById(db, specialistId);
+      if (!specialist) throw new Error("SPECIALIST_NOT_FOUND");
+
+      const email = specialist.email ?? "";
+      const customerId = await ensureStripeCustomer(db, stripe, specialistId, email);
+
+      const gross = Math.round(amount_cents * (1 + serviceFeeRate));
+
+      const session = await stripe.checkout.sessions.create({
+        payment_method_types: ["card"],
+        mode: "payment",
+        customer: customerId,
+        line_items: [
+          {
+            price_data: {
+              currency: "usd",
+              product_data: { name: "Eloquent Credits" },
+              unit_amount: gross,
+            },
+            quantity: 1,
+          },
+        ],
+        metadata: {
+          credit_amount_cents: String(amount_cents),
+          source_app: "account",
+        },
+        success_url: `${appBaseUrl}/pricing?success=true`,
+        cancel_url: `${appBaseUrl}/pricing?canceled=true`,
+      });
+
+      return {
+        url: session.url,
+        session_id: session.id,
+      };
     },
 
     async get_balance(args) {
