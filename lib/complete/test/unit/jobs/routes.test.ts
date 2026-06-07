@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { randomUUID } from "node:crypto";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerWorkerRoutes } from "../../../src/jobs-routes.js";
 import type { JobRow } from "../../../src/jobs.js";
@@ -23,16 +24,20 @@ import { CapturingPool } from "./_pool.js";
  * server-level test suite once §4.2 lands (task 40).
  */
 
+const JOB_ID = randomUUID();
+const WORKER_ID = randomUUID();
+const CALLER_ID = randomUUID();
+
 function rowAt(over: Partial<JobRow> = {}): JobRow {
   const now = new Date();
   return {
-    id: "00000000-0000-0000-0000-000000000001",
-    caller_specialist_id: "00000000-0000-0000-0000-000000000002",
+    id: JOB_ID,
+    caller_specialist_id: CALLER_ID,
     idempotency_key: null,
     request_hash: "h",
     request_json: { model: "m", messages: [] } as JobRow["request_json"],
     status: "claimed",
-    claim_specialist_id: "00000000-0000-0000-0000-000000000003",
+    claim_specialist_id: WORKER_ID,
     claim_epoch: 1,
     claimed_at: now,
     claim_expires_at: new Date(now.getTime() + 30_000),
@@ -51,9 +56,6 @@ function createApp(pool: CapturingPool) {
   registerWorkerRoutes(app, { pool: pool as never, claimWindowMs: 30_000 });
   return app;
 }
-
-const WORKER_ID = "00000000-0000-0000-0000-000000000003";
-const JOB_ID = "00000000-0000-0000-0000-000000000001";
 
 describe("POST /v1/jobs/claim", () => {
   it("returns 200 + the leased job + claim_epoch when a row is claimed", async () => {
