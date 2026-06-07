@@ -689,10 +689,51 @@ Under `/v1/admin`. Require the master key.
   account service over HTTP (§1.2). Body declares `kind`.
 - `GET /v1/admin/keys` — list keys (passthrough to account).
 - `DELETE /v1/admin/keys/{id}` — revoke a key (passthrough to account).
-- `GET /v1/admin/jobs` — operator job inspector. Pagination by
-  `created_at`. Filter by `status`, `caller_specialist_id`,
-  `specialist_id`. Returns the full row including `request_json`
-  and `result_json`. Operator-only access; not for callers.
+
+#### 5.11.1 `GET /v1/admin/jobs` — operator job inspector
+
+Auth: master key only. Any non-master bearer (an issued `eqk-…` caller
+or worker key) returns `401`. Session cookies are not accepted; this is
+an operator-only endpoint.
+
+Query parameters (all optional):
+
+| Name                   | Type              | Notes                                                                                  |
+|------------------------|-------------------|----------------------------------------------------------------------------------------|
+| `status`               | repeatable string | One of the §6 enum values (`pending`, `in_progress`, `delivered`, `failed`, `expired`, `cancelled`). Multiple values OR. |
+| `specialist_id`        | uuid              | Filter rows bound to this worker specialist.                                           |
+| `caller_specialist_id` | uuid              | Filter rows submitted by this caller specialist.                                       |
+| `before`               | rfc3339           | Cursor for pagination. Returns rows with `created_at < before`.                        |
+| `limit`                | integer           | Default `50`, max `200`. Values above the max are clamped.                             |
+
+Response on `200`:
+
+```json
+{
+  "jobs": [<full JobRow>...],
+  "next_before": "<rfc3339-or-null>"
+}
+```
+
+Rows are returned newest-first (`ORDER BY created_at DESC`). The
+`jobs` array contains the FULL row including `request_json` and
+`result_json` — operator visibility is intentionally broader than the
+caller-visible `GET /v1/jobs/{id}` response (§5.8), which omits both
+bodies. This is an admin-only operator endpoint; customer-facing reads
+stay scoped.
+
+`next_before` is the `created_at` (rfc3339) of the last row in the
+page when the page is full, so a follow-up GET with that value as
+`before` paginates backward in time. When the page returns fewer rows
+than `limit`, `next_before` is `null`.
+
+- `400` on invalid query params: unknown `status` value, malformed
+  uuid in `specialist_id` / `caller_specialist_id`, malformed `before`
+  timestamp, negative or non-integer `limit`.
+- `401` on any non-master bearer (or no bearer).
+
+No total-count, no offset, no sort options — this is a cursor-only
+operator tool, not a customer-paginated list.
 
 ---
 
