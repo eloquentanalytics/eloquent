@@ -12,7 +12,11 @@ import type { KeyStore } from "./auth/index.js";
 import type { HandlerDeps } from "./handler.js";
 import { ensureSchema } from "./schema.js";
 import { sweepStale } from "./jobs.js";
-import { registerWorkerRoutes, registerClientJobRoutes } from "./jobs-routes.js";
+import {
+  registerWorkerRoutes,
+  registerClientJobRoutes,
+  registerAdminInspectorRoute,
+} from "./jobs-routes.js";
 import { mountWeb } from "./web/mount.js";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
@@ -110,6 +114,9 @@ registerKeyRoutes(app, {
   masterKey: eloquentApiKey || undefined,
   keyStore,
 });
+
+// §5.11.1 operator job inspector — master-key only.
+registerAdminInspectorRoute(app, { pool: pgPool });
 
 // Mount the agent shell at / and the human operator dashboard at /app/*.
 // Both directories are baked into the docker image alongside the compiled

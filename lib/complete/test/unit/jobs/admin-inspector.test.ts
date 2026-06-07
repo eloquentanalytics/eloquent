@@ -124,8 +124,11 @@ describe("GET /v1/admin/jobs — filters (§5.11.1)", () => {
 
     const select = pool.findQueryRegex(/SELECT \* FROM jobs/i);
     expect(select, "inspector should issue a SELECT against jobs").toBeDefined();
-    // Either `status = ANY($N)` or `status IN ($N, $M)` is acceptable.
-    const hasAny = /status\s*=\s*ANY\s*\(\s*\$\d+\s*\)/i.test(select!.text);
+    // Either `status = ANY($N)` (with optional ::text[] cast) or
+    // `status IN ($N, $M)` is acceptable.
+    const hasAny = /status\s*=\s*ANY\s*\(\s*\$\d+(?:::[a-z\[\]]+)?\s*\)/i.test(
+      select!.text,
+    );
     const hasIn = /status\s+IN\s*\(\s*\$\d+\s*,\s*\$\d+\s*\)/i.test(
       select!.text,
     );

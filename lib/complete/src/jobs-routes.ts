@@ -9,6 +9,7 @@ import {
   getJob,
   cancelJob,
   IdempotencyConflictError,
+  type JobRow,
 } from "./jobs.js";
 import { errorEnvelope } from "./server.js";
 
@@ -595,5 +596,184 @@ export function registerClientJobRoutes(
       return c.json(errorEnvelope("Not found", "invalid_request_error"), 404);
     }
     return c.json({ id: row.id, status: row.status }, 200);
+  });
+}
+
+// ============================================================================
+// §5.11.1 — GET /v1/admin/jobs — operator job inspector.
+//
+// Master-key-only. Cursor pagination by created_at DESC. Filters compose
+// with AND. Returns the full row including request_json/result_json —
+// operator visibility is broader than the caller-visible §5.8 status read.
+// ============================================================================
+
+export interface AdminInspectorRouteDeps {
+  pool: Pool;
+}
+
+const JOB_STATUS_VALUES = [
+  "pending",
+  "in_progress",
+  "delivered",
+  "failed",
+  "expired",
+  "cancelled",
+] as const;
+const JobStatusSchema = z.enum(JOB_STATUS_VALUES);
+
+// Zod schema for the query string. `status` may be repeated (Hono/zod-openapi
+// gives us either a single string or string[] depending on how many query
+// params share the name); normalize to a string[] before validating each
+// element against the enum.
+const AdminJobsQuerySchema = z.object({
+  status: z
+    .union([z.string(), z.array(z.string())])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : Array.isArray(v) ? v : [v]))
+    .pipe(z.array(JobStatusSchema).min(1).optional()),
+  specialist_id: z.string().uuid().optional(),
+  caller_specialist_id: z.string().uuid().optional(),
+  before: z
+    .string()
+    .optional()
+    .refine(
+      (v) => v === undefined || !Number.isNaN(Date.parse(v)),
+      "before must be an rfc3339 timestamp",
+    ),
+  limit: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : Number(v)))
+    .pipe(
+      z
+        .number()
+        .int()
+        .min(1)
+        .optional(),
+    ),
+});
+
+const JobRowSchema = z
+  .object({
+    id: z.string(),
+    caller_specialist_id: z.string(),
+    specialist_id: z.string(),
+    idempotency_key: z.string().nullable(),
+    request_hash: z.string(),
+    request_json: z.record(z.string(), z.unknown()),
+    status: JobStatusSchema,
+    claimed_at: z.string().nullable(),
+    claim_expires_at: z.string().nullable(),
+    claim_heartbeat_at: z.string().nullable(),
+    result_json: z.record(z.string(), z.unknown()).nullable(),
+    error_json: z.record(z.string(), z.unknown()).nullable(),
+    deadline_at: z.string(),
+    created_at: z.string(),
+    updated_at: z.string(),
+  })
+  .passthrough();
+
+const AdminJobsResponseSchema = z.object({
+  jobs: z.array(JobRowSchema),
+  next_before: z.string().nullable(),
+});
+
+const adminJobsRoute = createRoute({
+  method: "get",
+  path: "/v1/admin/jobs",
+  request: { query: AdminJobsQuerySchema },
+  responses: {
+    200: {
+      content: { "application/json": { schema: AdminJobsResponseSchema } },
+      description:
+        "Operator job inspector page (§5.11.1). Returns full rows including request_json and result_json.",
+    },
+    400: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "Bad request — invalid query parameter",
+    },
+    401: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "Master key required",
+    },
+  },
+});
+
+const DEFAULT_LIMIT = 50;
+const MAX_LIMIT = 200;
+
+function serializeRow(row: JobRow): Record<string, unknown> {
+  return {
+    ...row,
+    claimed_at: row.claimed_at?.toISOString() ?? null,
+    claim_expires_at: row.claim_expires_at?.toISOString() ?? null,
+    claim_heartbeat_at: row.claim_heartbeat_at?.toISOString() ?? null,
+    deadline_at: row.deadline_at.toISOString(),
+    created_at: row.created_at.toISOString(),
+    updated_at: row.updated_at.toISOString(),
+  };
+}
+
+export function registerAdminInspectorRoute(
+  app: OpenAPIHono,
+  deps: AdminInspectorRouteDeps,
+): void {
+  app.openapi(adminJobsRoute, async (c) => {
+    // §5.11.1 master-only. The auth middleware sets isMaster=true on the
+    // master ELOQUENT_API_KEY path; any issued eqk- key sets it to false.
+    // An unauthenticated request never sets it. Treat anything other than
+    // a hard `true` as 401.
+    const isMaster =
+      (c as unknown as { get(k: string): unknown }).get("isMaster") === true;
+    if (!isMaster) {
+      return c.json(
+        errorEnvelope("Master key required", "authentication_error"),
+        401,
+      );
+    }
+
+    const query = c.req.valid("query");
+    const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
+
+    const predicates: string[] = [];
+    const values: unknown[] = [];
+    const bind = (v: unknown): string => {
+      values.push(v);
+      return `$${values.length}`;
+    };
+
+    if (query.status && query.status.length > 0) {
+      predicates.push(`status = ANY(${bind(query.status)}::text[])`);
+    }
+    if (query.specialist_id) {
+      predicates.push(`specialist_id = ${bind(query.specialist_id)}`);
+    }
+    if (query.caller_specialist_id) {
+      predicates.push(
+        `caller_specialist_id = ${bind(query.caller_specialist_id)}`,
+      );
+    }
+    if (query.before) {
+      predicates.push(`created_at < ${bind(new Date(query.before))}`);
+    }
+
+    const where = predicates.length > 0 ? `WHERE ${predicates.join(" AND ")}` : "";
+    const limitPlaceholder = bind(limit);
+
+    const sql = `SELECT * FROM jobs ${where} ORDER BY created_at DESC LIMIT ${limitPlaceholder}`;
+
+    const result = await deps.pool.query<JobRow>(sql, values);
+    const rows = result.rows;
+
+    const nextBefore =
+      rows.length === limit ? rows[rows.length - 1].created_at.toISOString() : null;
+
+    return c.json(
+      {
+        jobs: rows.map(serializeRow),
+        next_before: nextBefore,
+      } as unknown as z.infer<typeof AdminJobsResponseSchema>,
+      200,
+    );
   });
 }
