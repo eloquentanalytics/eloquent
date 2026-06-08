@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import { Writable } from "node:stream";
 import pino from "pino";
 import { describe, expect, it } from "vitest";
-import { requestLogger } from "../src/adapters/hono-logger.js";
+import { installHonoLogging, requestLogger } from "../src/adapters/hono-logger.js";
+import { defaultSink, setDefaultSinkLogger } from "../src/telemetry.js";
+import type { SurfaceActivationEvent } from "../src/types.js";
 
 /**
  * Build a pino logger that writes to an in-memory sink so we can assert on the
@@ -165,5 +167,60 @@ describe("requestLogger middleware", () => {
 
     const parsed = JSON.parse(lines()[0]!) as LogLine;
     expect(parsed.user_id).toBe("u-42");
+  });
+});
+
+describe("installHonoLogging helper", () => {
+  it("mounts requestLogger on the app so a request produces an http_request line", async () => {
+    const { logger, lines } = bufferedLogger();
+    const app = new Hono();
+    installHonoLogging(app, logger);
+    app.get("/ping", (c) => c.text("pong"));
+
+    const res = await app.request("http://localhost/ping");
+    expect(res.status).toBe(200);
+
+    const out = lines();
+    expect(out.length).toBe(1);
+    const parsed = JSON.parse(out[0]!) as LogLine;
+    expect(parsed.msg).toBe("http_request");
+    expect(parsed.path).toBe("/ping");
+  });
+
+  it("binds the logger as the default-sink target so surface_activation events route through it", async () => {
+    const { logger, lines } = bufferedLogger();
+    const app = new Hono();
+    installHonoLogging(app, logger);
+
+    const event: SurfaceActivationEvent = {
+      timestamp: "2026-06-08T00:00:00.000Z",
+      event: "surface_activation",
+      request_id: "test-req-id",
+      surface_id: "x",
+      surface_category: "standard",
+      method: "GET",
+      path: "/",
+      status: 200,
+      latency_ms: 1,
+      client_ip: "127.0.0.1",
+      client_type: "unknown",
+      user_agent: "",
+      visitor_fingerprint: "0",
+      surface_role: "terminal",
+      outcome: "ok",
+    };
+    defaultSink(event);
+
+    const out = lines();
+    expect(out.length).toBe(1);
+    const parsed = JSON.parse(out[0]!) as {
+      msg: string;
+      surface_activation: SurfaceActivationEvent;
+    };
+    expect(parsed.msg).toBe("surface_activation");
+    expect(parsed.surface_activation.request_id).toBe("test-req-id");
+
+    // Restore the default (unbound) sink behavior so we don't leak into other tests.
+    setDefaultSinkLogger(undefined);
   });
 });
