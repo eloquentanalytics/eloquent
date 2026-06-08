@@ -1,5 +1,6 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { Logger } from "pino";
+import { installHonoLogging } from "eloquentsurfaces/hono";
 import type { HandlerDeps } from "./handler.js";
 import { resolveAuth, requireAuth } from "./auth/middleware.js";
 import type { KeyStore } from "./auth/store.js";
@@ -154,6 +155,15 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
   const app = new OpenAPIHono();
   const rootLogger = opts?.logger ?? deps.logger;
 
+  // Logger install — root, covers every request (including /health). One call
+  // wires both the requestLogger middleware (emits one http_request line per
+  // request, stamps X-Request-Id, honors inbound X-Request-Id for
+  // cross-service correlation) and setDefaultSinkLogger so surface_activation
+  // events route through the same pino instance.
+  if (rootLogger) {
+    installHonoLogging(app, rootLogger);
+  }
+
   // §5.1 unauthenticated health probe. Used by docker-compose health
   // checks and the deploy verification step.
   app.get("/health", async (c) => {
@@ -172,18 +182,27 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
     }, 200);
   });
 
-  // Correlation ID
+  // Correlation ID bridge for /v1/* call sites (server.ts:chat handler,
+  // auth/routes.ts:158/181/193) that read `correlationId` from context. The
+  // actual id is generated (or honored from inbound X-Request-Id) by
+  // installHonoLogging above; this bridge exposes it under the legacy key and
+  // attaches a child logger scoped to that id for downstream use.
   app.use("/v1/*", async (c, next) => {
-    const correlationId =
-      c.req.header("x-request-id") ?? generateCorrelationId();
-    (c as any).set("correlationId", correlationId);
-    c.header("x-request-id", correlationId);
-
-    if (rootLogger) {
-      const childLogger = rootLogger.child({ correlationId });
-      (c as any).set("logger", childLogger);
+    const requestId = (c as unknown as { get(k: string): unknown }).get(
+      "requestId",
+    ) as string | undefined;
+    if (requestId) {
+      (c as unknown as { set(k: string, v: unknown): void }).set(
+        "correlationId",
+        requestId,
+      );
+      if (rootLogger) {
+        (c as unknown as { set(k: string, v: unknown): void }).set(
+          "logger",
+          rootLogger.child({ correlationId: requestId }),
+        );
+      }
     }
-
     await next();
   });
 
