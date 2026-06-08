@@ -99,7 +99,11 @@ export function requestLogger(logger: Logger, opts?: RequestLoggerOptions): Midd
  *     setDefaultSinkLogger(log);
  *     app.use("*", requestLogger(log));
  */
-export function installHonoLogging(app: Hono, logger: Logger, opts?: RequestLoggerOptions): void {
+export function installHonoLogging<E extends Pick<Hono, "use">>(
+  app: E,
+  logger: Logger,
+  opts?: RequestLoggerOptions,
+): void {
   setDefaultSinkLogger(logger);
   app.use("*", requestLogger(logger, opts));
 }
