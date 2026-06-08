@@ -1,0 +1,24 @@
+---
+description: Local Taskwarrior issue tracker availability
+alwaysApply: true
+---
+
+# Project Context
+
+Read `README.md` before working in this repo.
+
+## Local Issue Tracker
+
+Taskwarrior is available on this machine for lightweight agent-visible issues. Data is stored in `~/.task`. Full syntax and pitfalls: `CLAUDE.md` § Local issue tracker.
+
+Quick reference:
+
+```bash
+task list project:eloquent
+task add project:eloquent description:"short title"
+task ID annotate "long hypothesis, metrics, details"
+task ID modify tags:experiment,agent-readable   # hyphenated tags — never modify +agent-readable
+task ID done
+```
+
+**Do not run `task add --help`** — it creates a junk task. Use `task help add`.

@@ -18,6 +18,9 @@
 # MCP config holds a DigitalOcean API token; keep it local-only.
 .cursor/mcp.json
 
+# Claude Code local state: per-agent worktrees, transcripts, etc.
+.claude/
+
 # Playwright storage state captured by `npm run oauth:setup` — contains
 # logged-in Google + Auth0 cookies, NEVER commit.
 **/.auth/
@@ -26,8 +29,5 @@
 # When a scope is active, every other lib/* service is ignored so you
 # cannot accidentally commit across service boundaries.
 # >>> SCOPE:BEGIN >>>
-# Active scope: surfaces (generated — edit via scripts/scope.sh)
-/lib/account/
-/lib/complete/
-/lib/polls/
+# (no scope active — all services writable)
 # <<< SCOPE:END <<<

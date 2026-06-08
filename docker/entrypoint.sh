@@ -11,7 +11,9 @@ case "${ELOQUENT_SERVICE:-}" in
     cd /app/lib/surfaces/site && exec npm start ;;
   account)
     cd /app/lib/account && exec node dist/index.js ;;
+  agents)
+    cd /app/lib/agents && exec node dist/index.js ;;
   *)
-    echo "ELOQUENT_SERVICE must be one of: polls, complete, surfaces, account (got '${ELOQUENT_SERVICE:-}')" >&2
+    echo "ELOQUENT_SERVICE must be one of: polls, complete, surfaces, account, agents (got '${ELOQUENT_SERVICE:-}')" >&2
     exit 1 ;;
 esac
