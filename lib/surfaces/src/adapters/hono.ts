@@ -8,7 +8,7 @@
 
 import type { Context, Hono } from "hono";
 
-export { requestLogger } from "./hono-logger.js";
+export { installHonoLogging, requestLogger } from "./hono-logger.js";
 export type { RequestLoggerOptions } from "./hono-logger.js";
 import { commonErrorHandler } from "../errors.js";
 import { generateRequestId } from "../telemetry.js";
