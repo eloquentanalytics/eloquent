@@ -65,7 +65,12 @@ export {
   computeVisitorFingerprint,
   defaultSink,
   generateRequestId,
+  setDefaultSinkLogger,
 } from "./telemetry.js";
+
+// Logger factory (pino-based; stdout-only, routed to journald via Docker).
+export { createLogger } from "./logger.js";
+export type { Logger, LoggerOptions } from "./logger.js";
 
 // Dispatch + backend helpers
 export { httpProxyHandler, runDispatch } from "./tool-call.js";

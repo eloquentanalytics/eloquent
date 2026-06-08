@@ -4,6 +4,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import type { Logger } from "./logger.js";
 import type {
   ClientClassification,
   RequestContext,
@@ -91,8 +92,23 @@ export function computeVisitorFingerprint(ip: string, ua: string): string {
   return createHash("sha256").update(`${ip}|${ua}`).digest("hex").slice(0, 12);
 }
 
+let boundLogger: Logger | undefined;
+
+/**
+ * Bind a pino logger so the defaultSink emits surface_activation events
+ * through it instead of bare console.log. Call once at service startup.
+ * If no logger is bound, defaultSink falls back to JSON-on-stdout.
+ */
+export function setDefaultSinkLogger(logger: Logger | undefined): void {
+  boundLogger = logger;
+}
+
 /** Default sink: JSON-to-stdout (unchanged behavior from the reference). */
 export const defaultSink: TelemetrySink = (event) => {
+  if (boundLogger) {
+    boundLogger.info({ surface_activation: event }, "surface_activation");
+    return;
+  }
   console.log(JSON.stringify(event));
 };
 
