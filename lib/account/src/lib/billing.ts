@@ -1,6 +1,18 @@
 import type postgres from "postgres";
 import type Stripe from "stripe";
+import { createLogger } from "eloquentsurfaces";
 import { emitAuditEvent, runInTx, type SqlOrTx } from "./audit.js";
+
+/**
+ * Module-scoped logger. Billing helpers are called from many call sites
+ * (backend handlers, internal HTTP routes) and threading a logger argument
+ * through every public function for a single `usage_rejected` warning would
+ * mean touching every caller. A module-scoped instance with
+ * `service: "account"` keeps the operator-visible field set identical to the
+ * app-wide logger threaded through `createAccountApp` — both emit JSON lines
+ * to stdout that journald collates by container.
+ */
+const log = createLogger({ service: "account" });
 
 // ---------------------------------------------------------------------------
 // §7.1 Ensure Stripe customer (the only Stripe billing call site left)
@@ -331,16 +343,15 @@ function logUsageRejected(
   costMills: number,
   cap?: CapName,
 ): void {
-  console.warn(JSON.stringify({
-    timestamp: new Date().toISOString(),
-    level: "warn",
-    service: "account",
-    event: "usage_rejected",
-    specialist_id: specialistId,
-    reason,
-    ...(cap ? { cap } : {}),
-    cost_mills: costMills,
-  }));
+  log.warn(
+    {
+      specialist_id: specialistId,
+      reason,
+      ...(cap ? { cap } : {}),
+      cost_mills: costMills,
+    },
+    "usage_rejected",
+  );
 }
 
 // ---------------------------------------------------------------------------

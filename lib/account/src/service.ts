@@ -3,18 +3,38 @@ import { dirname, join } from "node:path";
 import type { Hono } from "hono";
 import Stripe from "stripe";
 import postgres from "postgres";
+import { createLogger, type Logger } from "eloquentsurfaces";
 import { createAccountApp } from "./app.js";
 import { ensureSchema } from "./schema.js";
 
+export interface CreateAppOptions {
+  /**
+   * Shared pino logger; threaded into `createAccountApp` so the root
+   * `requestLogger` middleware + `onError` handler emit through the same
+   * instance bound at startup via `setDefaultSinkLogger` (see index.ts).
+   * When omitted, `createAccountApp` falls back to a fresh default logger.
+   */
+  logger?: Logger;
+}
+
 export interface ServiceModule {
   name: "account";
-  createApp(env: NodeJS.ProcessEnv): Promise<Hono>;
+  createApp(env: NodeJS.ProcessEnv, opts?: CreateAppOptions): Promise<Hono>;
 }
 
 const service: ServiceModule = {
   name: "account" as const,
 
-  async createApp(env: NodeJS.ProcessEnv): Promise<Hono> {
+  async createApp(
+    env: NodeJS.ProcessEnv,
+    opts: CreateAppOptions = {},
+  ): Promise<Hono> {
+    // Resolve the logger up-front so the startup warnings below emit through
+    // the same instance the rest of the app uses. When the host supplies
+    // `opts.logger`, every log line shares its base fields (typically
+    // `service: "account"`); otherwise we mint a fresh default.
+    const log = opts.logger ?? createLogger({ service: "account" });
+
     const databaseUrl = env.DATABASE_URL;
     if (!databaseUrl) throw new Error("Missing DATABASE_URL");
 
@@ -39,10 +59,16 @@ const service: ServiceModule = {
     const internalIpAllowlist = env.ACCOUNT_INTERNAL_IP_ALLOWLIST ?? "";
     const internalSecret = env.ACCOUNT_INTERNAL_SECRET ?? "";
     if (!internalIpAllowlist) {
-      console.warn("account: internal gate not configured — gated routes will return 503 (ACCOUNT_INTERNAL_IP_ALLOWLIST unset)");
+      log.warn(
+        { reason: "ACCOUNT_INTERNAL_IP_ALLOWLIST unset" },
+        "internal_gate_not_configured",
+      );
     }
     if (!internalSecret) {
-      console.warn("account: internal gate not configured — gated routes will return 503 (ACCOUNT_INTERNAL_SECRET unset)");
+      log.warn(
+        { reason: "ACCOUNT_INTERNAL_SECRET unset" },
+        "internal_gate_not_configured",
+      );
     }
 
     const inProd = env.NODE_ENV === "production";
@@ -50,10 +76,16 @@ const service: ServiceModule = {
       ?? (inProd ? "" : "https://x402.org/facilitator");
     const x402ReceiveAddress = env.X402_RECEIVE_ADDRESS ?? "";
     if (!x402FacilitatorUrl) {
-      console.warn("account: x402 deposit not configured — POST /api/deposit will return 503 (X402_FACILITATOR_URL unset)");
+      log.warn(
+        { reason: "X402_FACILITATOR_URL unset" },
+        "x402_deposit_not_configured",
+      );
     }
     if (!x402ReceiveAddress) {
-      console.warn("account: x402 deposit not configured — POST /api/deposit will return 503 (X402_RECEIVE_ADDRESS unset)");
+      log.warn(
+        { reason: "X402_RECEIVE_ADDRESS unset" },
+        "x402_deposit_not_configured",
+      );
     }
 
     const sql = postgres(databaseUrl);
@@ -79,7 +111,10 @@ const service: ServiceModule = {
     // — but the comparison below makes accidental "1"/"yes" values inert.
     const e2eTestMode = env.E2E_TEST_MODE === "true";
     if (e2eTestMode) {
-      console.warn("account: E2E_TEST_MODE=true — /dev-login and /api/auth/test-login are exposed (do NOT use in production)");
+      log.warn(
+        { reason: "E2E_TEST_MODE=true" },
+        "e2e_test_routes_exposed",
+      );
     }
 
     return createAccountApp({
@@ -114,6 +149,7 @@ const service: ServiceModule = {
             humanWebDir: join(webRoot, "human"),
           }
         : undefined,
+      logger: log,
     });
   },
 };

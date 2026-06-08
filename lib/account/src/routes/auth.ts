@@ -20,6 +20,7 @@ import { Hono } from "hono";
 import type postgres from "postgres";
 import { nanoid } from "nanoid";
 import { jwtVerify, createRemoteJWKSet, type JWTPayload } from "jose";
+import type { Logger } from "eloquentsurfaces";
 import {
   sealSession,
   setSessionCookie,
@@ -48,6 +49,45 @@ export interface AuthRoutesOptions {
    * return 403. See lib/polls/src/routes/auth.ts for the parallel pattern.
    */
   e2eTestMode?: boolean;
+  /**
+   * Shared pino logger. When omitted, a silent no-op is used so this route
+   * remains usable in isolated unit tests that don't wire telemetry. The
+   * mounted logger is scoped with `.child({ route: "auth" })` so every
+   * structured event line is tagged with `route: "auth"` for log filtering.
+   */
+  logger?: Logger;
+}
+
+/**
+ * Extract a small, token-free shape from an unknown error. Used to log JWT
+ * verification failures without ever risking the raw `id_token`, `access_token`,
+ * or full claims sneaking into the log line via `err.toString()` on a custom
+ * error subclass that stringifies its payload.
+ */
+export function sanitizeJwtError(err: unknown): { code: string; message: string } {
+  if (err && typeof err === "object") {
+    const e = err as { code?: unknown; name?: unknown; message?: unknown };
+    const code =
+      typeof e.code === "string"
+        ? e.code
+        : typeof e.name === "string"
+          ? e.name
+          : "JWTError";
+    const message =
+      typeof e.message === "string" ? e.message : "JWT verification failed";
+    return { code, message };
+  }
+  return { code: "JWTError", message: "JWT verification failed" };
+}
+
+/** Silent stand-in so callers without a logger don't crash. */
+function noopLogger(): Logger {
+  const noop = () => {};
+  const stub = {
+    info: noop, warn: noop, error: noop, fatal: noop, debug: noop, trace: noop,
+    silent: noop, level: "silent", child: () => stub,
+  };
+  return stub as unknown as Logger;
 }
 
 /**
@@ -78,6 +118,10 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
     e2eTestMode = false,
   } = opts;
 
+  // Scope the structured logger to this route so every emitted line carries
+  // `route: "auth"`. Tests inject a recording logger via `opts.logger`.
+  const log = (opts.logger ?? noopLogger()).child({ route: "auth" });
+
   // Build the JWKS once at construction so id-token verification can reuse the
   // jose-internal cache. The remote URL is fixed per tenant.
   const jwks = createRemoteJWKSet(
@@ -97,6 +141,15 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
       scope: "openid profile email",
       state,
     });
+
+    // Persist a safe `returnTo` so the callback can hop the browser back to
+    // the originally requested path. We compute it here (before redirecting)
+    // so we can log whether one was stashed.
+    const returnTo = c.req.query("returnTo") || "";
+    const stashedReturnTo = isRelativePath(returnTo) ? returnTo : "";
+
+    log.info({ return_to: stashedReturnTo }, "auth_login_start");
+
     const res = c.redirect(`https://${auth0Domain}/authorize?${params}`);
 
     // CSRF state cookie (10-minute lifetime — plenty for the round trip).
@@ -105,13 +158,10 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
       `oauth_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secureSuffix}`,
     );
 
-    // Persist a safe `returnTo` so the callback can hop the browser back to
-    // the originally requested path.
-    const returnTo = c.req.query("returnTo") || "";
-    if (isRelativePath(returnTo)) {
+    if (stashedReturnTo) {
       res.headers.append(
         "Set-Cookie",
-        `oauth_return_to=${encodeURIComponent(returnTo)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secureSuffix}`,
+        `oauth_return_to=${encodeURIComponent(stashedReturnTo)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${secureSuffix}`,
       );
     }
 
@@ -123,6 +173,13 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
     // CSRF check against the cookie we set in /login.
     const stateParam = c.req.query("state");
     const stateCookie = getCookie(c, "oauth_state");
+    const code = c.req.query("code");
+
+    log.info(
+      { code_present: !!code, state_present: !!stateParam },
+      "auth_callback_received",
+    );
+
     if (!stateParam || !stateCookie || stateParam !== stateCookie) {
       return c.json({ error: "Invalid OAuth state" }, 403);
     }
@@ -137,10 +194,10 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
       { append: true },
     );
 
-    const code = c.req.query("code");
     if (!code) return c.json({ error: "Missing authorization code" }, 400);
 
     // Token exchange. redirect_uri must match the /authorize call exactly.
+    log.debug({}, "auth_token_exchange_start");
     const tokenRes = await fetch(`https://${auth0Domain}/oauth/token`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -153,10 +210,20 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
       }),
     });
     if (!tokenRes.ok) {
-      const text = await tokenRes.text();
-      console.error("account: Auth0 token exchange failed:", text);
+      // We deliberately do NOT log the response body — Auth0 surfaces error
+      // payloads here that have, historically, echoed the submitted code back
+      // and could contain other sensitive material on a misconfigured tenant.
+      // Status + a sanitized error string is enough to triage from journald.
+      log.error(
+        {
+          err: { code: "token_exchange_failed", message: tokenRes.statusText },
+          status: tokenRes.status,
+        },
+        "auth_token_exchange_failed",
+      );
       return c.json({ error: "Authentication failed" }, 401);
     }
+    log.info({}, "auth_token_exchange_ok");
     const tokens = (await tokenRes.json()) as {
       id_token: string;
       access_token?: string;
@@ -170,6 +237,7 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
       name?: string;
       picture?: string;
     };
+    log.debug({}, "auth_jwt_verify_start");
     try {
       const { payload: verified } = await jwtVerify(tokens.id_token, jwks, {
         issuer: `https://${auth0Domain}/`,
@@ -177,7 +245,9 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
       });
       payload = verified as typeof payload;
     } catch (err) {
-      console.error("account: ID token verification failed:", err);
+      // sanitizeJwtError keeps tokens and claims out of the log line even if
+      // jose hands us an error whose stringification leaks payload bytes.
+      log.error({ err: sanitizeJwtError(err) }, "auth_jwt_verify_failed");
       return c.json({ error: "Invalid ID token" }, 401);
     }
 
@@ -191,6 +261,17 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
       auth0UserId: payload.sub,
       email: payload.email,
     });
+
+    // Domain only — never log the full email address. The split fallback
+    // covers degenerate inputs that lack `@` (the gate above already rejects
+    // missing email, but be defensive in case of upstream changes).
+    const emailDomain = payload.email.includes("@")
+      ? payload.email.split("@")[1] ?? ""
+      : "";
+    log.info(
+      { specialist_id: specialist.id, email_domain: emailDomain },
+      "auth_session_created",
+    );
 
     const sessionData: SessionData = {
       specialistId: specialist.id,
@@ -219,7 +300,16 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
   });
 
   // ---- GET /api/auth/logout -----------------------------------------------
-  auth.get("/api/auth/logout", (c) => {
+  auth.get("/api/auth/logout", async (c) => {
+    // Pull the specialist id out of the sealed session (if any) before we
+    // clear the cookie, so log readers can tie the logout line back to the
+    // login line for this session. Best-effort — an expired/invalid cookie
+    // means we log `specialist_id: null`.
+    const user = await getAuthenticatedUser(c, auth0Secret);
+    log.info(
+      { specialist_id: user?.specialistId ?? null },
+      "auth_logout",
+    );
     clearSessionCookie(c, { secure: secureCookies });
     const params = new URLSearchParams({
       client_id: auth0ClientId,

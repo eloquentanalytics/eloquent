@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type postgres from "postgres";
 import type Stripe from "stripe";
+import type { Logger } from "eloquentsurfaces";
 import { createCreditGrant } from "../lib/billing.js";
 
 export interface WebhookRouteDeps {
@@ -8,10 +9,18 @@ export interface WebhookRouteDeps {
   stripe: Stripe;
   stripeWebhookSecret: string;
   serviceFeeRate: number;
+  /**
+   * Shared structured logger. The route emits one log line per meaningful
+   * webhook transition (signature failure, received, duplicate, unpaid
+   * skipped, missing customer, credit granted, dispatch failure). Tests
+   * inject a recording stub; production wires the same pino instance
+   * created in `app.ts`. See SPEC §11.
+   */
+  logger: Logger;
 }
 
 export function createWebhookRoutes(deps: WebhookRouteDeps): Hono {
-  const { db, stripe, stripeWebhookSecret, serviceFeeRate } = deps;
+  const { db, stripe, stripeWebhookSecret, serviceFeeRate, logger: log } = deps;
   const app = new Hono();
 
   app.post("/api/webhooks/stripe", async (c) => {
@@ -24,7 +33,10 @@ export function createWebhookRoutes(deps: WebhookRouteDeps): Hono {
     try {
       event = stripe.webhooks.constructEvent(rawBody, sig, stripeWebhookSecret);
     } catch (err) {
-      console.error("Webhook signature verification failed:", err);
+      // First 8 chars of the Stripe-Signature header are enough to correlate
+      // a forensics-grade trace without spilling the full HMAC. The raw body
+      // is never logged — it may contain PII (customer email, address, etc.).
+      log.warn({ err, sig_prefix: sig.slice(0, 8) }, "stripe_webhook_signature_invalid");
       return c.json({ error: "Invalid signature" }, 400);
     }
 
@@ -36,24 +48,42 @@ export function createWebhookRoutes(deps: WebhookRouteDeps): Hono {
       `;
     } catch (err: unknown) {
       if (typeof err === "object" && err !== null && "code" in err && (err as { code: string }).code === "23505") {
-        console.log(`Duplicate webhook event skipped: ${event.id}`);
+        // Stripe retries are normal — info, not warn/error.
+        log.info(
+          { event_id: event.id, event_type: event.type },
+          "stripe_webhook_duplicate",
+        );
         return c.json({ received: true });
       }
       throw err;
     }
+
+    // Past the dedupe insert: this is the canonical "we accepted a fresh
+    // webhook" event. Emit before dispatch so the log line shows up even if
+    // the per-event handler throws.
+    log.info(
+      { event_id: event.id, event_type: event.type },
+      "stripe_webhook_received",
+    );
 
     switch (event.type) {
       case "checkout.session.completed": {
         const session = event.data.object;
 
         if (session.payment_status !== "paid") {
-          console.log(`Skipping unpaid session: ${session.id} (status: ${session.payment_status})`);
+          log.info(
+            { event_id: event.id, session_id: session.id, payment_status: session.payment_status },
+            "stripe_webhook_unpaid_skipped",
+          );
           break;
         }
 
         const customerId = session.customer as string | null;
         if (!customerId) {
-          console.log(`No customer on session: ${session.id}`);
+          log.warn(
+            { event_id: event.id, session_id: session.id, customer_id: null },
+            "stripe_webhook_customer_missing",
+          );
           break;
         }
 
@@ -69,7 +99,10 @@ export function createWebhookRoutes(deps: WebhookRouteDeps): Hono {
             SELECT id FROM specialists WHERE stripe_customer_id = ${customerId} LIMIT 1
           `;
           if (!specialist) {
-            console.log(`Unrecognised Stripe customer in checkout: ${customerId}`);
+            log.warn(
+              { event_id: event.id, customer_id: customerId },
+              "stripe_webhook_customer_missing",
+            );
             break;
           }
           const specialistId = specialist.id as string;
@@ -89,17 +122,35 @@ export function createWebhookRoutes(deps: WebhookRouteDeps): Hono {
             if (!result.granted && result.reason !== "duplicate") {
               throw new Error(`createCreditGrant returned ${result.reason}`);
             }
-            console.log(`Credit grant created: ${creditAmountCents} cents for specialist ${specialistId}`);
+            // The operator-facing "money moved" line. Amounts stay in minor
+            // units (cents) so downstream queries don't have to deal with
+            // float rounding; currency is logged separately when we have it.
+            log.info(
+              {
+                event_id: event.id,
+                customer_id: customerId,
+                specialist_id: specialistId,
+                amount_minor_units: creditAmountCents,
+                currency: session.currency ?? "usd",
+              },
+              "stripe_credit_granted",
+            );
           }
         } catch (err) {
-          console.error("Failed to process checkout.session.completed:", err);
+          log.error(
+            { err, event_id: event.id, event_type: event.type },
+            "stripe_webhook_dispatch_failed",
+          );
           await db`DELETE FROM processed_events WHERE event_id = ${event.id}`;
           return c.json({ error: "Credit grant failed" }, 500);
         }
         break;
       }
       default:
-        console.log(`Unhandled webhook event: ${event.type}`);
+        log.info(
+          { event_id: event.id, event_type: event.type },
+          "stripe_webhook_unhandled",
+        );
     }
 
     return c.json({ received: true });

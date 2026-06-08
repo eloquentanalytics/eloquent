@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createLogger, type Logger } from "eloquentsurfaces";
 
 /**
  * Internal-call gate (SPEC §5.4). Layered ON TOP of the bearer middleware.
@@ -17,6 +18,11 @@ export interface InternalGateOpts {
   secret: string;
   clockSkewSeconds: number;
   trustProxy: boolean;
+  /**
+   * Shared pino logger. When omitted, a default `service: "account"` logger
+   * is created so the denial events still hit stdout / journald.
+   */
+  logger?: Logger;
 }
 
 export function createInternalGate(opts: InternalGateOpts): MiddlewareHandler {
@@ -26,6 +32,18 @@ export function createInternalGate(opts: InternalGateOpts): MiddlewareHandler {
     .map((s) => s.trim())
     .filter((s) => s.length > 0)
     .map(parseCidr);
+  const log = opts.logger ?? createLogger({ service: "account" });
+
+  function logDenied(reason: string, sourceIp: string, path: string): void {
+    log.warn(
+      {
+        reason,
+        source_ip: sourceIp,
+        path,
+      },
+      "internal_gate_denied",
+    );
+  }
 
   return async (c, next) => {
     const sourceIp = resolveSourceIp(c, opts.trustProxy);
@@ -216,14 +234,3 @@ function ipInAnyCidr(ip: string, cidrs: ParsedCidr[]): boolean {
   return false;
 }
 
-function logDenied(reason: string, sourceIp: string, path: string): void {
-  console.warn(JSON.stringify({
-    timestamp: new Date().toISOString(),
-    level: "warn",
-    service: "account",
-    event: "internal_gate_denied",
-    reason,
-    source_ip: sourceIp,
-    path,
-  }));
-}

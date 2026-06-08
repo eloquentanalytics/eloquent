@@ -3,6 +3,7 @@ import type postgres from "postgres";
 import type Stripe from "stripe";
 import {
   billingBalanceSurface,
+  createLogger,
   defaultSink,
   mountAll,
   registerSurface,
@@ -11,7 +12,8 @@ import {
   stripeCheckoutSurface,
   x402DepositSurface,
 } from "eloquentsurfaces";
-import { honoAdapter } from "eloquentsurfaces/hono";
+import type { Logger } from "eloquentsurfaces";
+import { honoAdapter, requestLogger } from "eloquentsurfaces/hono";
 import type {
   Backend,
   Principal,
@@ -76,6 +78,15 @@ export interface AppDeps {
    * eloquentsurfaces (SPEC §13). Omit to run a headless JSON-only service.
    */
   web?: AccountWebOptions;
+  /**
+   * Shared pino logger. When omitted, a default logger with
+   * `service: "account"` is created. Tests can inject a mock here to assert
+   * log emissions. Whatever logger is used is mounted as the root
+   * `requestLogger` middleware AND passed to `onError` so every request emits
+   * one structured `http_request` line and 500s emit a structured
+   * `request_error` line.
+   */
+  logger?: Logger;
 }
 
 /**
@@ -133,16 +144,26 @@ export function createAccountApp(deps: AppDeps): Hono {
     e2eTestMode = false,
   } = deps;
 
+  const log = deps.logger ?? createLogger({ service: "account" });
+
   const app = new Hono();
 
+  // (1) Request logger — mounted at the very root so it covers EVERY request,
+  // including the non-surface routes (Auth0 callbacks, Stripe webhooks,
+  // health, dev-login, etc.). The middleware stamps an `X-Request-Id`
+  // response header for any request the surfaces adapter hasn't already
+  // tagged, and emits exactly one `http_request` log line per request
+  // (level by status: info <400, warn 4xx, error 5xx).
+  app.use("*", requestLogger(log));
+
   app.onError((err, c) => {
-    console.error(JSON.stringify({
-      timestamp: new Date().toISOString(),
-      level: "error",
-      service: "account",
-      error: err.message,
-      stack: err.stack,
-    }));
+    // Cast `c` through `unknown` to read the surfaces-adapter `requestId`
+    // string key (Hono's typed `c.get` is keyed by ContextVariableMap which
+    // doesn't include this shared cross-middleware key).
+    const requestId = (c as unknown as { get(k: string): unknown }).get("requestId") as
+      | string
+      | undefined;
+    log.error({ err, request_id: requestId }, "request_error");
     return c.json({ error: "Internal server error" }, 500);
   });
 
@@ -151,11 +172,13 @@ export function createAccountApp(deps: AppDeps): Hono {
     secret: internalSecret,
     clockSkewSeconds: internalClockSkewSeconds,
     trustProxy: internalTrustProxy,
+    logger: log,
   });
   const requireOwner = createRequireOwner(db);
 
   // ---- Mount order (SPEC §13.5) -------------------------------------------
   //
+  //   0. requestLogger  — root, covers every request (above)
   //   1. onError (above)
   //   2. Health         — public
   //   3. Webhooks       — Stripe signature, no auth
@@ -174,7 +197,7 @@ export function createAccountApp(deps: AppDeps): Hono {
 
   // (3) Webhooks (Stripe signature, no bearer auth — mounted before the
   // bearer middleware applies).
-  app.route("/", createWebhookRoutes({ db, stripe, stripeWebhookSecret, serviceFeeRate }));
+  app.route("/", createWebhookRoutes({ db, stripe, stripeWebhookSecret, serviceFeeRate, logger: log }));
 
   // (4) Auth routes — public so unauthenticated browsers can complete OAuth.
   app.route("/", createAuthRoutes({
@@ -186,6 +209,7 @@ export function createAccountApp(deps: AppDeps): Hono {
     appBaseUrl,
     secureCookies,
     e2eTestMode,
+    logger: log,
   }));
 
   // (5) Web gate for the HTML shells. The middleware itself filters to the
@@ -242,6 +266,7 @@ export function createAccountApp(deps: AppDeps): Hono {
       statement: siweStatement ?? "Sign in to Eloquent",
       chainId: siweChainId ?? 1,
     },
+    logger: log,
   });
 
   resetSurfaces();

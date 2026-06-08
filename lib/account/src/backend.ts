@@ -1,6 +1,6 @@
 import type postgres from "postgres";
 import type Stripe from "stripe";
-import { ValidationError } from "eloquentsurfaces";
+import { createLogger, ValidationError, type Logger } from "eloquentsurfaces";
 import {
   upsertSpecialist,
   createWalletSpecialist,
@@ -78,6 +78,13 @@ export interface AccountBackendDeps {
    * (mainnet). `createAccountApp` derives these from its own deps.
    */
   siweOptions?: SiweOptions;
+  /**
+   * Shared pino logger. When omitted, a default logger with
+   * `service: "account"` is created. The backend emits structured lines for
+   * x402 settlement / credit-grant failure paths that need operator
+   * attention.
+   */
+  logger?: Logger;
 }
 
 export interface ToolHandler {
@@ -103,6 +110,7 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
     appBaseUrl = "",
     siweOptions,
   } = deps;
+  const log = deps.logger ?? createLogger({ service: "account" });
 
   // Derive a working SiweOptions bundle when the host didn't pass one. We
   // pull the EIP-4361 `domain` from the host of `appBaseUrl` and fall back
@@ -436,6 +444,7 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
         x402FacilitatorUrl,
         paymentPayload,
         paywall,
+        log,
       );
       if (verifyJson === null) {
         return { status: 502, body: { error: "x402 verify failed" } };
@@ -453,6 +462,7 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
         x402FacilitatorUrl,
         paymentPayload,
         paywall,
+        log,
       );
       if (settleJson === null) {
         return { status: 502, body: { error: "x402 settle failed" } };
@@ -474,9 +484,10 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
       // Phase 2 must NOT credit `null` — surface-mounted dispatch should always
       // resolve a specialistId via the bearer middleware before this runs.
       if (!specialistId) {
-        console.error("x402 deposit settled but caller has no specialistId", {
-          tx_hash: txHash,
-        });
+        log.error(
+          { tx_hash: txHash },
+          "x402_settle_no_specialist",
+        );
         return {
           status: 502,
           body: {
@@ -507,17 +518,16 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
         });
       } catch (err) {
         // Settlement is final; this needs operator reconciliation.
-        console.error(JSON.stringify({
-          timestamp: new Date().toISOString(),
-          level: "error",
-          service: "account",
-          event: "x402_grant_failed_after_settle",
-          tx_hash: txHash,
-          network_id: networkId,
-          specialist_id: rootId,
-          idempotency_key: idempotencyKey,
-          error: err instanceof Error ? err.message : String(err),
-        }));
+        log.error(
+          {
+            err,
+            tx_hash: txHash,
+            network_id: networkId,
+            specialist_id: rootId,
+            idempotency_key: idempotencyKey,
+          },
+          "x402_grant_failed_after_settle",
+        );
         return {
           status: 502,
           body: {
@@ -530,17 +540,16 @@ export function createAccountBackend(deps: AccountBackendDeps): Record<string, T
       if (!grantResult.granted && grantResult.reason !== "duplicate") {
         // sign_mismatch shouldn't happen here (paid + positive), but treat
         // anything that isn't success or idempotency as a reconciliation case.
-        console.error(JSON.stringify({
-          timestamp: new Date().toISOString(),
-          level: "error",
-          service: "account",
-          event: "x402_grant_failed_after_settle",
-          tx_hash: txHash,
-          network_id: networkId,
-          specialist_id: rootId,
-          idempotency_key: idempotencyKey,
-          reason: grantResult.reason,
-        }));
+        log.error(
+          {
+            reason: grantResult.reason,
+            tx_hash: txHash,
+            network_id: networkId,
+            specialist_id: rootId,
+            idempotency_key: idempotencyKey,
+          },
+          "x402_grant_failed_after_settle",
+        );
         return {
           status: 502,
           body: {

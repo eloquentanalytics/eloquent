@@ -12,6 +12,8 @@
  *   - ERC-20 USDC (6 decimals on Base).
  */
 
+import type { Logger } from "eloquentsurfaces";
+
 /** A canonical x402 paywall (the value the protocol calls `paymentRequirements`). */
 export interface X402Paywall {
   scheme: "exact";
@@ -93,6 +95,7 @@ export async function verifyPayment(
   facilitatorUrl: string,
   paymentPayload: unknown,
   paywall: X402Paywall,
+  logger?: Logger,
 ): Promise<X402VerifyResult | null> {
   const body = {
     x402Version: 1,
@@ -107,7 +110,7 @@ export async function verifyPayment(
     });
     return (await res.json()) as X402VerifyResult;
   } catch (err) {
-    console.error("x402 verify network error", err);
+    logger?.error({ err, facilitator_url: facilitatorUrl }, "x402_verify_network_error");
     return null;
   }
 }
@@ -121,6 +124,7 @@ export async function settlePayment(
   facilitatorUrl: string,
   paymentPayload: unknown,
   paywall: X402Paywall,
+  logger?: Logger,
 ): Promise<X402SettleResult | null> {
   const body = {
     x402Version: 1,
@@ -135,7 +139,7 @@ export async function settlePayment(
     });
     return (await res.json()) as X402SettleResult;
   } catch (err) {
-    console.error("x402 settle network error", err);
+    logger?.error({ err, facilitator_url: facilitatorUrl }, "x402_settle_network_error");
     return null;
   }
 }
