@@ -292,7 +292,6 @@ error. Variables marked **optional** have documented defaults.
 | `RATE_LIMIT_MAX`              | no       | `60`               | Max requests per window per IP. Authenticated requests bypass (§4.4).                            |
 | `PORT`                        | no       | `3000`             | HTTP listen port.                                                                                |
 | `NODE_ENV`                    | no       | `'development'`    | Production mode gates a handful of logging-format choices (§11).                                 |
-| `AXIOM_TOKEN`, `AXIOM_DATASET`| no       | unset              | Optional log shipper. When unset, logs stay on stdout.                                           |
 
 Variables added later as required (e.g. worker-credential gates) must be
 listed here in the same PR they are first read in. The boot path is the
@@ -1162,10 +1161,12 @@ least:
 - For job-touching routes: `job_id`, `specialist_id` (the row's bound
   worker, if the route resolves to a row)
 
-The logger is Pino, configured by `src/observability/logger.ts`. In
-production (`NODE_ENV=production`) logs are JSON; in development they
-are pretty-printed. Axiom shipping is opt-in via `AXIOM_DATASET` +
-`AXIOM_TOKEN`.
+The logger is Pino, configured by `src/observability/logger.ts` (a thin
+pass-through to the shared `eloquentsurfaces/logger` factory). In
+production (`NODE_ENV=production`) logs are JSON to stdout; in
+development they are pretty-printed. There is no remote log shipping;
+stdout is captured by the Docker journald driver and persisted in the
+systemd journal on the droplet.
 
 ### 11.2 Trace buffer
 
@@ -1176,7 +1177,9 @@ to operators via `GET /v1/admin/traces` and
 `GET /v1/admin/traces/{correlation_id}`. Master-key gated.
 
 The trace buffer is intentionally in-memory and lossy. It is a debug
-aid, not a durable log. Durable observability is the Axiom shipper.
+aid, not a durable log. Durable observability is the systemd journal on
+the droplet, which captures the stdout JSON log stream via Docker's
+journald driver.
 
 ### 11.3 Metrics surface
 
