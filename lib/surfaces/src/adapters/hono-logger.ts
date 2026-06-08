@@ -50,7 +50,10 @@ export function requestLogger(logger: Logger, opts?: RequestLoggerOptions): Midd
 
     let requestId = store.get("requestId") as string | undefined;
     if (!requestId) {
-      requestId = generateRequestId();
+      // Honor an inbound `X-Request-Id` header (correlation chain propagated
+      // from an upstream service) when present; fall back to a fresh UUID for
+      // direct or unchained requests.
+      requestId = c.req.header("x-request-id") ?? generateRequestId();
       store.set("requestId", requestId);
       c.header("X-Request-Id", requestId);
     }
