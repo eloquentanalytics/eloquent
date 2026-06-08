@@ -101,6 +101,22 @@ describe("requestLogger middleware", () => {
     expect(parsed.request_id).toBe("pre-existing");
   });
 
+  it("honors an inbound X-Request-Id header to propagate cross-service correlation", async () => {
+    const { logger, lines } = bufferedLogger();
+    const app = new Hono();
+    app.use("*", requestLogger(logger));
+    app.get("/x", (c) => c.text("ok"));
+
+    const res = await app.request("http://localhost/x", {
+      headers: { "x-request-id": "upstream-abc-123" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Request-Id")).toBe("upstream-abc-123");
+
+    const parsed = JSON.parse(lines()[0]!) as LogLine;
+    expect(parsed.request_id).toBe("upstream-abc-123");
+  });
+
   it("generates a requestId and stamps X-Request-Id when none is in context", async () => {
     const { logger, lines } = bufferedLogger();
     const app = new Hono();
