@@ -20,9 +20,8 @@ import { log as logRoute } from "./routes/log.js";
 import { getAuthenticatedUser } from "./lib/auth.js";
 import { bodyLimit } from "hono/body-limit";
 import { globalRateLimit, authRateLimit, mcpRateLimit } from "./middleware/rate-limit.js";
-import { requestLogger } from "eloquentsurfaces/hono";
+import { installHonoLogging } from "eloquentsurfaces/hono";
 import { log } from "./lib/logger.js";
-import { generateRequestId } from "./lib/surface-events.js";
 import "./surfaces/index.js";
 import { mountAllSurfaces } from "./surfaces/registry.js";
 
@@ -31,19 +30,13 @@ const __dirname = dirname(__filename);
 
 const app = new Hono();
 
-// Global request ID — assigned before anything else so all routes are correlatable
-app.use("*", async (c, next) => {
-  const requestId = generateRequestId();
-  c.set("requestId", requestId);
-  c.header("X-Request-Id", requestId);
-  await next();
-});
-
-// Structured request logging → pino → stdout → Docker journald. The surfaces
-// adapter already stamps X-Request-Id (and the small middleware above also
-// stamps it for non-surface routes); requestLogger reuses whichever id is in
-// the Hono context.
-app.use("*", requestLogger(log));
+// Structured request logging → pino → stdout → Docker journald. One call:
+//   - mounts requestLogger middleware (one http_request line per request,
+//     stamps X-Request-Id and honors inbound X-Request-Id when an upstream
+//     service propagates correlation).
+//   - binds the logger as the surfaces default-sink so surface_activation
+//     events route through the same pino instance.
+installHonoLogging(app, log);
 
 // Security headers — use relaxed CSP for /api/docs (Swagger UI loads from CDN)
 const baseHeaders = {

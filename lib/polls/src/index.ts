@@ -1,17 +1,13 @@
 import { serve } from "@hono/node-server";
 import cron from "node-cron";
-import { setDefaultSinkLogger } from "eloquentsurfaces";
 import { config } from "./config.js";
 import { app } from "./app.js";
 import { initDialai } from "./lib/dial/setup.js";
 import { log } from "./lib/logger.js";
 import { assertRuntimeSecurity } from "./lib/runtime-security.js";
 
-// Bind the shared logger as the surfaces default-sink logger so
-// `surface_activation` telemetry events flow through the same pino instance
-// as `http_request` / `request_error`. Must happen before any surface mounts
-// fire activation events.
-setDefaultSinkLogger(log);
+// Logger wiring (surfaces default-sink binding + Hono requestLogger mount)
+// lives inside app.ts via installHonoLogging.
 
 export { app };
 
