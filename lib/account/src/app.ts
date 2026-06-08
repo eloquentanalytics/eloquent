@@ -13,7 +13,7 @@ import {
   x402DepositSurface,
 } from "eloquentsurfaces";
 import type { Logger } from "eloquentsurfaces";
-import { honoAdapter, requestLogger } from "eloquentsurfaces/hono";
+import { honoAdapter, installHonoLogging } from "eloquentsurfaces/hono";
 import type {
   Backend,
   Principal,
@@ -148,13 +148,15 @@ export function createAccountApp(deps: AppDeps): Hono {
 
   const app = new Hono();
 
-  // (1) Request logger — mounted at the very root so it covers EVERY request,
-  // including the non-surface routes (Auth0 callbacks, Stripe webhooks,
-  // health, dev-login, etc.). The middleware stamps an `X-Request-Id`
-  // response header for any request the surfaces adapter hasn't already
-  // tagged, and emits exactly one `http_request` log line per request
-  // (level by status: info <400, warn 4xx, error 5xx).
-  app.use("*", requestLogger(log));
+  // (1) Logging install — mounted at the very root so it covers EVERY
+  // request, including non-surface routes (Auth0 callbacks, Stripe webhooks,
+  // health, dev-login, etc.). One call wires both:
+  //   - requestLogger middleware (one `http_request` line per request,
+  //     level by status, stamps X-Request-Id when the upstream caller did
+  //     not propagate one).
+  //   - setDefaultSinkLogger, so `surface_activation` events from the
+  //     surfaces adapter flow through the same pino instance.
+  installHonoLogging(app, log);
 
   app.onError((err, c) => {
     // Cast `c` through `unknown` to read the surfaces-adapter `requestId`
