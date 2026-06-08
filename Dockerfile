@@ -27,10 +27,14 @@ COPY lib/agents/package.json lib/agents/package-lock.json lib/agents/
 RUN cd lib/agents && npm ci
 
 # Copy sources and build each service.
+#
+# Build order matters: polls, complete, account, and agents all import the
+# compiled output of surfaces (eloquentsurfaces/dist/...). Surfaces must be
+# tsc'd first so its dist/*.d.ts files exist by the time the consumers run.
 COPY . .
+RUN cd lib/surfaces && npm run build && cd site && npm install --include=dev
 RUN cd lib/polls && npm run build
 RUN cd lib/complete && npm run build
-RUN cd lib/surfaces && npm run build && cd site && npm install --include=dev
 RUN cd lib/account && npm run build
 RUN cd lib/agents && npm run build
 
