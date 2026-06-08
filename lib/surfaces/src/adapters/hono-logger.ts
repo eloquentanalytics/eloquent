@@ -11,9 +11,9 @@
  * stamp it into both the context AND the `X-Request-Id` response header, so
  * every request observed by this middleware has a correlatable id.
  */
-import type { Context, MiddlewareHandler } from "hono";
+import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { Logger } from "../logger.js";
-import { classifyUserAgent, generateRequestId } from "../telemetry.js";
+import { classifyUserAgent, generateRequestId, setDefaultSinkLogger } from "../telemetry.js";
 
 export interface RequestLoggerOptions {
   /** Optional: provide a function to extract a stable user/principal id from the Hono context. */
@@ -82,4 +82,21 @@ export function requestLogger(logger: Logger, opts?: RequestLoggerOptions): Midd
       }
     }
   };
+}
+
+/**
+ * One-call wiring for host services. Binds the logger as the surfaces
+ * default-sink logger (so `surface_activation` events flow through the same
+ * pino instance) AND mounts `requestLogger` at the root of the app (so every
+ * incoming request — surface-routed or not — emits one `http_request` line).
+ *
+ * Call this once at app startup, BEFORE registering any routes, so the
+ * middleware applies to every route. Replaces the two-step pattern:
+ *
+ *     setDefaultSinkLogger(log);
+ *     app.use("*", requestLogger(log));
+ */
+export function installHonoLogging(app: Hono, logger: Logger, opts?: RequestLoggerOptions): void {
+  setDefaultSinkLogger(logger);
+  app.use("*", requestLogger(logger, opts));
 }
