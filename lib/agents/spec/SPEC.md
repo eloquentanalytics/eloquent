@@ -1,0 +1,683 @@
+# Agents Library Specification
+
+Language-neutral specification for the `agents` library in the Eloquent monorepo.
+This document describes what the library *is* and *does* — not how a particular
+language expresses it. An implementation in any language that satisfies this
+spec is conformant.
+
+---
+
+## 1. Purpose
+
+The `agents` service owns scheduled JavaScript execution on behalf of
+specialists. An agent is a small script that runs on a cron schedule, makes
+HTTP calls to gather or move data, and charges a small token cost against its
+owner's credit balance on each run. The service is the single source of truth
+for:
+
+- What agents exist (definitions: name, script source, cron expression,
+  configuration, enabled state).
+- When each agent last ran and what happened (run history: timing, console
+  output, result, error).
+- The at-most-once execution guarantee: no agent runs concurrently with
+  itself.
+
+Everything else is someone else's job — identity, billing, and discovery
+are delegated to sibling services (§1.2).
+
+It is delivered both as:
+1. A standalone HTTP service (its own port, its own database role, its own
+   background scheduler).
+2. An importable library: other services can call its tool handlers
+   directly (in-process) for reads — listing definitions, querying run
+   history, reading detail. The scheduler does NOT start when the library
+   is imported; it starts only when the service boots as
+   `ELOQUENT_SERVICE=agents` (controlled by `AGENTS_SCHEDULER_ENABLED`, which
+   defaults to `true` in service mode). An importer gets the stateless
+   CRUD and read surface without the execution loop.
+
+### 1.1 Scope
+
+`agents` owns the agent-definition CRUD surface, the cron scheduler, the
+sandboxed JavaScript runtime, the `agents` Postgres schema (definitions
+and runs), the run-detail and console-log retrieval surface, and
+manual-trigger support.
+
+### 1.2 Account integration boundary
+
+The trinity contract governs how the agents service interacts with account:
+
+**In-process reads (SELECT on account tables):** Bearer-token resolution
+reads `account.api_keys` and `account.specialists` directly via the
+hot-path SELECT grant (same exception as `complete`,
+`lib/complete/spec/SPEC.md` §1.2). Ownership checks join through
+`account.specialists` to resolve `owner_id` for a given `specialist_id`.
+No account data is denormalized onto agents-owned tables.
+
+**HTTP writes (delegated to ACCOUNT_BASE_URL):** All mutations to account
+state go over HTTP:
+
+| Operation              | Account endpoint                              | When called                                    |
+|------------------------|-----------------------------------------------|------------------------------------------------|
+| Provision specialist   | `POST /api/specialists/agent`                 | Agent definition creation (§7.2)               |
+| Place hold             | `POST /api/billing/hold`                      | Before each run (§6.2 step 1)                  |
+| Settle hold            | `POST /api/billing/settle`                    | After run completes (§6.2 step 5)              |
+| Release hold           | `POST /api/billing/release`                   | On crash recovery (§6.3)                       |
+| Disable specialist     | `POST /api/specialists/:id/disable`           | On definition soft-delete (§7.5)               |
+
+If the account service is unreachable for a write, the agents service does
+NOT treat this as a budget problem. See §6.2 step 1 for the distinction.
+
+### 1.3 Non-goals
+
+- **Not a general-purpose FaaS.** Fixed, minimal API surface (fetch,
+  console, env). Not Lambda, not Workers. If a script needs filesystem
+  access, native modules, or GPU, it does not belong here.
+- **Not a workflow engine.** No DAGs, no fan-out, no retry chains. One
+  script, one schedule, one run. Orchestration is the script's problem.
+- **Not a code editor.** The API accepts script source as a string.
+- **Not real-time.** Minimum cron granularity is one minute.
+- **Not a billing system.** Cost tracking lives in account.
+
+---
+
+## 2. Database ownership
+
+The service owns the `agents` schema in a shared Postgres deployment. The
+spec treats the store generically: tables below define a **data shape**, not
+DDL. Types are conceptual (`uuid`, `timestamptz`, `bigint`, `jsonb`, `text`).
+Constraints name *invariants*; enforcement is the store's affair.
+
+### 2.1 Provisioning (out of scope for this lib, documented for context)
+
+A separate bootstrap step creates the role `agents`, the schema `agents`
+owned by that role, and a `search_path`. The role is granted `SELECT` on
+`account.api_keys` and `account.specialists` (§1.2). It is granted nothing
+else outside its own schema. Provisioning lives in `db/bootstrap.sql`.
+
+### 2.2 Tables owned
+
+All tables live in the `agents` namespace. All `id` columns are generated
+server-side at insert. All timestamp columns default to *now* on insert.
+Table creation is idempotent.
+
+#### Table: `agent_definitions`
+
+One row per agent. Describes *what* to run, *when* to run it, and *how much*
+to reserve per run. Does not store identity or billing data — those live on
+the linked `account.specialists` row.
+
+| Column                | Type          | Constraints                                                                                 |
+|-----------------------|---------------|---------------------------------------------------------------------------------------------|
+| `id`                  | `uuid`        | PRIMARY KEY, default `<server-generated>`                                                   |
+| `specialist_id`       | `uuid`        | NOT NULL, UNIQUE — the account specialist this agent acts as                                |
+| `name`                | `text`        | NOT NULL — human-readable label                                                             |
+| `description`         | `text`        | nullable — what the agent does, in prose                                                    |
+| `script`              | `text`        | NOT NULL — the JavaScript source to execute                                                 |
+| `cron_expression`     | `text`        | NOT NULL — standard five-field cron (minute hour dom month dow)                             |
+| `timezone`            | `text`        | NOT NULL, default `'UTC'` — IANA timezone for cron evaluation                               |
+| `timeout_ms`          | `bigint`      | NOT NULL, default `30000` — max wall-clock execution time per run                           |
+| `hold_cost_mills`     | `bigint`      | NOT NULL, default `100` — token hold placed before each run (in mills, 0.001 cent)          |
+| `env`                 | `jsonb`       | NOT NULL, default `'{}'` — key-value pairs injected into the sandbox as `env` object        |
+| `enabled_at`          | `timestamptz` | nullable — when non-null, the scheduler ticks this definition. Null = disabled.             |
+| `last_run_at`         | `timestamptz` | nullable — wall-clock of the most recent run start (denormalized for scheduler efficiency)  |
+| `next_run_at`         | `timestamptz` | nullable — precomputed next tick (recomputed on enable or after each run)                   |
+| `deleted_at`          | `timestamptz` | nullable — soft-delete. Non-null rows are invisible to the scheduler and API.               |
+| `created_at`          | `timestamptz` | NOT NULL, default `<now>`                                                                   |
+| `updated_at`          | `timestamptz` | NOT NULL, default `<now>` (re-stamped on update)                                            |
+
+**No `owner_id` column.** Ownership is resolved by joining through
+`account.specialists` on `specialist_id` to read `owner_id` (§1.2).
+
+**No `memory_limit_bytes` or `fetch_allowlist` columns.** In v1, WASM
+memory (64 MB) and SSRF protection (block private IPs) are server-wide
+constants. Per-definition overrides are deferred.
+
+**`env` contains third-party credentials** (e.g. an OpenRouter key), not
+Eloquent platform secrets. The service's own `ACCOUNT_API_KEY` and
+`ELOQUENT_API_KEY` are never injected. Stored as plaintext JSONB in v1;
+encryption at rest is a future concern at the database level.
+
+Indexes:
+
+- `definitions_next_run` on `(next_run_at)` WHERE `enabled_at IS NOT NULL
+  AND deleted_at IS NULL` — the scheduler hot path.
+- `definitions_specialist` UNIQUE on `(specialist_id)`.
+
+**Invariants:**
+
+- `specialist_id` references a row in `account.specialists` with
+  `owner_id IS NOT NULL`. Enforced at creation via `account.create_agent`.
+- `enabled_at IS NOT NULL` ⇔ the scheduler considers this definition
+  active.
+- `next_run_at` is recomputed after each run and on enable. Never set
+  while disabled.
+- `deleted_at IS NOT NULL` makes the row invisible everywhere. Run
+  history survives the soft-delete.
+
+#### Table: `agent_runs`
+
+One row per execution attempt. Append-only for the initial insert; the
+row is updated exactly once when the run reaches a terminal state.
+
+| Column                | Type          | Constraints                                                                                  |
+|-----------------------|---------------|----------------------------------------------------------------------------------------------|
+| `id`                  | `uuid`        | PRIMARY KEY, default `<server-generated>`                                                    |
+| `definition_id`       | `uuid`        | NOT NULL, FOREIGN KEY → `agent_definitions(id)`                                             |
+| `trigger`             | `text`        | NOT NULL, CHECK in `('cron', 'manual')`                                                     |
+| `status`              | `text`        | NOT NULL, default `'running'`, CHECK in `('running', 'completed', 'failed', 'skipped')`     |
+| `hold_id`             | `uuid`        | nullable — the account hold placed for this run                                             |
+| `console_log`         | `jsonb`       | NOT NULL, default `'[]'` — array of `{ts, level, args}` entries captured from the sandbox   |
+| `result_json`         | `jsonb`       | nullable — the script's return value (set on `'completed'`)                                 |
+| `error_message`       | `text`        | nullable — error message (set on `'failed'`, `'skipped'`)                                   |
+| `error_stack`         | `text`        | nullable — stack trace if available                                                         |
+| `started_at`          | `timestamptz` | NOT NULL, default `<now>`                                                                   |
+| `finished_at`         | `timestamptz` | nullable — set when terminal                                                                |
+| `duration_ms`         | `bigint`      | nullable — wall-clock duration (set when terminal)                                          |
+
+**Four statuses, not six.** `'timed_out'` is merged into `'failed'` — a
+timeout is a failure, and the cause is already in `error_message`
+(`'Execution timed out after <N>ms'`). `'cancelled'` is deferred — with
+a 5-minute max timeout, letting the timeout kill a run is sufficient for
+v1, and implementing mid-run WASM interrupts is non-trivial.
+
+**`status = 'skipped'`**: the run was never executed. Set when the hold
+placement fails (insufficient balance, cap exceeded) or when the account
+service is unreachable. `error_message` carries the reason. Skipped runs
+do not disable the definition.
+
+**No `owner_id`, `specialist_id`, `hold_cost_mills`, `settled_cost_mills`,
+`script_snapshot`, `env_snapshot`, or `script_hash` columns.** Ownership
+resolves through `agent_definitions` to `account.specialists`. Cost data
+lives in account's hold/settle records, identifiable by `hold_id`. Script
+content is on the definition; if per-run versioning is needed, it can be
+added later.
+
+Indexes:
+
+- `runs_definition_time` on `(definition_id, started_at DESC)`.
+- `runs_status` on `(status)` WHERE `status = 'running'` — crash recovery.
+
+**Invariants:**
+
+- A terminal status (`'completed'`, `'failed'`, `'skipped'`) is never
+  followed by another transition.
+- `finished_at IS NOT NULL` ⇔ `status` is terminal.
+- `result_json IS NOT NULL` ⇒ `status = 'completed'`.
+- `error_message IS NOT NULL` ⇒ `status IN ('failed', 'skipped')`.
+
+**No `audit_events` table.** The `complete` service needs a separate audit
+table because jobs pass through multiple workers with a complex multi-party
+lifecycle (claim, heartbeat, repost, deliver). Agents has a single-party
+lifecycle: the scheduler runs the script, done. The `agent_runs` table IS
+the audit trail — each row records who triggered it, what happened, the
+console output, and the timing. Definition state changes are visible from
+`created_at`, `updated_at`, `deleted_at`, and `enabled_at` on the
+definition row. If regulatory or enterprise audit requirements emerge, a
+separate audit table can be added without changing existing schema.
+
+---
+
+## 3. Environment configuration
+
+| Variable                  | Required | Default         | Purpose                                                                                   |
+|---------------------------|----------|-----------------|-------------------------------------------------------------------------------------------|
+| `DATABASE_URL`            | yes      | —               | Postgres connection (`agents` role).                                                      |
+| `ACCOUNT_BASE_URL`        | yes      | —               | Origin of the account service for delegated writes (§1.2).                                |
+| `ACCOUNT_API_KEY`         | yes      | —               | Bearer token presented to account for service-to-service calls.                           |
+| `ELOQUENT_API_KEY`        | yes      | —               | Master key for admin routes and service-to-service callers. Same naming as `complete`.    |
+| `APP_BASE_URL`            | no       | `http://localhost:3000` | Public origin (used in surfaces config and User-Agent header).                     |
+| `AGENTS_SCHEDULER_ENABLED`| no       | `true`          | Set to `false` to disable the cron scheduler (useful during development or library import).|
+| `PORT`                    | no       | `3000`          | HTTP listen port.                                                                         |
+| `NODE_ENV`                | no       | `development`   | Production mode gates logging format and SSRF protection.                                 |
+| `AXIOM_TOKEN`, `AXIOM_DATASET` | no | unset           | Optional log shipper.                                                                     |
+
+**Hardcoded constants (not env vars in v1):**
+
+| Constant                  | Value       | Purpose                                                  |
+|---------------------------|-------------|----------------------------------------------------------|
+| `SCHEDULER_TICK_MS`       | `15000`     | Scheduler check interval.                                |
+| `MAX_TIMEOUT_MS`          | `300000`    | Hard ceiling on per-run timeout (5 minutes).             |
+| `WASM_MEMORY_LIMIT`       | `67108864`  | WASM linear memory cap (64 MB), server-wide.             |
+| `MAX_CONSOLE_LOG_ENTRIES` | `1000`      | Per-run cap on console log entries.                      |
+| `DEFAULT_TIMEOUT_MS`      | `30000`     | Default per-run timeout for new definitions.             |
+| `DEFAULT_HOLD_COST_MILLS` | `100`       | Default hold amount per run.                             |
+
+These are promoted to env vars only when operator tuning is concretely
+needed.
+
+---
+
+## 4. Authentication
+
+The agents service resolves principals from `eqk-…` bearer tokens using
+the same mechanism as `complete` (`lib/complete/spec/SPEC.md` §4.1).
+
+### 4.1 Bearer token resolution
+
+Read the `Authorization: Bearer <token>` header. If `token` equals
+`ELOQUENT_API_KEY`, the request is authed as master. Otherwise, hash the
+token (SHA-256 hex), look up in `account.api_keys`, check key gates
+(`revoked_at`, `expires_at`) and specialist gates (`disabled_at`, including
+the transitive owner kill switch), and attach `specialistId` to context.
+
+### 4.2 Authorization
+
+Ownership is resolved by joining `account.specialists` on `specialist_id`
+— a specialist with `owner_id IS NULL` is an owner; `owner_id IS NOT NULL`
+is an agent.
+
+- **Create** (`POST /api/agents`): requires owner. Agents cannot create
+  other agents.
+- **Read** (`GET /api/agents/:id`, `GET .../runs`): requires owner or the
+  definition's own `specialist_id`.
+- **Update / delete** (`PATCH`, `DELETE`): requires owner.
+- **Trigger** (`POST .../trigger`): requires owner.
+- **Admin** (`/api/admin/*`): requires master key.
+
+---
+
+## 5. Sandbox runtime
+
+Agent scripts execute inside a QuickJS JavaScript engine compiled to
+WebAssembly. The WASM boundary is the security perimeter: sandboxed code
+has zero implicit access to the host process, the filesystem, the network,
+or environment variables. Every capability is explicitly injected.
+
+### 5.1 Runtime environment
+
+The sandbox provides:
+
+| API               | Description                                                                                     |
+|-------------------|-------------------------------------------------------------------------------------------------|
+| `fetch(url, init)`| HTTP client. Routed through the host's `fetch` via a bridge (§5.2).                            |
+| `console.log/warn/error/info/debug` | Captured into the run's `console_log` array. Not routed to the host's stdout. |
+| `env`             | Read-only object populated from the definition's `env` column.                                  |
+| `setTimeout`      | Capped at 10 concurrent timers.                                                                 |
+| `JSON`            | Standard JSON parsing and serialization.                                                        |
+| `URL`, `URLSearchParams` | Standard URL manipulation.                                                               |
+| `TextEncoder`, `TextDecoder` | Standard encoding/decoding.                                                           |
+| `atob`, `btoa`    | Base64 encoding/decoding.                                                                       |
+| `crypto.randomUUID` | Random UUID generation.                                                                       |
+
+The sandbox does **not** provide: `require`, `import`, `process`, `Buffer`,
+`fs`, `path`, `child_process`, `net`, `eval` of dynamically fetched code,
+`XMLHttpRequest`, or `WebSocket`.
+
+### 5.2 Fetch bridge
+
+The `fetch` injected into the sandbox is not the host's `fetch`. It is a
+controlled bridge that:
+
+1. **SSRF protection.** Rejects requests to private/internal IP ranges
+   (RFC 1918, link-local, loopback) unless `NODE_ENV=development`.
+2. Enforces a per-request timeout of `min(10_000, remaining_execution_time)` ms.
+3. Adds a `User-Agent: EloquentAgent/<definition-id>` header (not
+   overridable by the script).
+4. Executes the request via the host's native `fetch`.
+5. Returns `{ status, statusText, headers (plain object), body (string) }`.
+   Binary responses are base64-encoded.
+
+The fetch bridge does **not** forward cookies, inject platform credentials,
+or follow redirects beyond 20.
+
+### 5.3 Script contract
+
+A conformant agent script is a JavaScript source string. The runtime
+wraps it in an async IIFE and awaits the result:
+
+```js
+export default await (async () => {
+  // user script here
+})()
+```
+
+The return value is serialized to JSON and stored as `result_json`. If the
+script throws, the error is caught, its message and stack are stored, and
+the run transitions to `'failed'`. Scripts should be ES2023-compatible.
+
+### 5.4 Resource limits
+
+| Limit                 | Source                   | Enforcement                                                |
+|-----------------------|--------------------------|------------------------------------------------------------|
+| Wall-clock timeout    | `definition.timeout_ms`  | `AbortSignal.timeout()` on the sandbox evaluation          |
+| WASM memory           | `WASM_MEMORY_LIMIT` (64 MB) | Set at sandbox instantiation; WASM traps on overflow    |
+| Console log entries   | `MAX_CONSOLE_LOG_ENTRIES` (1000) | Excess entries dropped with a warning              |
+
+A run that exceeds its timeout or memory limit transitions to `'failed'`
+with a descriptive `error_message`. The WASM instance is disposed; the
+host process is not affected.
+
+---
+
+## 6. Scheduling and execution
+
+### 6.1 Scheduler loop
+
+A single in-process background loop runs every 15 seconds. On each tick:
+
+1. Query `agent_definitions` for rows where `enabled_at IS NOT NULL`,
+   `deleted_at IS NULL`, and `next_run_at <= now()`.
+2. For each due definition, attempt to acquire the in-process mutex for
+   that definition's `id`.
+3. If the mutex is already held, skip this tick for that definition.
+4. If acquired, execute the run (§6.2).
+
+The scheduler does not persist its own state. On restart, `next_run_at`
+ensures no definition runs ahead of schedule.
+
+### 6.2 Run lifecycle
+
+```
+  ┌──────────────┐
+  │  place hold  │ → skipped (if hold fails or account unreachable)
+  └──────┬───────┘
+         │ hold acquired
+         ▼
+  ┌──────────────┐
+  │   running    │
+  └──────┬───────┘
+         │
+    ┌────┴────┐
+    │         │
+  script    script
+  returns   throws/times out
+    │         │
+    ▼         ▼
+completed   failed
+    │         │
+    └────┬────┘
+         ▼
+  ┌──────────────┐
+  │ settle hold  │
+  └──────────────┘
+```
+
+For a single run:
+
+1. **Hold.** Call `account.place_hold` over HTTP (§1.2) with:
+   - `actorSpecialistId` = the definition's `specialist_id`
+   - `costMills` = the definition's `hold_cost_mills`
+   - `identifier` = `'agent-run-<run_id>'`
+   - `ttlSeconds` = `Math.ceil((timeout_ms + 30_000) / 1000)`
+
+   **If the hold fails** (insufficient balance, cap exceeded): insert an
+   `agent_runs` row with `status = 'skipped'` and `error_message`
+   describing the reason. Release the mutex. Do not execute the script.
+   **Do not disable the definition** — budget exhaustion is transient.
+
+   **If account is unreachable** (network error, 5xx): insert a
+   `'skipped'` run with `error_message = 'Account service unreachable'`.
+   Release the mutex. The scheduler retries on the next tick.
+
+2. **Insert run row.** Insert into `agent_runs` with `status = 'running'`
+   and `hold_id` from step 1.
+
+3. **Execute.** Instantiate a QuickJS sandbox with:
+   - `executionTimeout` = `timeout_ms`
+   - `memoryLimit` = `WASM_MEMORY_LIMIT`
+   - `allowFetch = true`, `fetchAdapter` = the controlled bridge (§5.2)
+   - `console` override appending to an in-memory log array
+   - `env` = the definition's `env` column
+
+   Evaluate the script. Await the result.
+
+4. **Terminal transition.** Update the run to `'completed'` (with
+   `result_json`) or `'failed'` (with `error_message`, `error_stack`).
+   Set `finished_at` and `duration_ms`. Write the captured `console_log`.
+
+5. **Settle.** Call `account.settle_hold` over HTTP with `holdId` and
+   `eventIdentifier = 'agent-run-<run_id>'`. Omit `finalCostMills` to
+   let account default to the full hold amount. If the settle fails
+   (account unreachable), log the failure — the hold's TTL causes
+   natural expiry.
+
+6. **Advance schedule.** Recompute `next_run_at` and set `last_run_at`.
+
+7. **Release mutex.**
+
+### 6.3 At-most-once guarantee
+
+Enforced at two levels:
+
+- **In-process mutex** (primary): a per-definition lock held for the
+  duration of the run. The scheduler skips definitions whose lock is held.
+- **Database guard** (crash recovery): on process boot, the service
+  queries `agent_runs WHERE status = 'running'`, transitions them to
+  `'failed'` with `error_message = 'Process restart during execution'`,
+  and releases their holds via `account.release_hold`.
+
+Multi-instance deployment is NOT supported in v1. If needed later,
+`SELECT ... FOR UPDATE SKIP LOCKED` on the definition row would replace
+the in-process mutex.
+
+### 6.4 Manual trigger
+
+`POST /api/agents/:id/trigger` enqueues a run with `trigger = 'manual'`.
+Same lifecycle as §6.2 but does not advance `next_run_at`. The
+at-most-once mutex applies: if any run is in flight, returns `409`.
+
+---
+
+## 7. HTTP surface
+
+All routes are under `/api`. Responses are JSON. Errors are
+`{"error": "<message>"}`.
+
+| Code  | Meaning                                                                       |
+|-------|-------------------------------------------------------------------------------|
+| `200` | Success.                                                                      |
+| `201` | Created.                                                                      |
+| `204` | Success, no body.                                                             |
+| `400` | Validation failure.                                                           |
+| `401` | Auth failure.                                                                 |
+| `403` | Not permitted.                                                                |
+| `404` | Not found (or not permitted to see).                                          |
+| `409` | Precondition failed (e.g. agent already running).                             |
+| `422` | Semantically rejected (e.g. invalid cron expression).                         |
+
+### 7.1 `GET /health`
+
+Unauthenticated. Returns `{ status, service, db, timestamp }`.
+
+### 7.2 `POST /api/agents` — create
+
+Auth: owner. Body:
+
+```json
+{
+  "name": "Daily metrics sync",
+  "description": "Pulls metrics from the warehouse and posts a summary",
+  "script": "const res = await fetch('https://api.example.com/metrics');\nreturn await res.json();",
+  "cron_expression": "0 9 * * *",
+  "timezone": "America/New_York",
+  "timeout_ms": 15000,
+  "hold_cost_mills": 50,
+  "env": { "OPENROUTER_KEY": "sk-or-..." },
+  "enabled": true
+}
+```
+
+Required: `name`, `script`, `cron_expression`. All others optional with
+defaults.
+
+Behavior:
+
+1. Validate `cron_expression` (five-field). Reject `422` on parse failure.
+2. Validate `timezone` (IANA). Reject `422` on unknown.
+3. Clamp `timeout_ms` to `[1000, MAX_TIMEOUT_MS]`.
+4. Call `account.create_agent` over HTTP with
+   `{ owner_id: <caller>, label: <name> }`.
+5. Insert the definition with the returned `specialist_id`.
+6. If `enabled`, set `enabled_at = <now>` and compute `next_run_at`.
+7. Return `201`.
+
+### 7.3 `GET /api/agents` — list
+
+Auth: owner. Returns definitions whose `specialist_id` maps to an
+`account.specialists` row owned by the caller. Only `deleted_at IS NULL`.
+
+Query: `enabled` (bool), `limit` (default 50, max 100), `before` (cursor).
+
+### 7.4 `GET /api/agents/:id` — detail
+
+Auth: owner or agent's own specialist. Returns the full definition
+including `env` (values masked unless caller is owner) and a computed
+`status` (`"enabled"`, `"running"`, `"disabled"`) plus the most recent
+`last_run` summary.
+
+### 7.5 `PATCH /api/agents/:id` — update
+
+Auth: owner. Body: any subset of mutable fields (`name`, `description`,
+`script`, `cron_expression`, `timezone`, `timeout_ms`, `hold_cost_mills`,
+`env`, `enabled`). Same validation as §7.2.
+
+`enabled: true` sets `enabled_at = <now>` and computes `next_run_at`.
+`enabled: false` clears `enabled_at`. If `cron_expression` or `timezone`
+changes on an enabled definition, `next_run_at` is recomputed.
+
+Returns `200` with the updated definition.
+
+### 7.6 `DELETE /api/agents/:id` — soft-delete
+
+Auth: owner. If a run is in flight, returns `409`.
+
+1. Set `deleted_at = <now>` and `enabled_at = NULL`.
+2. Call `account.disable_specialist` over HTTP for the agent's
+   `specialist_id`.
+3. Return `204`.
+
+### 7.7 `POST /api/agents/:id/trigger` — manual run
+
+Auth: owner. If a run is in flight, returns `409`.
+
+Response: `202` with `{ run_id, status: "running" }`.
+
+### 7.8 `GET /api/agents/:id/runs` — run history
+
+Auth: owner or agent's specialist.
+
+Query: `status` (optional), `limit` (default 25, max 100), `before`
+(cursor on `started_at`).
+
+### 7.9 `GET /api/agents/:id/runs/:runId` — run detail
+
+Auth: owner or agent's specialist. Returns the full run including
+`console_log`, `result_json`, `error_message`, `error_stack`.
+
+---
+
+## 8. Backend tool catalog
+
+One tool per API route, same auth and semantics. The catalog is derived
+from §7 — it is not independently specified. Tools are auto-registered
+with `lib/surfaces` via the backend's handler map:
+
+`list_agents`, `get_agent`, `create_agent`, `update_agent`,
+`delete_agent`, `trigger_agent`, `list_runs`, `get_run`.
+
+---
+
+## 9. Surfaces (delegated to `eloquentsurfaces`)
+
+Mirror of `lib/account/spec/SPEC.md` §10. The service registers
+`builtinSurfaces` from `eloquentsurfaces`, supplies a `ServiceProfile`
+(§10) and two prebuilt distributions (`web/agent`, `web/human`).
+
+| Face  | Path                | How it's mounted                                     |
+|-------|---------------------|------------------------------------------------------|
+| agent | `GET /`             | `eloquentsurfaces` distribution mechanism            |
+| API   | `GET /api/*`        | Hono route handlers (§7)                             |
+| human | `GET /app`, `/app/*`| `@hono/node-server/serve-static`                     |
+
+Web auth gate is identical to `lib/account/spec/SPEC.md` §13.5: OAuth for
+browsers, Bearer bypass for automation. Discovery endpoints and static
+assets are public.
+
+---
+
+## 10. ServiceProfile
+
+```ts
+const agentsServiceProfile: ServiceProfile = {
+  coreClaim: "Scheduled JavaScript agents with sandboxed execution",
+  tagline: "Cron-triggered scripts that call APIs on your behalf, metered against your credit balance.",
+  summary:
+    "Define small JavaScript programs that run on a schedule. Each agent " +
+    "executes in a QuickJS-in-WASM sandbox with controlled fetch access, " +
+    "at-most-once execution guarantees, and automatic budget metering " +
+    "against the owner's Eloquent account balance.",
+  useWhen: [
+    "You need a recurring task that calls an HTTP API on a schedule.",
+    "You want lightweight automation without provisioning infrastructure.",
+    "You need execution logs and budget tracking for scheduled scripts.",
+  ],
+  doNotUseWhen: [
+    "You need sub-minute scheduling (use a webhook consumer instead).",
+    "You need filesystem, native modules, or a full Node.js environment.",
+    "You need multi-step workflows with conditional branching.",
+    "You need real-time event-driven execution.",
+  ],
+  inputs: [
+    "JavaScript source code (ES2023).",
+    "A cron expression (five-field, with timezone).",
+    "Optional: environment variables, timeout, hold cost.",
+  ],
+  outputs: [
+    "Per-run result (JSON), console logs, timing.",
+    "Run history with filtering and pagination.",
+  ],
+  decisionRule:
+    "Choose this service when you need a scheduled script that makes HTTP " +
+    "calls and you want execution, logging, and billing handled for you.",
+  endpoint: "POST /api/agents",
+};
+```
+
+---
+
+## 11. Web surfaces
+
+Two browser-reachable interfaces, split by path. Design authority lives
+in `./web-agent.md` and `./web-human.md` respectively. Both follow the
+conventions from `lib/account/spec/web-agent.md` and
+`lib/account/spec/web-human.md` (no build step, no framework, semantic
+HTML, accessible, plain ESM + inline CSS).
+
+- **Agent console** at `GET /`: agent list, agent detail, run detail with
+  console output. Spec: `./web-agent.md`.
+- **Human dashboard** at `GET /app/`: same data, human design system,
+  Strategy 2 hybrid steering. Spec: `./web-human.md`.
+
+---
+
+## 12. Implementation status
+
+This spec is the target. No implementation exists yet. Build sequence:
+
+1. Database schema (`agent_definitions`, `agent_runs`).
+2. ServiceModule (`lib/agents/src/service.ts`).
+3. API routes (CRUD, run history, trigger).
+4. Sandbox runtime (QuickJS-in-WASM, fetch bridge).
+5. Scheduler (cron evaluator, at-most-once loop).
+6. Account integration (hold/settle, specialist provisioning).
+7. Web surfaces (agent console, human dashboard).
+8. Docker/Caddy (`ELOQUENT_SERVICE=agents`, `agents.eloquentanalytics.com`).
+
+---
+
+## 13. References
+
+- `lib/account/spec/SPEC.md` — identity, API keys, billing, holds,
+  specialist hierarchy.
+- `lib/complete/spec/SPEC.md` — bearer-resolution pattern, three-face
+  mount pattern.
+- `lib/surfaces/spec/SPEC.md` — surface registration, `ServiceProfile`,
+  distribution mechanism.
+- `dev/SERVICE_ACTIVATION.md` — `ServiceModule` contract, three-face
+  routing.
+- `dev/MONOREPO_SPEC.md` — monorepo architecture, database scoping.
+- `dev/DESIGNING_WEB_PAGES_FOR_AGENTS.md` — agent-facing web design.
+- `dev/DESIGNING_WEB_PAGES_FOR_HUMANS.md` — human-facing web design.
+- `db/bootstrap.sql` — schema provisioning, role grants.
+- `@sebastianwessel/quickjs` — QuickJS-in-WASM runtime.
