@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { registerSurface } from "./registry.js";
+import { log } from "../lib/logger.js";
 
 registerSurface({
   metadata: {
@@ -38,11 +39,10 @@ registerSurface({
         // 4. Verify key ID matches registered bot
 
         // For now, we just log that we detected a signature attempt
-        console.debug("[BotAuth] Detected signed bot request", {
-          keyId: botKeyId,
-          timestamp,
-          path: c.req.path,
-        });
+        log.debug(
+          { key_id: botKeyId, timestamp, path: c.req.path },
+          "bot_auth_signed_request_detected",
+        );
 
         // In a real implementation, after successful verification:
         // isVerifiedBot = true;
@@ -55,7 +55,7 @@ registerSurface({
         // 1. Reverse DNS lookup of IP
         // 2. Forward DNS lookup to verify
         // 3. Token validation
-        console.debug("[BotAuth] Detected Google Verified Bot token");
+        log.debug({ path: c.req.path }, "bot_auth_google_verified_bot_token_detected");
       }
 
       await next();

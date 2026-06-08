@@ -5,6 +5,7 @@ import { parseParsedPollQuestionOptionsWithLimits } from "../lib/poll-validation
 import { executePoll } from "../lib/poll-service.js";
 import { quickPollSummaryLine, tryQOnlyOptions } from "../lib/quick-poll-helpers.js";
 import { selectWithCriteria } from "../lib/model-selector.js";
+import { log } from "../lib/logger.js";
 import { db, users } from "../db.js";
 import { eq } from "drizzle-orm";
 
@@ -199,7 +200,7 @@ export async function handleFreePoll(c: Context): Promise<Response> {
         };
       });
     } catch (err) {
-      console.error("Failed to select free poll models, using theme defaults:", err);
+      log.error({ err }, "free_poll_model_selection_failed_using_defaults");
       proposerOverride = themeObj.proposers;
     }
 
@@ -226,7 +227,7 @@ export async function handleFreePoll(c: Context): Promise<Response> {
       result_url: `/api/results/${result.pollId}`,
     });
   } catch (err) {
-    console.error("Free poll execution failed:", err);
+    log.error({ err }, "free_poll_execution_failed");
     return c.json({ error: "Poll execution failed" }, 500);
   }
 }

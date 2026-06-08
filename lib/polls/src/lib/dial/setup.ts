@@ -2,6 +2,7 @@ import { setStore } from "dialai";
 import { createPostgresStore } from "dialai/store-postgres";
 import { runMigrations } from "dialai/migrations";
 import { config } from "../../config.js";
+import { log } from "../logger.js";
 
 let initialized = false;
 
@@ -16,5 +17,5 @@ export async function initDialai(): Promise<void> {
   setStore(store);
 
   initialized = true;
-  console.log("dialai store initialized");
+  log.info("dialai_store_initialized");
 }

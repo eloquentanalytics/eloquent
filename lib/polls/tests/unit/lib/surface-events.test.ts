@@ -6,6 +6,7 @@ import {
   emitSurfaceEvent,
 } from "../../../src/lib/surface-events.js";
 import type { SurfaceActivationEvent } from "../../../src/lib/surface-events.js";
+import { log } from "../../../src/lib/logger.js";
 
 describe("classifyUserAgent", () => {
   it("classifies ClaudeBot as bot", () => {
@@ -107,8 +108,8 @@ describe("emitSurfaceEvent", () => {
     vi.restoreAllMocks();
   });
 
-  it("logs parseable JSON with event: surface_activation", () => {
-    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+  it("emits structured surface_activation log line via pino", () => {
+    const spy = vi.spyOn(log, "info").mockImplementation(() => log as never);
     const event: SurfaceActivationEvent = {
       timestamp: "2026-04-10T00:00:00.000Z",
       event: "surface_activation",
@@ -129,9 +130,10 @@ describe("emitSurfaceEvent", () => {
     emitSurfaceEvent(event);
 
     expect(spy).toHaveBeenCalledOnce();
-    const logged = JSON.parse(spy.mock.calls[0][0] as string);
-    expect(logged.event).toBe("surface_activation");
-    expect(logged.surface_id).toBe("llms_txt_and_markdown_docs_surface");
-    expect(logged.status).toBe(200);
+    const [payload, msg] = spy.mock.calls[0] as [Record<string, unknown>, string];
+    expect(msg).toBe("surface_activation");
+    expect(payload.event).toBe("surface_activation");
+    expect(payload.surface_id).toBe("llms_txt_and_markdown_docs_surface");
+    expect(payload.status).toBe(200);
   });
 });

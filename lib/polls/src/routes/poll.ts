@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { nanoid } from "nanoid";
 import { optionalAuth, requireAuth } from "../middleware/auth.js";
 import { pollRateLimit } from "../middleware/rate-limit.js";
+import { log } from "../lib/logger.js";
 import { executePoll, InsufficientBalanceError } from "../lib/poll-service.js";
 import { parsePollInput, parseParsedPollQuestionOptions } from "../lib/poll-validation.js";
 import { quickPollSummaryLine, tryQOnlyOptions } from "../lib/quick-poll-helpers.js";
@@ -18,11 +19,15 @@ import {
 } from "../lib/continue-poll-service.js";
 
 const poll = new Hono();
+const routeLog = log.child({ route: "poll" });
 
 poll.post("/api/poll", optionalAuth, async (c, next) => {
   // Unauthenticated? Delegate to the free handler (has its own rate limiting)
   const userId = c.get("userId");
-  console.log("[poll-route] POST /api/poll userId:", userId ? userId.slice(0, 8) + "..." : "none");
+  routeLog.info(
+    { specialist_id_prefix: userId ? userId.slice(0, 8) : null, authenticated: !!userId },
+    "poll_request_received",
+  );
   if (!userId) {
     return handleFreePoll(c);
   }
@@ -156,7 +161,7 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
 
   // ── Async mode: create placeholder, fire in background, return 202 ──
   if (body.async) {
-    console.log("[poll-route] async mode, creating placeholder");
+    routeLog.info({ specialist_id: userId }, "poll_async_placeholder_creating");
     const hex = nanoid(6);
     const today = new Date().toISOString().slice(0, 10);
     const resultId = `EP-${today}-${hex}`;
@@ -216,14 +221,14 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
       resultId,
       requestId: c.get("requestId"),
     }).catch(async (err) => {
-      console.error("Async poll failed:", err);
+      routeLog.error({ err, poll_id: resultId, specialist_id: userId }, "poll_async_failed");
       try {
         await db
           .update(epResults)
           .set({ status: "failed" })
           .where(eq(epResults.resultId, resultId));
       } catch (dbErr) {
-        console.error("Failed to mark poll as failed:", dbErr);
+        routeLog.error({ err: dbErr, poll_id: resultId }, "poll_mark_failed_db_error");
       }
     });
 
@@ -270,7 +275,7 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
     if (err instanceof InsufficientBalanceError) {
       return c.json({ error: err.message }, 402);
     }
-    console.error("Poll error:", err);
+    routeLog.error({ err, specialist_id: userId }, "poll_execution_error");
     return c.json({ error: "Poll execution failed" }, 500);
   }
 });
@@ -326,7 +331,7 @@ poll.post("/api/poll/:resultId/continue", requireAuth, pollRateLimit, async (c) 
     if (err instanceof InsufficientBalanceError) {
       return c.json({ error: err.message }, 402);
     }
-    console.error("Continue poll error:", err);
+    routeLog.error({ err, poll_id: resultId, specialist_id: userId }, "poll_continue_error");
     return c.json({ error: "Poll continuation failed" }, 500);
   }
 });

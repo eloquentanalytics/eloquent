@@ -4,6 +4,7 @@ import { db, epResults, users } from "../db.js";
 import { eq, isNull, and, gt, sql } from "drizzle-orm";
 import { cleanExpiredNonces } from "../lib/siwe.js";
 import { sealSession, setSessionCookie } from "../lib/auth.js";
+import { log } from "../lib/logger.js";
 import {
   accountProvisionSpecialist,
   accountEnsureStripeCustomer,
@@ -13,6 +14,7 @@ import {
 import { getSpecialistById } from "../lib/account-reads.js";
 
 const internal = new Hono();
+const internalLog = log.child({ route: "internal" });
 
 internal.post("/api/internal/reconcile-meter-events", async (c) => {
   // Verify cron secret
@@ -50,7 +52,10 @@ internal.post("/api/internal/reconcile-meter-events", async (c) => {
     const specialist = await getSpecialistById(result.userId);
 
     if (!specialist?.stripeCustomerId) {
-      console.error(`No Stripe customer for user ${result.userId}, skipping result ${result.resultId}`);
+      internalLog.error(
+        { specialist_id: result.userId, poll_id: result.resultId },
+        "meter_event_reconcile_missing_stripe_customer",
+      );
       failed++;
       continue;
     }
@@ -66,7 +71,10 @@ internal.post("/api/internal/reconcile-meter-events", async (c) => {
         .where(eq(epResults.id, result.id));
       reconciled++;
     } catch (err) {
-      console.error(`Failed to reconcile meter event for ${result.resultId}:`, err);
+      internalLog.error(
+        { err, poll_id: result.resultId, specialist_id: result.userId },
+        "meter_event_reconcile_failed",
+      );
       failed++;
     }
   }

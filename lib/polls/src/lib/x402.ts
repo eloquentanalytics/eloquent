@@ -3,6 +3,7 @@ import { decodePaymentSignatureHeader } from "@x402/core/http";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import type { PaymentRequirements, PaymentPayload } from "@x402/core/types";
 import { createCdpJwt } from "./cdp-auth.js";
+import { log } from "./logger.js";
 
 // USDC contract addresses by network (CAIP-2 format)
 const USDC_ADDRESSES: Record<string, string> = {
@@ -114,7 +115,7 @@ export async function verifyPayment(
       txHash: result.transaction,
     };
   } catch (err) {
-    console.error("x402 facilitator settle failed:", err);
+    log.error({ err }, "x402_facilitator_settle_failed");
     return null;
   }
 }

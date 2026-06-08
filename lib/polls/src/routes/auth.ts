@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { nanoid } from "nanoid";
 import { jwtVerify, createRemoteJWKSet } from "jose";
 import { config, resolveOrigin } from "../config.js";
+import { log } from "../lib/logger.js";
 import {
   accountUpsertSpecialist,
   accountEnsureStripeCustomer,
@@ -21,6 +22,7 @@ import {
 import type { SessionData } from "../lib/auth.js";
 
 const auth = new Hono();
+const authLog = log.child({ route: "auth" });
 
 /** Validate that a returnTo value is a safe relative path (no open redirect). */
 function isRelativePath(path: string): boolean {
@@ -92,7 +94,7 @@ auth.get("/api/auth/callback", async (c) => {
 
   if (!tokenRes.ok) {
     const text = await tokenRes.text();
-    console.error("Token exchange failed:", text);
+    authLog.error({ status: tokenRes.status, body_len: text.length }, "auth0_token_exchange_failed");
     return c.json({ error: "Authentication failed" }, 401);
   }
 
@@ -107,7 +109,7 @@ auth.get("/api/auth/callback", async (c) => {
     });
     payload = verified as unknown as typeof payload;
   } catch (err) {
-    console.error("ID token verification failed:", err);
+    authLog.error({ err }, "auth0_id_token_verification_failed");
     return c.json({ error: "Invalid ID token" }, 401);
   }
 
@@ -123,7 +125,7 @@ auth.get("/api/auth/callback", async (c) => {
       const { stripe_customer_id } = await accountEnsureStripeCustomer(userId, payload.email, reqCtx);
       await accountCreateCreditGrant(stripe_customer_id, 100, `welcome-${userId}`, "promotional", reqCtx);
     } catch (err) {
-      console.error("Failed to grant welcome credits for new user:", userId, err);
+      authLog.error({ err, specialist_id: userId }, "welcome_credits_grant_failed");
     }
   }
 

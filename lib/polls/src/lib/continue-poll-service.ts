@@ -5,6 +5,7 @@ import { tallyVotes } from "./dial/tally.js";
 import { config } from "../config.js";
 import { ensureStripeCustomer, getEffectiveBalance, sendMeterEvent } from "./stripe.js";
 import { acquireUserLock, releaseUserLock, InsufficientBalanceError } from "./poll-service.js";
+import { log } from "./logger.js";
 import type { PresetProposer } from "./dial/presets.js";
 import { selectModelsForPoll, selectModelsForPreset } from "./model-selector.js";
 import type { VoteResult } from "./dial/evaluate.js";
@@ -234,7 +235,10 @@ export async function continuePoll(input: ContinuePollInput): Promise<ContinuePo
       try {
         await sendMeterEvent(stripeCustomerId, costMills, meterIdentifier);
       } catch (err) {
-        console.error("Failed to send continuation meter event (will be retried by cron):", err);
+        log.error(
+          { err, poll_id: resultId, meter_identifier: meterIdentifier },
+          "continuation_meter_event_failed",
+        );
       }
     }
 

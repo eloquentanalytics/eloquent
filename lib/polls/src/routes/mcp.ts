@@ -7,8 +7,10 @@ import { eq } from "drizzle-orm";
 import { lookupApiKeyFromAccount, getSpecialistById } from "../lib/account-reads.js";
 import { accountGetBalance } from "../lib/account-client.js";
 import { executePoll, InsufficientBalanceError } from "../lib/poll-service.js";
+import { log } from "../lib/logger.js";
 
 const mcp = new Hono();
+const mcpLog = log.child({ route: "mcp" });
 
 function createMcpServer(): McpServer {
   const server = new McpServer({
@@ -91,7 +93,7 @@ function createMcpServer(): McpServer {
       if (err instanceof InsufficientBalanceError) {
         return { content: [{ type: "text" as const, text: err.message }], isError: true };
       }
-      console.error("MCP poll error:", err);
+      mcpLog.error({ err, specialist_id: userId }, "mcp_poll_error");
       return {
         content: [{ type: "text" as const, text: "Poll execution failed" }],
         isError: true,

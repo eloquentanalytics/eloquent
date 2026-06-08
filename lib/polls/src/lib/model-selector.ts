@@ -5,6 +5,7 @@ import {
   type ModelInfo,
 } from "./model-registry.js";
 import { submitAndAwaitChatCompletion } from "./eloquent-queue-client.js";
+import { log } from "./logger.js";
 
 /**
  * Model selection criteria returned by the LLM selector.
@@ -307,8 +308,9 @@ Return model selection criteria for this poll. Consider:
     // Parse tool call
     const toolCall = response.choices[0]?.message?.tool_calls?.[0];
     if (!toolCall || toolCall.function.name !== "select_models") {
-      console.warn(
-        "[ModelSelector] LLM did not return select_models tool call, using default criteria"
+      log.warn(
+        { tool_call_name: toolCall?.function?.name ?? null },
+        "model_selector_missing_tool_call_falling_back",
       );
       return await selectWithCriteria(DEFAULT_BALANCED_CRITERIA);
     }
@@ -318,8 +320,7 @@ Return model selection criteria for this poll. Consider:
     // Apply criteria and return model IDs
     return await selectWithCriteria(criteria);
   } catch (error) {
-    console.error("[ModelSelector] Failed to select models with LLM:", error);
-    console.warn("[ModelSelector] Falling back to default balanced preset");
+    log.error({ err: error }, "model_selector_llm_failed_falling_back");
     return await selectWithCriteria(DEFAULT_BALANCED_CRITERIA);
   }
 }

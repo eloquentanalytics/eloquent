@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { config } from "../config.js";
+import { log } from "./logger.js";
 
 /**
  * Queue client for async LLM inference via the complete service.
@@ -246,8 +247,14 @@ export async function awaitJobCompletion(
 
       // Log attempts for debugging (optional)
       if (process.env.NODE_ENV !== "production") {
-        console.log(
-          `[Queue] Job ${jobId}: ${statusBody.status} (attempt ${statusBody.attempts}/${statusBody.max_attempts})`
+        log.debug(
+          {
+            job_id: jobId,
+            status: statusBody.status,
+            attempts: statusBody.attempts,
+            max_attempts: statusBody.max_attempts,
+          },
+          "queue_job_poll_status",
         );
       }
 

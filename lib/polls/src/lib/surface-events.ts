@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { MiddlewareHandler } from "hono";
 import type { SurfaceMetadata } from "../surfaces/registry.js";
 import { getClientIp } from "../middleware/rate-limit.js";
+import { log } from "./logger.js";
 
 export type ClientType = "bot" | "agent" | "browser" | "unknown";
 
@@ -101,7 +102,7 @@ export function computeVisitorFingerprint(ip: string, ua: string): string {
 }
 
 export function emitSurfaceEvent(event: SurfaceActivationEvent): void {
-  console.log(JSON.stringify(event));
+  log.info({ ...event }, "surface_activation");
 }
 
 export function createSurfaceActivationMiddleware(meta: SurfaceMetadata): MiddlewareHandler {

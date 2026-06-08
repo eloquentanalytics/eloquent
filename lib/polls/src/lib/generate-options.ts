@@ -1,6 +1,7 @@
 import { submitAndAwaitChatCompletion } from "./eloquent-queue-client.js";
 import type { ChatCompletionRequest, ChatCompletionResponse } from "./eloquent-queue-client.js";
 import { config } from "../config.js";
+import { log } from "./logger.js";
 
 /**
  * Model used for option generation — fast and cheap.
@@ -105,9 +106,9 @@ interface DiagnosticLog {
 
 function emitDiagnostic(d: DiagnosticLog): void {
   if (d.status === "ERROR") {
-    console.error(JSON.stringify(d));
+    log.error({ ...d }, "generate_options_diagnostic");
   } else {
-    console.log(JSON.stringify(d));
+    log.info({ ...d }, "generate_options_diagnostic");
   }
 }
 
@@ -262,7 +263,10 @@ export async function generateOptionsForQuestion(question: string): Promise<Gene
     } catch (err) {
       lastErr = err as Error;
       if (attempt <= MAX_RETRIES) {
-        console.warn(`[generate-options] attempt ${attempt}/${MAX_RETRIES + 1} failed, retrying…`);
+        log.warn(
+          { attempt, max_attempts: MAX_RETRIES + 1, err },
+          "generate_options_attempt_failed_retrying",
+        );
       }
     }
   }
