@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eloquent Tail</title>
+<meta name="description" content="Real-time log viewer for the Eloquent platform.">
+<link rel="stylesheet" href="/app/styles.css">
+</head>
+<body>
+<!-- Notice for automated clients: This is the human-facing log dashboard. Sensitive actions require human confirmation. Use the approved agent interface at /. -->
+
+<div class="topbar">
+  <span class="conn-dot" id="conn-dot" title="Connection status"></span>
+  <h1 class="topbar-title">
+    <span class="title-full">Eloquent Tail</span>
+    <span class="title-short">Tail</span>
+  </h1>
+  <nav class="topbar-nav" aria-label="Primary">
+    <button type="button" class="tab active" data-tab="logs">Logs</button>
+    <button type="button" class="tab" data-tab="whitelist">Whitelist</button>
+    <button type="button" class="tab" data-tab="connections">Connections</button>
+  </nav>
+  <div class="spacer"></div>
+  <button type="button" class="filter-toggle" id="filter-toggle" aria-label="Toggle filters" hidden>
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M3 5h14M5 10h10M7 15h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+  </button>
+</div>
+
+<div class="filter-drawer" id="filter-drawer" hidden>
+  <div class="drawer-handle" id="drawer-handle"></div>
+  <div class="drawer-body">
+    <fieldset class="svc-filters">
+      <legend>Services</legend>
+      <label class="svc-chip" data-svc="account" style="--svc-color:#3b82f6"><input type="checkbox" checked> <span class="svc-full">account</span><span class="svc-abbr">acc</span></label>
+      <label class="svc-chip" data-svc="complete" style="--svc-color:#10b981"><input type="checkbox" checked> <span class="svc-full">complete</span><span class="svc-abbr">cmp</span></label>
+      <label class="svc-chip" data-svc="polls" style="--svc-color:#f59e0b"><input type="checkbox" checked> <span class="svc-full">polls</span><span class="svc-abbr">pol</span></label>
+      <label class="svc-chip" data-svc="surfaces" style="--svc-color:#8b5cf6"><input type="checkbox" checked> <span class="svc-full">surfaces</span><span class="svc-abbr">srf</span></label>
+      <label class="svc-chip" data-svc="agents" style="--svc-color:#ef4444"><input type="checkbox" checked> <span class="svc-full">agents</span><span class="svc-abbr">agt</span></label>
+      <label class="svc-chip" data-svc="caddy" style="--svc-color:#06b6d4"><input type="checkbox" checked> <span class="svc-full">caddy</span><span class="svc-abbr">cdy</span></label>
+      <label class="svc-chip" data-svc="redis" style="--svc-color:#ec4899"><input type="checkbox" checked> <span class="svc-full">redis</span><span class="svc-abbr">rds</span></label>
+    </fieldset>
+    <fieldset class="level-filters">
+      <legend>Min level</legend>
+      <div class="level-pills" role="radiogroup" aria-label="Minimum severity level">
+        <button type="button" class="lvl-pill" data-level="trace">trace</button>
+        <button type="button" class="lvl-pill" data-level="debug">debug</button>
+        <button type="button" class="lvl-pill active" data-level="info">info</button>
+        <button type="button" class="lvl-pill" data-level="warn">warn</button>
+        <button type="button" class="lvl-pill" data-level="error">error</button>
+        <button type="button" class="lvl-pill" data-level="fatal">fatal</button>
+      </div>
+    </fieldset>
+    <label class="pattern-label">
+      Pattern
+      <input type="text" id="pattern-input" placeholder="substring match..." aria-label="Filter by pattern">
+    </label>
+    <div class="field-filters" id="field-filters">
+      <label class="pattern-label">
+        Field filter
+        <div class="field-add-row">
+          <input type="text" id="field-key" placeholder="key" aria-label="Field key">
+          <span>=</span>
+          <input type="text" id="field-value" placeholder="value" aria-label="Field value">
+          <button type="button" id="field-add" aria-label="Add field filter">+</button>
+        </div>
+      </label>
+      <div id="field-tags"></div>
+    </div>
+  </div>
+</div>
+
+<div class="log-container" id="tab-logs">
+  <aside class="sidebar" id="sidebar">
+    <!-- Desktop filter controls are cloned here by JS -->
+  </aside>
+  <main class="log-main">
+    <div class="status-bar" id="status-bar">
+      <span id="status-transport">--</span>
+      <span id="status-duration">--</span>
+      <span id="status-lines">0 lines</span>
+      <span id="status-filters" class="status-filters"></span>
+      <button type="button" id="reconnect-btn" class="reconnect-btn" hidden>Reconnect</button>
+      <span id="wake-indicator" class="wake-indicator" hidden title="Screen wake lock active">awake</span>
+    </div>
+    <div class="log-scroll" id="log-scroll" role="log" aria-live="polite" aria-relevant="additions">
+      <div id="log-entries"></div>
+    </div>
+    <button type="button" id="jump-bottom" class="jump-bottom" hidden aria-label="Jump to latest logs">Jump to bottom</button>
+  </main>
+</div>
+
+<div class="tab-panel" id="tab-whitelist" hidden>
+  <section class="card">
+    <h2>Whitelist Entries</h2>
+    <p class="desc">Manage bearer tokens and IP addresses authorized to tail logs.</p>
+    <form id="wl-add-form" class="wl-form">
+      <label>Label <input name="label" required placeholder="Monitoring agent"></label>
+      <label>Token <input name="token" required placeholder="tail_abc123..."></label>
+      <label>Services <input name="services" placeholder='* or complete,polls'></label>
+      <label>Level
+        <select name="level">
+          <option value="debug">debug</option>
+          <option value="info" selected>info</option>
+          <option value="warn">warn</option>
+          <option value="error">error</option>
+        </select>
+      </label>
+      <label>Expires <input name="expires_at" type="datetime-local"></label>
+      <button type="submit">Add entry</button>
+    </form>
+    <output id="wl-output" aria-live="polite"><p class="muted">Loading...</p></output>
+  </section>
+</div>
+
+<div class="tab-panel" id="tab-connections" hidden>
+  <section class="card">
+    <h2>Active Connections</h2>
+    <p class="desc">Currently connected streaming clients.</p>
+    <output id="conn-output" aria-live="polite"><p class="muted">Loading...</p></output>
+  </section>
+</div>
+
+<footer>
+  <p>For programmatic access, use the <a href="/">agent console</a>.</p>
+</footer>
+
+<script type="module" src="/app/app.js"></script>
+</body>
+</html>

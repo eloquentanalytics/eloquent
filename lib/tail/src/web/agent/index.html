@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eloquent Tail — Agent Console</title>
+<meta name="description" content="Agent-operable console for streaming platform logs in real time.">
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem; line-height: 1.5; color: #111; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid #ccc; padding-bottom: .25rem; }
+  p.tagline { font-weight: 600; margin: 0 0 1rem; }
+  nav ul { display: flex; gap: 1rem; list-style: none; padding: 0; margin: 0 0 1rem; flex-wrap: wrap; }
+  nav a { color: #0366d6; font-size: .85rem; }
+  form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .5rem 0; }
+  label { display: flex; flex-direction: column; font-size: .8rem; gap: .2rem; }
+  input, select, button { font: inherit; padding: .4rem .5rem; border: 1px solid #888; border-radius: 4px; }
+  button { background: #0366d6; color: #fff; border-color: #0366d6; cursor: pointer; }
+  button:hover { background: #024ea2; }
+  button.danger { background: #b32020; border-color: #b32020; }
+  button.danger:hover { background: #8a1717; }
+  pre { background: #f4f4f4; padding: .75rem; border-radius: 6px; overflow-x: auto; font-size: .75rem; max-height: 400px; }
+  output { display: block; }
+  table { width: 100%; border-collapse: collapse; font-size: .75rem; margin: .5rem 0; }
+  th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #ddd; }
+  th { background: #f4f4f4; font-weight: 600; white-space: nowrap; }
+  td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+  .muted { color: #666; font-size: .85rem; }
+  a { color: #0366d6; }
+  .status { font-size: .8rem; padding: .15rem .4rem; border-radius: 3px; }
+  .status-ok { background: #e6f9ee; color: #1a7a3a; }
+  .status-err { background: #fde8e8; color: #b32020; }
+  #stream-output { background: #111; color: #0f0; padding: .75rem; border-radius: 6px; font-size: .7rem; max-height: 500px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; min-height: 80px; }
+</style>
+</head>
+<body>
+<main>
+  <header aria-label="Primary message">
+    <h1>Eloquent Tail — Agent Console</h1>
+    <p class="tagline">Stream platform logs in real time. All controls map to the streaming API endpoint.</p>
+    <p class="muted"><a href="/app/">Switch to human-readable view</a></p>
+  </header>
+
+  <nav aria-label="Page sections">
+    <ul>
+      <li><a href="#auth">Auth</a></li>
+      <li><a href="#stream">Stream</a></li>
+      <li><a href="#connections">Connections</a></li>
+      <li><a href="#whitelist">Whitelist</a></li>
+      <li><a href="#capabilities">Capabilities</a></li>
+      <li><a href="#discovery">Discovery</a></li>
+    </ul>
+  </nav>
+
+  <section id="auth" aria-label="Authentication">
+    <h2>Authentication</h2>
+    <p class="muted">Bearer token or IP whitelist. Enter an API key for programmatic access.</p>
+    <div id="auth-status"></div>
+    <form id="apikey-form" hidden>
+      <label>API key
+        <input name="apikey" type="password" placeholder="eqk-..." aria-label="API key" required>
+      </label>
+      <button type="submit">Connect</button>
+    </form>
+  </section>
+
+  <section id="stream" aria-label="Start tail">
+    <h2>Start tail</h2>
+    <p class="muted"><code>GET /api/tail?service=*&amp;level=info&amp;pattern=&amp;transport=websocket&amp;since=</code></p>
+    <form id="stream-form">
+      <label>service
+        <input name="service" value="*" placeholder="* or account,models" aria-label="Service filter (comma-separated)">
+      </label>
+      <label>level
+        <select name="level" aria-label="Minimum log level">
+          <option value="trace">trace</option>
+          <option value="debug">debug</option>
+          <option value="info" selected>info</option>
+          <option value="warn">warn</option>
+          <option value="error">error</option>
+          <option value="fatal">fatal</option>
+        </select>
+      </label>
+      <label>pattern
+        <input name="pattern" placeholder="substring match" aria-label="Message pattern filter">
+      </label>
+      <label>transport
+        <select name="transport" id="transport-select" aria-label="Streaming transport">
+          <option value="websocket" selected>websocket</option>
+          <option value="sse">sse</option>
+          <option value="ndjson">ndjson</option>
+        </select>
+      </label>
+      <label>since
+        <input name="since" placeholder="5m or ISO timestamp" aria-label="Start time (duration or ISO timestamp)">
+      </label>
+      <button type="submit" id="stream-toggle">Start</button>
+    </form>
+    <div id="stream-status" role="status" aria-live="polite"></div>
+    <pre id="stream-output" aria-label="Log output" role="log" aria-live="polite"></pre>
+  </section>
+
+  <section id="connections" aria-label="Active connections">
+    <h2>Connections</h2>
+    <p class="muted"><code>GET /api/connections</code> — list active streaming connections</p>
+    <button type="button" id="refresh-connections">Refresh</button>
+    <output id="connections-output" aria-live="polite"></output>
+  </section>
+
+  <section id="whitelist" aria-label="Whitelist management">
+    <h2>Whitelist</h2>
+    <p class="muted"><code>GET /api/whitelist</code> — IP and token whitelist entries</p>
+    <button type="button" id="refresh-whitelist">Refresh</button>
+    <output id="whitelist-output" aria-live="polite"></output>
+    <h3>Add whitelist entry</h3>
+    <form id="whitelist-add-form">
+      <label>label
+        <input name="label" placeholder="my-agent" aria-label="Whitelist entry label" required>
+      </label>
+      <label>token
+        <input name="token" type="password" placeholder="bearer token value" aria-label="Bearer token for whitelist entry" required>
+      </label>
+      <button type="submit">Add entry</button>
+    </form>
+    <output id="whitelist-add-output" aria-live="polite"></output>
+  </section>
+
+  <section id="capabilities" aria-label="Capabilities">
+    <h2>Capabilities</h2>
+    <table>
+      <caption>API endpoints this console calls</caption>
+      <thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Purpose</th></tr></thead>
+      <tbody>
+        <tr><td>GET</td><td>/api/tail</td><td>Stream logs (WebSocket, SSE, or NDJSON)</td></tr>
+        <tr><td>GET</td><td>/api/whitelist</td><td>List whitelist entries</td></tr>
+        <tr><td>POST</td><td>/api/whitelist</td><td>Add whitelist entry</td></tr>
+        <tr><td>DELETE</td><td>/api/whitelist/:id</td><td>Remove whitelist entry</td></tr>
+        <tr><td>PATCH</td><td>/api/whitelist/:id</td><td>Update whitelist entry</td></tr>
+        <tr><td>POST</td><td>/api/whitelist/auto</td><td>Auto-whitelist IP (internal)</td></tr>
+        <tr><td>GET</td><td>/api/connections</td><td>List active connections</td></tr>
+        <tr><td>DELETE</td><td>/api/connections/:id</td><td>Force disconnect</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="discovery" aria-label="Discovery">
+    <h2>Discovery</h2>
+    <ul>
+      <li><a href="/llms.txt">/llms.txt</a> — LLM-readable description</li>
+      <li><a href="/api/surfaces">/api/surfaces</a> — surface catalog (JSON)</li>
+      <li><a href="/.well-known/agent.json">/.well-known/agent.json</a> — A2A card</li>
+      <li><a href="/.well-known/mcp.json">/.well-known/mcp.json</a> — MCP card</li>
+    </ul>
+  </section>
+</main>
+<script type="module" src="/_agent/app.js"></script>
+</body>
+</html>
