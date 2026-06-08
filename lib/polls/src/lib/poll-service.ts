@@ -12,6 +12,7 @@ import { getSpecialistById } from "./account-reads.js";
 import { getTheme } from "./dial/themes.js";
 import { resolvePollPreset, type PresetProposer } from "./dial/presets.js";
 import { selectModelsForPoll, selectModelsForPreset } from "./model-selector.js";
+import { log } from "./logger.js";
 
 // Per-user mutex to prevent TOCTOU race on balance checks
 const userLocks = new Map<string, Promise<void>>();
@@ -47,6 +48,13 @@ export interface PollServiceInput {
   modelSelectionHint?: string;  // NEW: Optional hint for intelligent model selection
   visibility?: string;
   resultId?: string;  // When provided (async mode), UPDATE existing epResults row instead of INSERT
+  /**
+   * Hono request ID for log correlation. Pass `c.get('requestId')` from route
+   * handlers; cron / background callers can omit. Surfaces in domain-event
+   * log lines as `request_id` so journald can join the poll lifecycle to the
+   * `http_request` line that triggered it.
+   */
+  requestId?: string;
 }
 
 export interface PollServiceResult {
@@ -95,8 +103,10 @@ export async function executePoll(input: PollServiceInput): Promise<PollServiceR
     theme,
     modelSelectionHint,
     visibility,
+    requestId,
   } = input;
 
+  const startedAt = Date.now();
   const pollType = rawPollType || "fptp";
   const confidenceThreshold = rawConfidence ?? 0.95;
   const maxCostUsd = rawMaxCost ?? 1.0;
@@ -123,10 +133,11 @@ export async function executePoll(input: PollServiceInput): Promise<PollServiceR
   try {
     // Skip billing for free themes and test mode
     let stripeCustomerId: string | null = null;
+    const reqCtx = requestId ? { requestId } : undefined;
     if (!isFree && !config.E2E_TEST_MODE) {
-      const { stripe_customer_id } = await accountEnsureStripeCustomer(userId, email);
+      const { stripe_customer_id } = await accountEnsureStripeCustomer(userId, email, reqCtx);
       stripeCustomerId = stripe_customer_id;
-      const { balance_cents, usage_cents } = await accountGetBalance(userId);
+      const { balance_cents, usage_cents } = await accountGetBalance(userId, reqCtx);
       const effectiveBalance = balance_cents - usage_cents;
       if (effectiveBalance <= 0) {
         throw new InsufficientBalanceError();
@@ -164,7 +175,47 @@ export async function executePoll(input: PollServiceInput): Promise<PollServiceR
       });
     }
 
-    const pollResult = await runPoll(question, options, pollType, effectivePreset, confidenceThreshold, maxCostUsd, finalProposers, theme);
+    // Pick a representative model id for the `poll_created` log. The full
+    // proposer list can be large; one identifier is enough for journald
+    // correlation. Falls back to "auto" when intelligent selection runs.
+    const primaryModel = finalProposers[0]?.modelId ?? "auto";
+
+    log.info(
+      {
+        poll_id: input.resultId ?? null,
+        specialist_id: userId,
+        question_len: question.length,
+        model: primaryModel,
+        ...(requestId ? { request_id: requestId } : {}),
+      },
+      "poll_created",
+    );
+
+    log.info(
+      {
+        poll_id: input.resultId ?? null,
+        specialist_id: userId,
+        ...(requestId ? { request_id: requestId } : {}),
+      },
+      "poll_run_started",
+    );
+
+    let pollResult: Awaited<ReturnType<typeof runPoll>>;
+    try {
+      pollResult = await runPoll(question, options, pollType, effectivePreset, confidenceThreshold, maxCostUsd, finalProposers, theme);
+    } catch (err) {
+      log.error(
+        {
+          err,
+          poll_id: input.resultId ?? null,
+          specialist_id: userId,
+          latency_ms: Date.now() - startedAt,
+          ...(requestId ? { request_id: requestId } : {}),
+        },
+        "poll_run_failed",
+      );
+      throw err;
+    }
 
     // Determine result ID: reuse existing (async mode) or generate new (sync mode)
     let resultId: string;
@@ -245,15 +296,43 @@ export async function executePoll(input: PollServiceInput): Promise<PollServiceR
       const costMills = Math.ceil(pollResult.costs.total_estimated_cost * 10000);
       const meterIdentifier = `ep-${resultId}`;
       try {
-        await accountSendMeterEvent(stripeCustomerId, costMills, meterIdentifier);
+        await accountSendMeterEvent(stripeCustomerId, costMills, meterIdentifier, reqCtx);
         await db
           .update(epResults)
           .set({ meterEventIdentifier: meterIdentifier })
           .where(eq(epResults.resultId, resultId));
+        log.info(
+          {
+            poll_id: resultId,
+            units: costMills,
+            specialist_id: userId,
+            ...(requestId ? { request_id: requestId } : {}),
+          },
+          "meter_event_sent",
+        );
       } catch (err) {
-        console.error("Failed to send meter event (will be retried by cron):", err);
+        log.warn(
+          {
+            err,
+            poll_id: resultId,
+            ...(requestId ? { request_id: requestId } : {}),
+          },
+          "meter_event_retry_queued",
+        );
       }
     }
+
+    log.info(
+      {
+        poll_id: resultId,
+        specialist_id: userId,
+        latency_ms: Date.now() - startedAt,
+        tokens_used: null,
+        result_size: pollResult.votes.length,
+        ...(requestId ? { request_id: requestId } : {}),
+      },
+      "poll_run_completed",
+    );
 
     return {
       pollId: resultId,

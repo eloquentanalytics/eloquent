@@ -59,7 +59,7 @@ internal.post("/api/internal/reconcile-meter-events", async (c) => {
     const identifier = `ep-${result.resultId}`;
 
     try {
-      await accountSendMeterEvent(specialist.stripeCustomerId, costMills, identifier);
+      await accountSendMeterEvent(specialist.stripeCustomerId, costMills, identifier, { requestId: c.get("requestId") });
       await db
         .update(epResults)
         .set({ meterEventIdentifier: identifier })
@@ -99,7 +99,7 @@ internal.post("/api/internal/provision", async (c) => {
   }
 
   // Delegate to account service
-  const result = await accountProvisionSpecialist(label, email, credit_cents);
+  const result = await accountProvisionSpecialist(label, email, credit_cents, { requestId: c.get("requestId") });
 
   return c.json({
     user_id: result.specialist.id,
@@ -153,9 +153,10 @@ internal.post("/api/internal/topup", async (c) => {
     return c.json({ error: "User not found" }, 404);
   }
 
-  const { stripe_customer_id } = await accountEnsureStripeCustomer(specialist.id, specialist.email);
+  const reqCtx = { requestId: c.get("requestId") };
+  const { stripe_customer_id } = await accountEnsureStripeCustomer(specialist.id, specialist.email, reqCtx);
   const idempotencyKey = `topup-${specialist.id}-${Date.now()}`;
-  await accountCreateCreditGrant(stripe_customer_id, credit_cents, idempotencyKey, "paid");
+  await accountCreateCreditGrant(stripe_customer_id, credit_cents, idempotencyKey, "paid", reqCtx);
 
   return c.json({
     user_id: specialist.id,

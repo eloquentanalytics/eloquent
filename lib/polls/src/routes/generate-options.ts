@@ -14,6 +14,7 @@ const generateOptions = new Hono();
 generateOptions.post("/api/generate-options", requireAuth, async (c) => {
   const userId = c.get("userId");
   const user = c.get("user");
+  const reqCtx = { requestId: c.get("requestId") };
   const t0 = Date.now();
   console.log("[generate-options] start userId:", userId?.slice(0, 8));
 
@@ -28,9 +29,9 @@ generateOptions.post("/api/generate-options", requireAuth, async (c) => {
   let stripeCustomerId: string | null = null;
   if (!config.E2E_TEST_MODE) {
     try {
-      const { stripe_customer_id } = await accountEnsureStripeCustomer(userId, user.email);
+      const { stripe_customer_id } = await accountEnsureStripeCustomer(userId, user.email, reqCtx);
       stripeCustomerId = stripe_customer_id;
-      const { balance_cents, usage_cents } = await accountGetBalance(userId);
+      const { balance_cents, usage_cents } = await accountGetBalance(userId, reqCtx);
       console.log("[generate-options] balance:", balance_cents, "usage:", usage_cents, "ms:", Date.now() - t0);
       const effectiveBalance = balance_cents - usage_cents;
       if (effectiveBalance <= 0) {
@@ -51,7 +52,7 @@ generateOptions.post("/api/generate-options", requireAuth, async (c) => {
       const costMills = Math.ceil(result.estimated_cost_usd * 10000);
       const meterIdentifier = `ep-gen-${nanoid()}`;
       try {
-        await accountSendMeterEvent(stripeCustomerId, costMills, meterIdentifier);
+        await accountSendMeterEvent(stripeCustomerId, costMills, meterIdentifier, reqCtx);
       } catch (err) {
         console.error("[generate-options] Meter event failed:", err);
         // Non-fatal — reconciliation cron retries

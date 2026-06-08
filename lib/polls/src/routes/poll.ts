@@ -100,6 +100,7 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
         maxCostUsd: body.max_cost_usd ?? 0.50,
         surface: body.surface || "zero_context_invocation",
         modelSelectionHint: body.model_selection_hint,
+        requestId: c.get("requestId"),
       });
 
       return c.json({
@@ -213,6 +214,7 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
       modelSelectionHint: body.model_selection_hint,
       visibility: body.visibility,
       resultId,
+      requestId: c.get("requestId"),
     }).catch(async (err) => {
       console.error("Async poll failed:", err);
       try {
@@ -242,6 +244,7 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
       surface,
       modelSelectionHint: body.model_selection_hint,
       visibility: body.visibility,
+      requestId: c.get("requestId"),
     });
 
     return c.json({

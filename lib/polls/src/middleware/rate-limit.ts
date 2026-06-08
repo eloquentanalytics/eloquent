@@ -1,10 +1,14 @@
 import type { MiddlewareHandler } from "hono";
+import { log } from "../lib/logger.js";
 
 // WARNING: In-memory rate limiting is per-process only.
 // In multi-instance deployments, attackers get N× the rate limit.
 // TODO: Replace with Redis-backed rate limiting for production.
 if (process.env.NODE_ENV !== "development") {
-  console.warn("[SECURITY] Rate limiting uses in-memory storage. Deploy Redis-backed rate limiting for multi-instance production.");
+  log.warn(
+    { storage: "in-memory" },
+    "rate_limit_in_memory_only",
+  );
 }
 
 interface RateLimitEntry {

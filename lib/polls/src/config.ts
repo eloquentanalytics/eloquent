@@ -79,10 +79,6 @@ export const config = {
   // Admin provisioning
   ADMIN_SECRET: optional("ADMIN_SECRET"),
 
-  // Axiom logging
-  AXIOM_TOKEN: optional("AXIOM_TOKEN"),
-  AXIOM_DATASET: optional("AXIOM_DATASET", "eloquentpolls"),
-
   // Environment
   NODE_ENV: optional("NODE_ENV", "development"),
 

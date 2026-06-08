@@ -16,11 +16,12 @@ import { llms } from "./routes/llms.js";
 import { models } from "./routes/models.js";
 import { generateOptions } from "./routes/generate-options.js";
 import { subscriptions } from "./routes/subscriptions.js";
-import { log } from "./routes/log.js";
+import { log as logRoute } from "./routes/log.js";
 import { getAuthenticatedUser } from "./lib/auth.js";
 import { bodyLimit } from "hono/body-limit";
 import { globalRateLimit, authRateLimit, mcpRateLimit } from "./middleware/rate-limit.js";
-import { axiomLogger } from "./middleware/axiom.js";
+import { requestLogger } from "eloquentsurfaces/hono";
+import { log } from "./lib/logger.js";
 import { generateRequestId } from "./lib/surface-events.js";
 import "./surfaces/index.js";
 import { mountAllSurfaces } from "./surfaces/registry.js";
@@ -38,8 +39,11 @@ app.use("*", async (c, next) => {
   await next();
 });
 
-// Structured request logging → Axiom (batched, non-blocking)
-app.use("*", axiomLogger);
+// Structured request logging → pino → stdout → Docker journald. The surfaces
+// adapter already stamps X-Request-Id (and the small middleware above also
+// stamps it for non-surface routes); requestLogger reuses whichever id is in
+// the Hono context.
+app.use("*", requestLogger(log));
 
 // Security headers — use relaxed CSP for /api/docs (Swagger UI loads from CDN)
 const baseHeaders = {
@@ -112,13 +116,7 @@ app.use(
 // Global error handler — structured JSON with request_id for correlation
 app.onError((err, c) => {
   const rid = c.get("requestId") || "unknown";
-  console.error(JSON.stringify({
-    timestamp: new Date().toISOString(),
-    level: "error",
-    request_id: rid,
-    error: err.message,
-    stack: err.stack,
-  }));
+  log.error({ err, request_id: rid }, "request_error");
   return c.json({ error: "Internal server error" }, 500);
 });
 
@@ -142,7 +140,7 @@ app.route("/", llms);
 app.route("/", models);
 app.route("/", generateOptions);
 app.route("/", subscriptions);
-app.route("/", log);
+app.route("/", logRoute);
 
 // Static files
 app.use("/static/*", serveStatic({ root: "src/" }));

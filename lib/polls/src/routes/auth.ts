@@ -112,15 +112,16 @@ auth.get("/api/auth/callback", async (c) => {
   }
 
   // Upsert specialist via account service
-  const { specialist, is_new } = await accountUpsertSpecialist(payload.sub, payload.email);
+  const reqCtx = { requestId: c.get("requestId") };
+  const { specialist, is_new } = await accountUpsertSpecialist(payload.sub, payload.email, reqCtx);
   const userId = specialist.id;
 
   // Welcome credit for new users: grant $1.00 (100 cents)
   // Surface: src/surfaces/free_trial_credits_surface.ts (free_trial_credits_surface)
   if (is_new) {
     try {
-      const { stripe_customer_id } = await accountEnsureStripeCustomer(userId, payload.email);
-      await accountCreateCreditGrant(stripe_customer_id, 100, `welcome-${userId}`, "promotional");
+      const { stripe_customer_id } = await accountEnsureStripeCustomer(userId, payload.email, reqCtx);
+      await accountCreateCreditGrant(stripe_customer_id, 100, `welcome-${userId}`, "promotional", reqCtx);
     } catch (err) {
       console.error("Failed to grant welcome credits for new user:", userId, err);
     }
@@ -183,7 +184,7 @@ auth.get("/dev-login", async (c) => {
   // Upsert a dev user via account service
   const devAuth0Id = "test|dev-local";
   const devEmail = "dev@localhost.test";
-  const { specialist: devSpecialist } = await accountUpsertSpecialist(devAuth0Id, devEmail);
+  const { specialist: devSpecialist } = await accountUpsertSpecialist(devAuth0Id, devEmail, { requestId: c.get("requestId") });
   const userId = devSpecialist.id;
 
   const sessionData: SessionData = {
