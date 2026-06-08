@@ -1611,14 +1611,28 @@ rotated; audit rows may not.
   `"missing_signature"`, `"stale_signature"`, `"bad_signature"`,
   `"not_configured"`. Do not log the bearer token, the signature value, or
   the request body.
-- Webhook diagnostics use plain `console.log`/`console.error` strings:
-  - `"Webhook signature verification failed:"` + cause on 400
-  - `` `Duplicate webhook event skipped: ${event.id}` `` on dedupe hit
-  - `` `Skipping unpaid session: ${session.id} (status: ${session.payment_status})` ``
-  - `` `Credit grant created: ${creditAmountCents} cents for specialist ${specialistId}` ``
-  - `"Failed to create credit grant:"` + cause
-  - `` `Unrecognised Stripe customer in checkout: ${customerId}` `` (when no specialist matches)
-  - `` `Unhandled webhook event: ${event.type}` ``
+- Stripe webhook events emit single-line structured logs through the shared
+  pino logger (see `routes/webhooks.ts`). Each line carries `event_id` and
+  (where meaningful) `event_type`, `session_id`, `customer_id`,
+  `specialist_id`, `amount_minor_units`, and `currency`. The raw request body
+  and full `Stripe-Signature` header are never logged — signature failures
+  log only the first 8 characters as `sig_prefix`. Event names:
+  - `stripe_webhook_signature_invalid` (warn) — `constructEvent` threw; the
+    response is 400 `{error:"Invalid signature"}`.
+  - `stripe_webhook_received` (info) — fired immediately after the
+    `processed_events` dedupe insert succeeds, before dispatch.
+  - `stripe_webhook_duplicate` (info) — UNIQUE 23505 on
+    `processed_events.event_id`; Stripe retries are normal.
+  - `stripe_webhook_unpaid_skipped` (info) — `checkout.session.completed`
+    with `payment_status !== "paid"`.
+  - `stripe_webhook_customer_missing` (warn) — no Stripe customer id on the
+    session, or no specialist row matches `stripe_customer_id`.
+  - `stripe_credit_granted` (info) — the operator-facing "money moved" line;
+    fires after `createCreditGrant` returns granted (or duplicate).
+  - `stripe_webhook_dispatch_failed` (error) — any per-event failure inside
+    the post-dedupe try-block; the route also rolls back `processed_events`
+    and responds 500.
+  - `stripe_webhook_unhandled` (info) — event type not in the switch.
 - Hold / cap diagnostics (single-line JSON, level `info` for accepts, `warn`
   for rejects):
   - `{event:"hold_placed", specialist_id, hold_id, cost_mills, expires_at}`
@@ -1637,6 +1651,28 @@ rotated; audit rows may not.
 
 The shape of these strings is not load-bearing for correctness, but
 preserving them helps log-based monitoring continue to work after a rewrite.
+
+### 11.1 Auth event log shape
+
+The Auth0 OAuth flow in `routes/auth.ts` emits eight named, structured events
+on the shared pino logger. Every line carries `route: "auth"` (set via
+`logger.child(...)`) plus the shared request-id stamped by the root
+`requestLogger` middleware. Token material — `id_token`, `access_token`,
+`refresh_token`, raw bearer strings, full claims, full email — is **never**
+emitted. The events form a stable observable surface that operators may
+filter on; renaming one is a breaking telemetry change.
+
+| Event                          | Level | Fields                                            | Fires when                                   |
+|--------------------------------|-------|---------------------------------------------------|----------------------------------------------|
+| `auth_login_start`             | info  | `return_to` (relative path or `""`)               | `/api/auth/login` issues the Auth0 redirect  |
+| `auth_callback_received`       | info  | `code_present`, `state_present` (booleans)        | `/api/auth/callback` enters                  |
+| `auth_token_exchange_start`    | debug | (none)                                            | before POST `/oauth/token`                   |
+| `auth_token_exchange_ok`       | info  | (none)                                            | token exchange returned 2xx                  |
+| `auth_token_exchange_failed`   | error | `err: {code, message}`, `status` (number)         | token exchange returned non-2xx; **never** the body |
+| `auth_jwt_verify_start`        | debug | (none)                                            | before `jose.jwtVerify`                      |
+| `auth_jwt_verify_failed`       | error | `err: {code, message}` (sanitized — no claims)    | `jwtVerify` threw                            |
+| `auth_session_created`         | info  | `specialist_id`, `email_domain` (after `@` only)  | sealed session cookie was set                |
+| `auth_logout`                  | info  | `specialist_id` (or `null` if no session)         | `/api/auth/logout` enters                    |
 
 ---
 
