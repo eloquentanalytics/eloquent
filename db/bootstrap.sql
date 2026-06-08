@@ -11,6 +11,7 @@
 --
 --   psql "$ADMIN_URI/eloquent" \
 --     -v polls_pw="'...'" -v complete_pw="'...'" -v account_pw="'...'" \
+--     -v tail_pw="'...'" \
 --     -f db/bootstrap.sql
 --
 -- For environments provisioned before the `eloquentcomplete` → `complete`
@@ -34,22 +35,28 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'account') THEN
     CREATE ROLE account LOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tail') THEN
+    CREATE ROLE tail LOGIN;
+  END IF;
 END
 $$;
 
 ALTER ROLE polls    PASSWORD :polls_pw;
 ALTER ROLE complete PASSWORD :complete_pw;
 ALTER ROLE account  PASSWORD :account_pw;
+ALTER ROLE tail     PASSWORD :tail_pw;
 
 -- 2. Each role owns its own schema (so it can create and alter its own tables).
 CREATE SCHEMA IF NOT EXISTS polls    AUTHORIZATION polls;
 CREATE SCHEMA IF NOT EXISTS complete AUTHORIZATION complete;
 CREATE SCHEMA IF NOT EXISTS account  AUTHORIZATION account;
+CREATE SCHEMA IF NOT EXISTS tail     AUTHORIZATION tail;
 
 -- 3. Unqualified table names resolve to the role's own schema first.
 ALTER ROLE polls    SET search_path = polls, public;
 ALTER ROLE complete SET search_path = complete, public;
 ALTER ROLE account  SET search_path = account, public;
+ALTER ROLE tail     SET search_path = tail, public;
 
 -- 4. Documented exceptions (cross-schema reads).
 --
@@ -69,6 +76,10 @@ ALTER ROLE account  SET search_path = account, public;
 --       same hot auth path. See lib/polls/src/lib/account-reads.ts.
 --   (c) `account` reads `polls` and `complete` for migration / cross-reference
 --       reporting. Not a hot path.
+--   (f) `tail` reads `account.api_keys` + `account.specialists` to resolve
+--       bearer tokens that arrive on the tail streaming connection. Hot path
+--       for every websocket / SSE / chunked-HTTP read. See
+--       lib/tail/src/middleware/auth.ts.
 
 -- polls reads complete
 GRANT USAGE ON SCHEMA complete TO polls;
@@ -105,6 +116,13 @@ GRANT USAGE ON SCHEMA complete TO account;
 GRANT SELECT ON ALL TABLES IN SCHEMA complete TO account;
 ALTER DEFAULT PRIVILEGES FOR ROLE complete IN SCHEMA complete
   GRANT SELECT ON TABLES TO account;
+
+-- tail reads account (hot auth path: bearer token resolution on streaming
+-- connections, whitelist enforcement) -- exception (f)
+GRANT USAGE ON SCHEMA account TO tail;
+GRANT SELECT ON ALL TABLES IN SCHEMA account TO tail;
+ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
+  GRANT SELECT ON TABLES TO tail;
 
 -- Write-own is implicit: each role owns its schema, every other role only ever
 -- receives SELECT, so no role can INSERT/UPDATE/DELETE outside its own schema.

@@ -37,6 +37,7 @@ services:
       - polls
       - account
       - agents
+      - tail
 
   surfaces:
     build: .
@@ -157,6 +158,35 @@ services:
       AUTH0_CLIENT_ID: ${AGENTS_AUTH0_CLIENT_ID}
       AUTH0_CLIENT_SECRET: ${AGENTS_AUTH0_CLIENT_SECRET}
       AUTH0_SECRET: ${AUTH0_SECRET}
+    depends_on:
+      - account
+
+  # Owner-facing log-viewer. Self-hosts Auth0 OIDC; on the callback, if the
+  # logged-in email matches TAIL_OWNER_EMAIL, the caller's IP is upserted into
+  # tail.whitelist with a 24-hour expiry. /var/log/journal is bind-mounted
+  # read-only so the in-container journalctl can follow the host journal.
+  tail:
+    build: .
+    image: eloquent:latest
+    restart: unless-stopped
+    logging: *default-logging
+    env_file:
+      - .env
+    environment:
+      ELOQUENT_SERVICE: tail
+      PORT: "3000"
+      NODE_ENV: production
+      APP_BASE_URL: https://tail.eloquentanalytics.com
+      DATABASE_URL: ${TAIL_DATABASE_URL}
+      ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__TAIL}
+      TAIL_OWNER_EMAIL: ${TAIL_OWNER_EMAIL}
+      AUTH0_DOMAIN: ${AUTH0_DOMAIN}
+      TAIL_AUTH0_CLIENT_ID: ${TAIL_AUTH0_CLIENT_ID}
+      TAIL_AUTH0_CLIENT_SECRET: ${TAIL_AUTH0_CLIENT_SECRET}
+      AUTH0_SECRET: ${AUTH0_SECRET}
+    volumes:
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
     depends_on:
       - account
 

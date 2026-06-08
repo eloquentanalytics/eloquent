@@ -19,3 +19,7 @@ polls.eloquentanalytics.com, poll.eloquentanalytics.com {
 account.eloquentanalytics.com {
 	reverse_proxy account:3000
 }
+
+tail.eloquentanalytics.com {
+	reverse_proxy tail:3000
+}

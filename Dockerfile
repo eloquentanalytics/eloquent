@@ -7,6 +7,13 @@ FROM node:22
 
 WORKDIR /app
 
+# systemd-journal-remote is the slimmest set of binaries that bundles journalctl
+# and libsystemd0 so the tail service (lib/tail) can read /var/log/journal/*
+# mounted from the host. No service manager is started in the container.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends systemd-journal-remote \
+  && rm -rf /var/lib/apt/lists/*
+
 # Install per-service dependencies first for layer caching.
 COPY lib/polls/package.json lib/polls/package-lock.json lib/polls/
 RUN cd lib/polls && npm ci
@@ -26,6 +33,11 @@ COPY lib/surfaces/ lib/surfaces/
 COPY lib/agents/package.json lib/agents/package-lock.json lib/agents/
 RUN cd lib/agents && npm ci
 
+# tail also consumes surfaces via file: link — surfaces sources are already
+# present from the agents stage above, so we can npm ci directly.
+COPY lib/tail/package.json lib/tail/package-lock.json lib/tail/
+RUN cd lib/tail && npm ci
+
 # Copy sources and build each service.
 #
 # Build order matters: polls, complete, account, and agents all import the
@@ -37,6 +49,7 @@ RUN cd lib/polls && npm run build
 RUN cd lib/complete && npm run build
 RUN cd lib/account && npm run build
 RUN cd lib/agents && npm run build
+RUN cd lib/tail && npm run build
 
 ENV PORT=3000 NODE_ENV=production
 EXPOSE 3000
