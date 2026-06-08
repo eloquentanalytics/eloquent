@@ -38,7 +38,7 @@
     "site": "npm run build && cd site && npm install && npm start"
   },
   "dependencies": {
-    "hono": "^4.6.0",
+    "hono": "^4.12.23",
     "@hono/node-server": "^1.13.0",
     "pino": "^9.14.0"
   },
