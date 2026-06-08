@@ -393,10 +393,27 @@ describe("POST /api/deposit — Phase 2 verify→settle→credit (SPEC §6.6)", 
     (billingMock.createCreditGrant as unknown as ReturnType<typeof vi.fn>)
       .mockRejectedValueOnce(new Error("db down"));
 
-    // We need a fresh spy on console.error so we can assert the loud log.
-    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    // Inject a capturing logger so we can assert the loud reconciliation log
+    // line. The backend now uses pino through `deps.logger`, not console.error,
+    // so spying on console is no longer the right hook.
+    const errorCalls: Array<{ obj: unknown; msg: unknown }> = [];
+    const noop = () => {};
+    const captureLogger = (() => {
+      const stub = {
+        info: noop,
+        warn: noop,
+        error: (obj: unknown, msg: unknown) => { errorCalls.push({ obj, msg }); },
+        fatal: noop,
+        debug: noop,
+        trace: noop,
+        silent: noop,
+        level: "silent",
+        child: () => stub,
+      };
+      return stub as unknown as import("eloquentsurfaces").Logger;
+    })();
 
-    const app = buildApp(X402_DEPS);
+    const app = buildApp({ ...X402_DEPS, logger: captureLogger });
     const res = await fetchApp(app, "/api/deposit", {
       method: "POST",
       headers: {
@@ -414,14 +431,11 @@ describe("POST /api/deposit — Phase 2 verify→settle→credit (SPEC §6.6)", 
     expect(body.error).toBeTruthy();
     expect(body.tx_hash).toBe("0xfacefeed");
 
-    // The tx_hash must appear in at least one console.error line so the
-    // deployment's log stream carries it (operators grep for it).
-    const loggedAnyTx = errSpy.mock.calls.some((args) =>
-      args.some((arg) => typeof arg === "string" && arg.includes("0xfacefeed"))
-      || args.some((arg) => {
-        try { return JSON.stringify(arg).includes("0xfacefeed"); } catch { return false; }
-      }),
-    );
+    // The tx_hash must appear in at least one structured error log so the
+    // deployment's journald stream carries it (operators grep for it).
+    const loggedAnyTx = errorCalls.some(({ obj }) => {
+      try { return JSON.stringify(obj).includes("0xfacefeed"); } catch { return false; }
+    });
     expect(loggedAnyTx).toBe(true);
 
     expect(billingMock.createCreditGrant).toHaveBeenCalledTimes(1);

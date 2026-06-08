@@ -15,8 +15,24 @@ import { dirname, resolve } from "node:path";
 import type { Hono } from "hono";
 import type postgres from "postgres";
 import type Stripe from "stripe";
+import type { Logger } from "eloquentsurfaces";
 import { createAccountApp, type AppDeps } from "../src/app.js";
 import { sealSession, type SessionData } from "../src/lib/session.js";
+
+/**
+ * Silent logger for tests. `createAccountApp` would otherwise instantiate a
+ * fresh pino logger per `buildApp()` call and flood test output with
+ * pino-pretty lines (one per request, plus startup banners). Tests that
+ * need to assert on log events pass their own `logger:` override.
+ */
+const noopLogger = (() => {
+  const noop = () => {};
+  const stub = {
+    info: noop, warn: noop, error: noop, fatal: noop, debug: noop, trace: noop,
+    silent: noop, level: "silent", child: () => stub,
+  };
+  return stub as unknown as Logger;
+})();
 
 /**
  * Iron-webcrypto requires the password to be at least 32 bytes — this
@@ -74,6 +90,7 @@ export function buildApp(overrides: Partial<AppDeps> = {}): Hono {
       humanWebDir: HUMAN_WEB_DIR,
       telemetry: () => {},
     },
+    logger: noopLogger,
   };
 
   return createAccountApp({ ...base, ...overrides });
