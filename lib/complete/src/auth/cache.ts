@@ -1,5 +1,5 @@
 import { hashKey } from "./keys.js";
-import type { KeyMetadata, KeyStore } from "./store.js";
+import type { KeyMetadata, KeyStore, KeyStoreCallCtx } from "./store.js";
 
 export const DEFAULT_KEY_CACHE_TTL_MS = 60_000;
 
@@ -24,11 +24,11 @@ export class CachingKeyStore implements KeyStore {
     private readonly ttlMs: number = DEFAULT_KEY_CACHE_TTL_MS,
   ) {}
 
-  async createKey(opts?: { label?: string }): Promise<{
+  async createKey(opts?: { label?: string }, ctx?: KeyStoreCallCtx): Promise<{
     key: string;
     metadata: KeyMetadata;
   }> {
-    const result = await this.inner.createKey(opts);
+    const result = await this.inner.createKey(opts, ctx);
     this.cache.set(hashKey(result.key), {
       value: result.metadata,
       expiresAt: Date.now() + this.ttlMs,
@@ -47,12 +47,12 @@ export class CachingKeyStore implements KeyStore {
     return value;
   }
 
-  async listKeys(): Promise<KeyMetadata[]> {
-    return this.inner.listKeys();
+  async listKeys(ctx?: KeyStoreCallCtx): Promise<KeyMetadata[]> {
+    return this.inner.listKeys(ctx);
   }
 
-  async revokeById(id: string): Promise<KeyMetadata | null> {
-    const result = await this.inner.revokeById(id);
+  async revokeById(id: string, ctx?: KeyStoreCallCtx): Promise<KeyMetadata | null> {
+    const result = await this.inner.revokeById(id, ctx);
     // We don't track id -> hash here; revocation is rare, so drop everything
     // to guarantee the revoked key is not served stale from this instance.
     this.cache.clear();

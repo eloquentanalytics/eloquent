@@ -1,5 +1,5 @@
 import type { AccountClient } from "./account-client.js";
-import type { KeyMetadata, KeyStore } from "./store.js";
+import type { KeyMetadata, KeyStore, KeyStoreCallCtx } from "./store.js";
 
 const ACCOUNT_SCHEMA = "account";
 
@@ -42,11 +42,11 @@ export class AccountKeyStore implements KeyStore {
   ) {}
 
   /** Issue a service key. Delegates to `POST /api/keys` on the account container. */
-  async createKey(opts?: { label?: string }): Promise<{
+  async createKey(opts?: { label?: string }, ctx?: KeyStoreCallCtx): Promise<{
     key: string;
     metadata: KeyMetadata;
   }> {
-    return this.client.createServiceKey(opts?.label ?? "");
+    return this.client.createServiceKey(opts?.label ?? "", ctx);
   }
 
   async getByHash(hash: string): Promise<KeyMetadata | null> {
@@ -93,8 +93,8 @@ export class AccountKeyStore implements KeyStore {
    * We still route through the HTTP client (not direct UPDATE) because
    * the complete role does not have UPDATE on `account.api_keys`.
    */
-  async revokeById(id: string): Promise<KeyMetadata | null> {
-    return this.client.revokeServiceKey(id);
+  async revokeById(id: string, ctx?: KeyStoreCallCtx): Promise<KeyMetadata | null> {
+    return this.client.revokeServiceKey(id, ctx);
   }
 
   /**

@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./server.js";
-import { createLogger, TraceBuffer, registerAdminRoutes } from "./observability/index.js";
+import { createLogger, setLogger, TraceBuffer, registerAdminRoutes } from "./observability/index.js";
 import {
   AccountKeyStore,
   CachingKeyStore,
@@ -48,6 +48,17 @@ const logger = createLogger({
   axiomDataset: process.env.AXIOM_DATASET,
   axiomToken: process.env.AXIOM_TOKEN,
   nodeEnv: process.env.NODE_ENV,
+});
+// Wire singleton so modules without dependency-injected loggers
+// (e.g. AccountClient) can call `getLogger()` and reach the same sink.
+setLogger(logger);
+
+process.on("uncaughtException", (err) => {
+  logger.fatal({ err }, "uncaught_exception");
+  logger.flush(() => process.exit(1));
+});
+process.on("unhandledRejection", (reason) => {
+  logger.fatal({ reason }, "unhandled_rejection");
 });
 
 const traceBufferSize = parseInt(process.env.TRACE_BUFFER_SIZE ?? "50", 10);

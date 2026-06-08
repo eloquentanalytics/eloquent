@@ -152,9 +152,14 @@ export function registerKeyRoutes(
     }
 
     const body = c.req.valid("json");
-    const { key, metadata } = await deps.keyStore!.createKey({
-      label: body.label,
-    });
+    // Hono /v1/* middleware in server.ts stamps `correlationId` from
+    // incoming X-Request-Id or generates one; thread it through to the
+    // KeyStore so the complete -> account hop reuses the same id.
+    const requestId = (c as unknown as { get(k: string): string | undefined }).get("correlationId");
+    const { key, metadata } = await deps.keyStore!.createKey(
+      { label: body.label },
+      requestId ? { requestId } : undefined,
+    );
 
     return c.json(
       {
@@ -173,7 +178,8 @@ export function registerKeyRoutes(
       return c.json(unavailable, 503);
     }
 
-    const keys = await deps.keyStore!.listKeys();
+    const requestId = (c as unknown as { get(k: string): string | undefined }).get("correlationId");
+    const keys = await deps.keyStore!.listKeys(requestId ? { requestId } : undefined);
     return c.json({ keys }, 200);
   });
 
@@ -184,7 +190,8 @@ export function registerKeyRoutes(
     }
 
     const { id } = c.req.valid("param");
-    const revoked = await deps.keyStore!.revokeById(id);
+    const requestId = (c as unknown as { get(k: string): string | undefined }).get("correlationId");
+    const revoked = await deps.keyStore!.revokeById(id, requestId ? { requestId } : undefined);
     if (!revoked) {
       return c.json(
         errorEnvelope("Key not found", "invalid_request_error"),

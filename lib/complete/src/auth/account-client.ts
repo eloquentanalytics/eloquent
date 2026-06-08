@@ -1,4 +1,5 @@
 import type { KeyMetadata } from "./store.js";
+import { getLogger } from "../observability/log.js";
 
 /**
  * HTTP client for the account service. Used by complete to delegate writes
@@ -8,11 +9,22 @@ import type { KeyMetadata } from "./store.js";
  * Cross-schema READS from account on the hot auth path remain in
  * AccountKeyStore as a documented exception (see db/bootstrap.sql §4 and
  * dev/DATA_MODEL.md). WRITES always flow through this client.
+ *
+ * Every outbound call emits one structured log line via the singleton pino
+ * logger from `observability/log.ts` — `outbound_request` on response
+ * (success or HTTP error) and `outbound_request_failed` on network throw.
+ * When a Hono `requestId` is threaded through, it stamps `X-Request-Id` on
+ * the outbound HTTP request so the complete -> account hop correlates in
+ * journald.
  */
 export interface AccountClientConfig {
   baseUrl: string;
   apiKey: string;
   fetchImpl?: typeof fetch;
+}
+
+export interface AccountClientCtx {
+  requestId?: string;
 }
 
 export class AccountClient {
@@ -30,8 +42,11 @@ export class AccountClient {
    * Issue a new service key (account.api_keys row with specialist_id = NULL).
    * Wraps account's `POST /api/keys`.
    */
-  async createServiceKey(label: string): Promise<{ key: string; metadata: KeyMetadata }> {
-    const raw = await this.request("POST", "/api/keys", { label });
+  async createServiceKey(
+    label: string,
+    ctx?: AccountClientCtx,
+  ): Promise<{ key: string; metadata: KeyMetadata }> {
+    const raw = await this.request("POST", "/api/keys", { label }, ctx);
     const body = (raw && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
     const key = typeof body.key === "string" ? body.key : "";
     if (!key) {
@@ -44,8 +59,8 @@ export class AccountClient {
    * List all service keys (account.api_keys rows with specialist_id IS NULL).
    * Wraps account's `GET /api/keys`.
    */
-  async listServiceKeys(): Promise<KeyMetadata[]> {
-    const body = await this.request("GET", "/api/keys");
+  async listServiceKeys(ctx?: AccountClientCtx): Promise<KeyMetadata[]> {
+    const body = await this.request("GET", "/api/keys", undefined, ctx);
     const rows = Array.isArray(body) ? body : [];
     return rows.map(parseMetadata);
   }
@@ -55,9 +70,17 @@ export class AccountClient {
    * Wraps account's `DELETE /api/keys/:keyId` (admin only).
    * Returns null if the key was not found or was already revoked.
    */
-  async revokeServiceKey(id: string): Promise<KeyMetadata | null> {
+  async revokeServiceKey(
+    id: string,
+    ctx?: AccountClientCtx,
+  ): Promise<KeyMetadata | null> {
     try {
-      const body = await this.request("DELETE", `/api/keys/${encodeURIComponent(id)}`);
+      const body = await this.request(
+        "DELETE",
+        `/api/keys/${encodeURIComponent(id)}`,
+        undefined,
+        ctx,
+      );
       return parseMetadata(body);
     } catch (err) {
       if (err instanceof AccountClientError && err.status === 404) return null;
@@ -69,15 +92,53 @@ export class AccountClient {
     method: string,
     path: string,
     body?: unknown,
+    ctx?: AccountClientCtx,
   ): Promise<Record<string, unknown> | unknown[]> {
-    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        "Content-Type": "application/json",
+    const log = getLogger();
+    const startedAt = Date.now();
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.apiKey}`,
+      "Content-Type": "application/json",
+    };
+    if (ctx?.requestId) {
+      headers["X-Request-Id"] = ctx.requestId;
+    }
+
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch (err) {
+      log.error(
+        {
+          err,
+          direction: "outbound",
+          service: "account",
+          method,
+          path,
+          duration_ms: Date.now() - startedAt,
+          request_id: ctx?.requestId,
+        },
+        "outbound_request_failed",
+      );
+      throw err;
+    }
+
+    log.info(
+      {
+        direction: "outbound",
+        service: "account",
+        method,
+        path,
+        status: res.status,
+        duration_ms: Date.now() - startedAt,
+        request_id: ctx?.requestId,
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+      "outbound_request",
+    );
 
     if (!res.ok) {
       let detail = "";
