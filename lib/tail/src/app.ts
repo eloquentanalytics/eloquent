@@ -118,8 +118,13 @@ export function createTailApp(deps: AppDeps) {
 
   // (4) Tail auth middleware — guards /api/*. The /api/auth/* routes mounted
   // above are already attached, so this middleware effectively gates the
-  // streaming + whitelist CRUD endpoints below.
-  app.use("/api/*", createTailAuthMiddleware(db, eloquentApiKey));
+  // streaming + whitelist CRUD endpoints below. Also passed into the
+  // streaming sub-app: @hono/node-ws dispatches WebSocket upgrades through
+  // its own Hono instance (the sub-app), and parent-level middleware does
+  // NOT run on that path — the WS handler would see tailAuth as undefined
+  // and crash on `auth.scopes` access.
+  const tailAuth = createTailAuthMiddleware(db, eloquentApiKey);
+  app.use("/api/*", tailAuth);
 
   // (5) Streaming endpoint
   const { app: tailRoutes, injectWebSocket } = createTailEndpoint({
@@ -128,6 +133,7 @@ export function createTailApp(deps: AppDeps) {
     ringBuffer,
     keepaliveMs,
     maxConnections,
+    auth: tailAuth,
   });
   app.route("/", tailRoutes);
 

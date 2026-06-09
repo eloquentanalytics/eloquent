@@ -7,7 +7,7 @@
  *   - Default → HTTP chunked NDJSON
  */
 
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { createNodeWebSocket } from "@hono/node-ws";
 import type postgres from "postgres";
 import { randomUUID } from "node:crypto";
@@ -27,12 +27,21 @@ interface TailEndpointDeps {
   ringBuffer: LogRingBuffer;
   keepaliveMs: number;
   maxConnections: number;
+  /**
+   * Auth middleware. Must be mounted on THIS sub-app, not just the parent,
+   * because @hono/node-ws dispatches WebSocket upgrades through the Hono
+   * instance it was constructed with (the sub-app) — parent middleware
+   * doesn't run on that path. Without this, c.get("tailAuth") is undefined
+   * inside the WS handler and reading auth.scopes throws.
+   */
+  auth: MiddlewareHandler;
 }
 
 export function createTailEndpoint(deps: TailEndpointDeps) {
-  const { connections, ringBuffer, keepaliveMs, maxConnections } = deps;
+  const { connections, ringBuffer, keepaliveMs, maxConnections, auth } = deps;
 
   const app = new Hono();
+  app.use("/api/tail", auth);
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 
   // GET /api/tail — streaming endpoint
