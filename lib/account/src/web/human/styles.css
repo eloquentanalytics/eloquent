@@ -16,7 +16,7 @@
   --info-line: #b9d4f2;
   --ok-bg: #eafaf2;
   --radius: 10px;
-  color-scheme: light dark;
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
