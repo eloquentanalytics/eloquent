@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eloquent Models</title>
+<meta name="description" content="Browse, filter, and compare AI models across providers.">
+<link rel="stylesheet" href="/_human/styles.css">
+</head>
+<body>
+<div class="topbar">
+  <h1>Eloquent Models</h1>
+  <nav aria-label="Primary">
+    <a href="#models" aria-current="page">Models</a>
+    <a href="#presets">Presets</a>
+    <a href="#workers">Workers</a>
+  </nav>
+  <div class="spacer"></div>
+  <div class="account" id="account-info"></div>
+</div>
+
+<div class="wrap">
+  <div class="notice">
+    For programmatic access, use the <a href="/">agent console</a>. All controls on this page call the same JSON API.
+  </div>
+
+  <section id="models" class="card">
+    <h2>Model Catalog</h2>
+    <p class="desc">Browse AI models across providers. Filter by publisher, use case, quality tier, or search by name.</p>
+    <form id="browse-form" class="filter-bar">
+      <label>Search
+        <input name="search" placeholder="model name..." aria-label="Search models">
+      </label>
+      <label>Publisher
+        <input name="publisher" placeholder="openai" aria-label="Filter by publisher">
+      </label>
+      <label>Use case
+        <select name="usecase" aria-label="Filter by use case">
+          <option value="">All</option>
+          <option value="generalist">Generalist</option>
+          <option value="code">Code</option>
+          <option value="domain">Domain</option>
+        </select>
+      </label>
+      <label>Quality
+        <select name="quality_tier" aria-label="Filter by quality tier">
+          <option value="">All</option>
+          <option value="frontier">Frontier</option>
+          <option value="efficient">Efficient</option>
+          <option value="standard">Standard</option>
+        </select>
+      </label>
+      <label>Limit
+        <input name="limit" type="number" value="50" min="1" max="500" aria-label="Result limit">
+      </label>
+      <button type="submit">Search</button>
+    </form>
+    <output id="browse-output" aria-live="polite">
+      <p class="muted">Submit a search to browse models.</p>
+    </output>
+  </section>
+
+  <section id="model-detail" class="card" hidden>
+    <h2 id="detail-title">Model Detail</h2>
+    <output id="detail-output" aria-live="polite"></output>
+    <p><button id="detail-close" type="button">Back to list</button></p>
+  </section>
+
+  <section id="presets" class="card">
+    <h2>Presets</h2>
+    <p class="desc">Quick filters for common model selection patterns. Click a preset to see matching models.</p>
+    <div class="pills" id="preset-pills" role="group" aria-label="Preset filters"></div>
+    <output id="preset-output" aria-live="polite"></output>
+  </section>
+
+  <section id="workers" class="card">
+    <h2>Worker Pool</h2>
+    <p class="desc">Workers are specialist processes that execute inference. Each worker serves specific models via pattern matching.</p>
+    <output id="worker-output" aria-live="polite">
+      <p class="muted">Loading workers...</p>
+    </output>
+  </section>
+</div>
+
+<footer>
+  <p>For programmatic access, use the <a href="/">agent console</a>.</p>
+  <p><a href="/llms.txt">llms.txt</a> &middot; <a href="/api/surfaces">surface catalog</a></p>
+</footer>
+
+<script type="module" src="/_human/app.js"></script>
+</body>
+</html>
