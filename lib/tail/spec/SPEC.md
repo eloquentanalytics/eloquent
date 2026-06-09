@@ -165,6 +165,28 @@ it is reported as-is.
 There is no Axiom, Datadog, or Loki. Journald on the droplet is the sole
 log destination. Tail reads from that same journal.
 
+### 2.6 Reader auto-restart contract
+
+The journalctl child process can die without warning: signals from the
+host, journald rotation, OOM, transient ENOENT during package upgrades.
+The reader treats every exit that wasn't requested via `stop()` as
+recoverable and respawns the child after an exponential backoff:
+
+- Initial delay: **250 ms** after the first unexpected close.
+- Each subsequent close doubles the delay (500 ms, 1 s, 2 s, ...) up to a
+  hard cap of **10 s**.
+- The backoff counter resets to 250 ms as soon as a respawned child
+  successfully produces stdout data — the spawn is considered healthy
+  once it has emitted at least one byte.
+- An explicit `stop()` call sets a shutdown flag and cancels any pending
+  respawn timer; no further spawns happen.
+
+Every restart attempt emits a structured `journald reader restarting`
+log line via the configured logger (`attempt`, `delay_ms` fields) so
+operators can correlate `/health` flapping with reader churn. Operators
+should never see "silent dark" — a healthy `/health` response with the
+reader stuck after an unrecorded exit.
+
 ---
 
 ## 3. Interface — streaming connections
@@ -514,9 +536,22 @@ are `{"error": "<message>"}`.
 
 ### 8.1 `GET /health`
 
-Unauthenticated. Returns `{ status, service, db, journal, timestamp }`. The `db` field
-indicates whether the service can reach Postgres.
-The `journal` field indicates whether the service can read from journald.
+Unauthenticated. Returns `{ status, service, db, journal, timestamp }`.
+The `db` field indicates whether the service can reach Postgres.
+
+`journal` reports the **live** state of the journalctl child process, not
+just whether the JournalReader handle was constructed at startup:
+
+| Value | Meaning | HTTP status | `status` field |
+|-------|---------|-------------|----------------|
+| `following` | Reader exists and its child process is running. | 200 | `ok` |
+| `stopped` | Reader exists but the child has exited (see §2.6). | 503 | `degraded` |
+| `unavailable` | No reader was constructed (dev mode, journalctl not installed). | 200 | `ok` |
+
+`stopped` flips the response to HTTP 503 so Docker healthchecks and the
+load balancer can react. `unavailable` stays 200 because it is the
+expected state in local dev. The healthcheck does NOT itself trigger a
+restart — the reader's own auto-restart loop (§2.6) handles that.
 
 ### 8.2 `GET /api/tail`
 
