@@ -56,7 +56,13 @@
 
   <section id="auth" aria-label="Authentication">
     <h2>Authentication</h2>
-    <p class="muted">Bearer token or IP whitelist. Enter an API key for programmatic access.</p>
+    <p class="muted">Three options: <strong>Sign in</strong> for an interactive Auth0 session that also IP-whitelists the platform owner, an <strong>API key</strong> for programmatic access, or rely on an existing IP <strong>whitelist</strong> entry.</p>
+    <p>
+      <a href="/api/auth/login?returnTo=/" id="signin-link" role="button"
+         style="display:inline-block;padding:.4rem .75rem;background:#0366d6;color:#fff;text-decoration:none;border-radius:4px;font-weight:600;border:1px solid #0366d6">Sign in with Auth0</a>
+      <a href="/api/auth/logout" id="signout-link" role="button" hidden
+         style="display:inline-block;padding:.4rem .75rem;background:#fff;color:#b32020;text-decoration:none;border-radius:4px;font-weight:600;border:1px solid #b32020;margin-left:.5rem">Sign out</a>
+    </p>
     <div id="auth-status"></div>
     <form id="apikey-form" hidden>
       <label>API key
@@ -138,7 +144,10 @@
         <tr><td>POST</td><td>/api/whitelist</td><td>Add whitelist entry</td></tr>
         <tr><td>DELETE</td><td>/api/whitelist/:id</td><td>Remove whitelist entry</td></tr>
         <tr><td>PATCH</td><td>/api/whitelist/:id</td><td>Update whitelist entry</td></tr>
-        <tr><td>POST</td><td>/api/whitelist/auto</td><td>Auto-whitelist IP (internal)</td></tr>
+        <tr><td>GET</td><td>/api/auth/login</td><td>Redirect to Auth0 (owner gets auto-whitelisted)</td></tr>
+        <tr><td>GET</td><td>/api/auth/callback</td><td>Auth0 OIDC callback</td></tr>
+        <tr><td>GET</td><td>/api/auth/me</td><td>Current session (or 401)</td></tr>
+        <tr><td>GET</td><td>/api/auth/logout</td><td>Clear session cookie</td></tr>
         <tr><td>GET</td><td>/api/connections</td><td>List active connections</td></tr>
         <tr><td>DELETE</td><td>/api/connections/:id</td><td>Force disconnect</td></tr>
       </tbody>
