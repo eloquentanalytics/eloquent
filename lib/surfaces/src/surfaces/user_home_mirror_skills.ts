@@ -58,7 +58,7 @@ function skillBodyMarkdown(base: string): string {
           .join("\n")
       : `- **\`${SKILL_SLUG}\`** — Mirror the inbound request.`;
 
-  return `# ${primaryTool.name}
+  return `# ${SKILL_SLUG}
 
 ${primaryTool.description}
 

@@ -1,12 +1,12 @@
-import type { Backend } from "eloquentsurfaces";
+import type { Backend } from "./types.js";
 import { getSurfaceHandler } from "./handlers/get_surface.js";
 import { listSurfacesHandler } from "./handlers/list_surfaces.js";
 
 /**
- * The site Backend: two tools — `list_surfaces` (catalog query) and
+ * The surfaces Backend: two tools — `list_surfaces` (catalog query) and
  * `get_surface` (single surface lookup) — with their canonical descriptors.
  */
-export function createSiteBackend(): Backend {
+export function createSurfacesBackend(): Backend {
   return {
     handlers: {
       list_surfaces: listSurfacesHandler,

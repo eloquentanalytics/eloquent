@@ -114,3 +114,22 @@ export function commonErrorHandler(err: unknown, ctx: RequestContext): Response 
     headers: { "content-type": "application/problem+json" },
   });
 }
+
+/**
+ * Last-resort edge handler for Hono's app.onError. NOT where surfaces get
+ * their outcome — the primary error path is the per-surface traced wrapper
+ * (see tracer.ts) which calls commonErrorHandler before emission. This edge
+ * handler only catches throws that escape the surface layer entirely.
+ */
+export function edgeErrorHandler(err: unknown): Response {
+  const body = {
+    type: `${PROBLEM_BASE}internal`,
+    title: "Internal Server Error",
+    status: 500,
+    detail: err instanceof Error ? err.message : "An unexpected error occurred.",
+  };
+  return new Response(JSON.stringify(body), {
+    status: 500,
+    headers: { "content-type": "application/problem+json" },
+  });
+}

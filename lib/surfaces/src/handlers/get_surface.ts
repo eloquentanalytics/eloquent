@@ -1,5 +1,6 @@
-import { listSurfaces, ValidationError } from "eloquentsurfaces";
-import type { ToolHandler } from "eloquentsurfaces";
+import { listSurfaces } from "../registry.js";
+import { ValidationError } from "../errors.js";
+import type { ToolHandler } from "../types.js";
 
 /**
  * get_surface — returns a single surface by pattern_id.

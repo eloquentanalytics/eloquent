@@ -25,13 +25,13 @@ function buildExamples(config: MountContext["config"]): Record<string, { content
 API_KEY="YOUR_API_KEY"
 BASE_URL="${config.baseUrl}"
 
-# Invoke the echo tool
-curl -s -X POST "$BASE_URL/api/echo" \\
+# Invoke the list_surfaces tool
+curl -s -X POST "$BASE_URL/api/tools/list_surfaces" \\
   -H "Authorization: Bearer $API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "message": "Hello from cURL",
-    "tool": "mirror"
+    "tool": "list_surfaces"
   }' | jq .
 
 # Check balance
@@ -45,8 +45,8 @@ curl -s "$BASE_URL/api/balance" \\
 const API_KEY = "YOUR_API_KEY";
 const BASE_URL = "${config.baseUrl}";
 
-async function runEcho() {
-  const response = await fetch(\`\${BASE_URL}/api/echo\`, {
+async function runListSurfaces() {
+  const response = await fetch(\`\${BASE_URL}/api/tools/list_surfaces\`, {
     method: "POST",
     headers: {
       "Authorization": \`Bearer \${API_KEY}\`,
@@ -54,7 +54,7 @@ async function runEcho() {
     },
     body: JSON.stringify({
       message: "Hello from TypeScript",
-      tool: "mirror",
+      tool: "list_surfaces",
     }),
   });
 
@@ -62,7 +62,7 @@ async function runEcho() {
   console.log(\`Result: \${JSON.stringify(result)}\`);
 }
 
-runEcho();
+runListSurfaces();
 `,
     },
     python: {
@@ -73,16 +73,16 @@ import requests
 API_KEY = "YOUR_API_KEY"
 BASE_URL = "${config.baseUrl}"
 
-def run_echo():
+def run_list_surfaces():
     response = requests.post(
-        f"{BASE_URL}/api/echo",
+        f"{BASE_URL}/api/tools/list_surfaces",
         headers={
             "Authorization": f"Bearer {API_KEY}",
             "Content-Type": "application/json",
         },
         json={
             "message": "Hello from Python",
-            "tool": "mirror",
+            "tool": "list_surfaces",
         },
     )
     result = response.json()
@@ -90,7 +90,7 @@ def run_echo():
     return result
 
 if __name__ == "__main__":
-    run_echo()
+    run_list_surfaces()
 `,
     },
     "mcp-config": {

@@ -1,5 +1,5 @@
-import { listSurfaces } from "eloquentsurfaces";
-import type { ToolHandler } from "eloquentsurfaces";
+import { listSurfaces } from "../registry.js";
+import type { ToolHandler } from "../types.js";
 
 /**
  * list_surfaces — returns the full surface catalog from the registry.

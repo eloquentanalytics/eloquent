@@ -1,8 +1,12 @@
 /**
  * eloquentsurfaces — core public API. Framework-free: this module (and
  * everything it transitively imports) pulls in NO web framework. The Hono
- * adapter lives at `eloquentsurfaces/hono`; the deployable demo at
- * `eloquentsurfaces/reference`.
+ * adapter lives at `eloquentsurfaces/hono`; the static-asset helpers at
+ * `eloquentsurfaces/static`; the shared pino logger at `eloquentsurfaces/logger`.
+ *
+ * The deployable catalog service is wired through `src/service.ts` (the
+ * ServiceModule contract every monorepo service implements). See
+ * spec/website.md §ServiceModule contract.
  */
 
 // Types
@@ -45,6 +49,7 @@ export {
   UnauthorizedError,
   ValidationError,
   commonErrorHandler,
+  edgeErrorHandler,
 } from "./errors.js";
 
 // Registry + lifecycle

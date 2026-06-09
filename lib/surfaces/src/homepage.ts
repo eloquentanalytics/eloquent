@@ -1,10 +1,9 @@
-import { collectTools, listSurfaces } from "eloquentsurfaces";
-import type { SurfacesConfig } from "eloquentsurfaces";
+import { collectTools, listSurfaces } from "./registry.js";
+import type { SurfacesConfig } from "./types.js";
 
 /**
- * Agent-focused homepage override for the eloquentsurfaces catalog site.
- * Explains "this is the eloquentsurfaces catalog site" with tool invocation
- * examples and structured data for agent parsing.
+ * Agent-focused homepage fallback for the surfaces catalog deployment.
+ * Used when no prebuilt distribution is loaded at src/web/agent/.
  */
 export function renderAgentHomepage(config: SurfacesConfig): string {
   const surfaces = listSurfaces();
@@ -45,7 +44,7 @@ a{color:#0366d6}
 </head>
 <body>
 <h1>${config.serviceName}</h1>
-<p>This is the <strong>eloquentsurfaces</strong> catalog site — a self-referential deployment where the surface catalog is both the content and the queryable backend. ${surfaces.length} surfaces are registered and ${tools.length} tool(s) are available for programmatic queries.</p>
+<p>This is the <strong>eloquentsurfaces</strong> catalog — a self-referential deployment where the surface catalog is both the content and the queryable backend. ${surfaces.length} surfaces are registered and ${tools.length} tool(s) are available for programmatic queries.</p>
 <p class="view-toggle"><a href="/app/">Switch to human-readable view</a></p>
 
 <h2>Discovery Endpoints</h2>
@@ -72,8 +71,8 @@ ${surfaceList}
 }
 
 /**
- * Human-focused homepage override for the eloquentsurfaces catalog site.
- * Styled catalog page with discovery links, surface table, and curl examples.
+ * Human-focused homepage fallback for the surfaces catalog deployment.
+ * Used when no prebuilt distribution is loaded at src/web/human/.
  */
 export function renderHumanHomepage(config: SurfacesConfig): string {
   const surfaces = listSurfaces();
@@ -165,6 +164,8 @@ curl -s -X POST ${config.baseUrl}/api/tools/list_surfaces \\
   <pre>curl -s -X POST ${config.baseUrl}/api/tools/get_surface \\
   -H 'content-type: application/json' \\
   -d '{"pattern_id":"robots_txt"}' | jq .</pre>
+
+  <p class="muted" style="margin-top:2rem;border-top:1px solid #e0e0e0;padding-top:1rem;">For programmatic access, use the agent console at <a href="/">/</a>.</p>
 
 </body>
 </html>`;

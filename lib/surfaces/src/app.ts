@@ -1,40 +1,39 @@
 /**
- * createSiteApp — a deployable site that dogfoods eloquentsurfaces by exposing
- * a queryable catalog of every registered surface. Mirrors the wiring pattern
- * from src/reference/app.ts.
+ * createSurfacesApp — the deployable Hono factory for the surfaces catalog
+ * service. Registers every builtin surface plus the siteToolInvocationSurface,
+ * wires the catalog backend (list_surfaces + get_surface), serves the human
+ * SPA at /app/*, and delegates all other routing to mountAll.
+ *
+ * The ServiceModule (src/service.ts) wraps this with env parsing.
  */
 
 import { Hono } from "hono";
-import { honoAdapter } from "eloquentsurfaces/hono";
-import {
-  builtinSurfaces,
-  defaultSink,
-  mountAll,
-  registerSurface,
-  resetSurfaces,
-} from "eloquentsurfaces";
+import { honoAdapter } from "./adapters/hono.js";
 import {
   loadDistributions,
   mountDistributionAssets,
   type DistributionDirs,
-} from "eloquentsurfaces/static";
-import type { Principal, SurfacesConfig, TelemetrySink } from "eloquentsurfaces";
-import { createSiteBackend } from "./backend.js";
-import { renderAgentHomepage, renderHumanHomepage } from "./homepage.js";
+} from "./adapters/static.js";
+import { mountAll, registerSurface, resetSurfaces } from "./registry.js";
+import { builtinSurfaces } from "./surfaces/index.js";
 import { siteToolInvocationSurface } from "./surfaces/site_tool_invocation.js";
+import { defaultSink } from "./telemetry.js";
+import { createSurfacesBackend } from "./backend.js";
+import { renderAgentHomepage, renderHumanHomepage } from "./homepage.js";
+import type { Principal, SurfacesConfig, TelemetrySink } from "./types.js";
 
-export interface SiteAppOptions {
+export interface SurfacesAppOptions {
   telemetry?: TelemetrySink;
   /**
    * Prebuilt front-end dirs. When provided, the matching distribution's
    * index.html is served at `/` (agent vs human chosen by the agent_homepage
    * surface) and its assets are served under /_agent and /_human. The render
-   * functions below stay as the fallback when a dir is missing.
+   * functions in homepage.ts stay as the fallback when a dir is missing.
    */
   distributionDirs?: DistributionDirs;
 }
 
-export function createSiteApp(config: SurfacesConfig, opts: SiteAppOptions = {}): Hono {
+export function createSurfacesApp(config: SurfacesConfig, opts: SurfacesAppOptions = {}): Hono {
   // Start from a clean registry so repeated calls (tests, restarts) are safe.
   resetSurfaces();
   for (const surface of builtinSurfaces) registerSurface(surface);
@@ -63,12 +62,9 @@ export function createSiteApp(config: SurfacesConfig, opts: SiteAppOptions = {})
   // human-facing experience; / is the agent console.
   const humanHtml = distributions.human?.indexHtml ?? renderHumanHomepage(configWithContent);
   app.get("/app", (c) => c.redirect("/app/"));
-  app.get("/app/*", (c) => {
-    // Serve the SPA shell for all /app/* paths (client-side routing fallback).
-    return c.html(humanHtml);
-  });
+  app.get("/app/*", (c) => c.html(humanHtml));
 
-  const backend = createSiteBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: configWithContent,

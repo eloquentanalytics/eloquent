@@ -24,18 +24,17 @@
       "types": "./dist/adapters/static.d.ts",
       "import": "./dist/adapters/static.js"
     },
-    "./reference": {
-      "types": "./dist/reference/app.d.ts",
-      "import": "./dist/reference/app.js"
+    "./service": {
+      "types": "./dist/service.d.ts",
+      "import": "./dist/service.js"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && npm run copy-web",
+    "copy-web": "mkdir -p dist/web && cp -r src/web/agent dist/web/agent && cp -r src/web/human dist/web/human",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "example": "tsx examples/reference/index.ts",
-    "site": "npm run build && cd site && npm install && npm start"
+    "test:watch": "vitest"
   },
   "dependencies": {
     "hono": "^4.12.23",

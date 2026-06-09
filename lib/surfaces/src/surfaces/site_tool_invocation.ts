@@ -1,10 +1,13 @@
-import type { Principal, SurfaceRegistration, ToolCall } from "eloquentsurfaces";
+import type { Principal, SurfaceRegistration, ToolCall } from "../types.js";
 
 const SURFACE_ID = "site_tool_invocation";
 
 /**
  * Active surface: POST /api/tools/list_surfaces and POST /api/tools/get_surface.
  * Each route parses JSON body args, builds a ToolCall, and dispatches to the backend.
+ *
+ * NOT included in builtinSurfaces (see surfaces/index.ts) — this is the
+ * deployable's own catalog surface, registered by createSurfacesApp.
  */
 export const siteToolInvocationSurface: SurfaceRegistration = {
   metadata: {
@@ -13,7 +16,7 @@ export const siteToolInvocationSurface: SurfaceRegistration = {
     user_types: ["coding_agent"],
     description: "HTTP endpoints for querying the surface catalog programmatically",
     user_story:
-      "As an agent, I POST to /api/tools/list_surfaces or /api/tools/get_surface to query the catalog, because these traced tool endpoints let me discover and inspect every surface the site exposes.",
+      "As an agent, I POST to /api/tools/list_surfaces or /api/tools/get_surface to query the catalog, because these traced tool endpoints let me discover and inspect every surface the deployment exposes.",
     artifacts: ["POST /api/tools/list_surfaces", "POST /api/tools/get_surface"],
     detection_rule: "POST request to /api/tools/list_surfaces or /api/tools/get_surface",
   },
