@@ -75,6 +75,13 @@ export type { Logger, LoggerOptions } from "./logger.js";
 // Dispatch + backend helpers
 export { httpProxyHandler, runDispatch } from "./tool-call.js";
 
+// Hooks — cross-service integration helpers fired from a host service's request
+// lifecycle. Currently unused on main (tail self-hosts Auth0); brought over
+// from worktree-surfaces-bootstrap so consumers can adopt the alternative
+// design without rewriting the hook.
+export { autoWhitelistOwner } from "./hooks/tail-whitelist.js";
+export type { TailAutoWhitelistConfig } from "./hooks/tail-whitelist.js";
+
 // Library-shipped surfaces (explicit array; see surfaces/index.ts).
 // Account-federated surfaces are exported by name (not auto-mounted via the
 // builtins array) so host services can register them explicitly when they
