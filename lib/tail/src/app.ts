@@ -23,7 +23,8 @@ import { createTailEndpoint } from "./routes/tail.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import type { JournalReader, LogRingBuffer } from "./journal.js";
 import { ConnectionTracker } from "./lib/connections.js";
-import type { Logger } from "eloquentsurfaces";
+import { createLogger, type Logger } from "eloquentsurfaces";
+import { installHonoLogging } from "eloquentsurfaces/hono";
 
 export interface AppDeps {
   db: postgres.Sql;
@@ -77,18 +78,20 @@ export function createTailApp(deps: AppDeps) {
 
   const app = new Hono();
   const connections = new ConnectionTracker(db, maxConnections);
+  const log = logger ?? createLogger({ service: "tail" });
+
+  // (0) Logging install — root middleware. Emits one structured http_request
+  // line per request via the shared eloquentsurfaces logger (honors inbound
+  // X-Request-Id for cross-service correlation) and binds the same logger as
+  // the surfaces default-sink so surface_activation events route through it.
+  installHonoLogging(app, log);
 
   // (1) onError
   app.onError((err, c) => {
-    console.error(
-      JSON.stringify({
-        timestamp: new Date().toISOString(),
-        level: "error",
-        service: "tail",
-        error: err.message,
-        stack: err.stack,
-      }),
-    );
+    const requestId = (c as unknown as { get(k: string): unknown }).get("requestId") as
+      | string
+      | undefined;
+    log.error({ err, request_id: requestId }, "request_error");
     return c.json({ error: "Internal server error" }, 500);
   });
 
