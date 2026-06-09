@@ -89,6 +89,18 @@ const service: ServiceModule = {
             }),
           );
         },
+        onRestart(attempt, delayMs) {
+          console.warn(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: "warn",
+              service: "tail",
+              msg: "journald reader restarting",
+              attempt,
+              delay_ms: delayMs,
+            }),
+          );
+        },
       });
     } catch (err) {
       console.warn(

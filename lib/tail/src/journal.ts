@@ -11,7 +11,14 @@
  * no native addons, no FFI.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+
+/** Spawn function compatible with node:child_process.spawn — injectable for tests. */
+export type SpawnFn = (
+  command: string,
+  args: readonly string[],
+  options: Parameters<typeof nodeSpawn>[2],
+) => ChildProcess;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -40,6 +47,19 @@ export interface JournalReaderOptions {
   onError?: (err: Error) => void;
   /** Callback when the reader process exits. */
   onClose?: (code: number | null) => void;
+  /**
+   * Callback invoked when the reader schedules a respawn after an unexpected
+   * child exit (SPEC §SS2.5). `attempt` is 1 for the first restart, doubling
+   * delay on each subsequent failure. Use this to emit a structured log line
+   * without going through the onError channel.
+   */
+  onRestart?: (attempt: number, delayMs: number) => void;
+  /**
+   * Injectable spawn function. Defaults to `node:child_process.spawn`.
+   * Tests substitute this to simulate child lifecycles without touching the
+   * real journalctl binary.
+   */
+  spawn?: SpawnFn;
 }
 
 /** Handle returned by createJournalReader. */
@@ -258,6 +278,13 @@ export function parseJournalLine(line: string): LogEntry | null {
  * If journalctl is not available (e.g. dev mode on macOS), the spawn
  * will fail and onError is called.  The returned reader reports
  * `running === false`.
+ *
+ * Auto-restart (SPEC §SS2.5): when the spawned child exits for any reason
+ * other than an explicit `stop()`, the reader respawns after an exponential
+ * backoff (250ms, doubling, capped at 10s). The backoff resets to 250ms once
+ * a respawned child successfully produces stdout data. Use `onRestart` for
+ * structured operator logs; `onClose` still fires on every exit so existing
+ * call sites see the same event stream.
  */
 export function createJournalReader(
   options: JournalReaderOptions,
@@ -272,70 +299,120 @@ export function createJournalReader(
     args.push(`--since=${options.since}`);
   }
 
-  let child: ChildProcess;
+  const spawnFn: SpawnFn = options.spawn ?? nodeSpawn;
+
+  // Mutable state shared between start() and the returned handle.
+  let child: ChildProcess | null = null;
   let isRunning = false;
-
-  try {
-    child = spawn("journalctl", args, {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    isRunning = true;
-  } catch (err) {
-    options.onError?.(
-      err instanceof Error
-        ? err
-        : new Error(`Failed to spawn journalctl: ${err}`),
-    );
-    return {
-      stop() {},
-      get running() {
-        return false;
-      },
-    };
-  }
-
-  // Handle spawn errors (e.g. ENOENT when journalctl is not on PATH).
-  child.on("error", (err) => {
-    isRunning = false;
-    options.onError?.(err);
-  });
-
-  // Line-splitting buffer for stdout.
+  let shouldRestart = true;
+  let attempt = 0;
+  let respawnTimer: ReturnType<typeof setTimeout> | null = null;
+  // Line-splitting buffer for stdout — per-spawn, so a partial line from a
+  // dead child cannot poison the next respawn's parser.
   let buffer = "";
 
-  child.stdout!.on("data", (chunk: Buffer) => {
-    buffer += chunk.toString("utf8");
+  function start(): void {
+    buffer = "";
 
-    let newlineIdx: number;
-    while ((newlineIdx = buffer.indexOf("\n")) !== -1) {
-      const line = buffer.slice(0, newlineIdx).trim();
-      buffer = buffer.slice(newlineIdx + 1);
+    let spawned: ChildProcess;
+    try {
+      spawned = spawnFn("journalctl", args, {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      isRunning = false;
+      options.onError?.(
+        err instanceof Error
+          ? err
+          : new Error(`Failed to spawn journalctl: ${err}`),
+      );
+      scheduleRestart(null);
+      return;
+    }
 
-      if (line.length === 0) continue;
+    child = spawned;
+    isRunning = true;
 
-      const entry = parseJournalLine(line);
-      if (entry) {
-        options.onEntry(entry);
+    // Handle spawn errors (e.g. ENOENT when journalctl is not on PATH).
+    spawned.on("error", (err) => {
+      isRunning = false;
+      options.onError?.(err);
+    });
+
+    spawned.stdout!.on("data", (chunk: Buffer) => {
+      // Reset backoff on successful read — once we've seen output from this
+      // spawn, treat it as healthy.
+      attempt = 0;
+
+      buffer += chunk.toString("utf8");
+
+      let newlineIdx: number;
+      while ((newlineIdx = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, newlineIdx).trim();
+        buffer = buffer.slice(newlineIdx + 1);
+
+        if (line.length === 0) continue;
+
+        const entry = parseJournalLine(line);
+        if (entry) {
+          options.onEntry(entry);
+        }
       }
-    }
-  });
+    });
 
-  // Collect stderr for error reporting but do not treat every line as fatal.
-  child.stderr!.on("data", (chunk: Buffer) => {
-    const text = chunk.toString("utf8").trim();
-    if (text.length > 0) {
-      options.onError?.(new Error(`journalctl stderr: ${text}`));
-    }
-  });
+    // Collect stderr for error reporting but do not treat every line as fatal.
+    spawned.stderr!.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8").trim();
+      if (text.length > 0) {
+        options.onError?.(new Error(`journalctl stderr: ${text}`));
+      }
+    });
 
-  child.on("close", (code) => {
-    isRunning = false;
-    options.onClose?.(code);
-  });
+    spawned.on("close", (code) => {
+      isRunning = false;
+      options.onClose?.(code);
+      scheduleRestart(code);
+    });
+  }
+
+  function scheduleRestart(code: number | null): void {
+    if (!shouldRestart) return;
+
+    attempt += 1;
+    const delay = Math.min(250 * 2 ** (attempt - 1), 10_000);
+
+    options.onRestart?.(attempt, delay);
+    // Also emit through onError so existing log sinks surface the restart
+    // even when the caller hasn't wired up onRestart yet.
+    options.onError?.(
+      new Error(
+        `journalctl exited (code=${code}); restarting in ${delay}ms (attempt ${attempt})`,
+      ),
+    );
+
+    respawnTimer = setTimeout(() => {
+      respawnTimer = null;
+      if (!shouldRestart) return;
+      start();
+    }, delay);
+
+    // Don't keep the event loop alive solely for the respawn timer — if the
+    // process is shutting down, let it exit.
+    if (typeof respawnTimer.unref === "function") {
+      respawnTimer.unref();
+    }
+  }
+
+  start();
 
   return {
     stop() {
-      if (isRunning) {
+      shouldRestart = false;
+      if (respawnTimer) {
+        clearTimeout(respawnTimer);
+        respawnTimer = null;
+      }
+      if (child && isRunning) {
         child.kill("SIGTERM");
         isRunning = false;
       }
