@@ -10,7 +10,7 @@ import { Hono } from "hono";
 import { honoAdapter } from "../../src/adapters/hono.js";
 import { mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
-import { createReferenceBackend } from "../../src/reference/app.js";
+import { createSurfacesBackend } from "../../src/backend.js";
 import { agentSkillsIndexSurface } from "../../src/surfaces/agent_skills_index_surface.js";
 import type { Principal } from "../../src/types.js";
 
@@ -20,7 +20,7 @@ function makeApp() {
   registerSurface(agentSkillsIndexSurface);
 
   const app = new Hono();
-  const backend = createReferenceBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: { serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" },
@@ -68,7 +68,7 @@ describe("agent_skills_index_surface", () => {
       const res = await app.request("/.well-known/agent-skills/index.json");
       const body = await res.json();
       const skillNames = body.skills.map((s: { name: string }) => s.name);
-      expect(skillNames).toContain("mirror");
+      expect(skillNames).toContain("list_surfaces");
     });
   });
 });

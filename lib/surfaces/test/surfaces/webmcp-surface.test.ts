@@ -25,8 +25,8 @@ import { honoAdapter } from "../../src/adapters/hono.js";
 import { mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
 import { defaultSink } from "../../src/telemetry.js";
-import { createReferenceBackend } from "../../src/reference/app.js";
-import { edgeErrorHandler } from "../../src/reference/errors.js";
+import { createSurfacesBackend } from "../../src/backend.js";
+import { edgeErrorHandler } from "../../src/errors.js";
 import { webmcpSurface } from "../../src/surfaces/webmcp_surface.js";
 import type { Principal } from "../../src/types.js";
 
@@ -38,7 +38,7 @@ function makeApp() {
   const app = new Hono();
   app.onError((err) => edgeErrorHandler(err));
 
-  const backend = createReferenceBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: { serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" },
@@ -66,8 +66,8 @@ describe("webmcp_surface", () => {
       const app = makeApp();
       const res = await app.request("/webmcp.js");
       const body = await res.text();
-      expect(body).toContain("mirror");
-      expect(body).toContain("llm");
+      expect(body).toContain("list_surfaces");
+      expect(body).toContain("get_surface");
       expect(body).toContain("inputSchema");
     });
 

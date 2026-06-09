@@ -6,7 +6,7 @@
  *
  * Reference: eloquentpoll tests/unit/surfaces/composable-graph-export.test.ts
  * Adapted for eloquentsurfaces: manual registration pattern, tool name derived
- * from the first registered tool in the reference backend ("mirror"), and
+ * from the first registered tool in the surfaces backend ("list_surfaces"), and
  * generic tool field assertions instead of poll-specific fields.
  */
 
@@ -15,7 +15,7 @@ import { Hono } from "hono";
 import { honoAdapter } from "../../src/adapters/hono.js";
 import { mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
-import { createReferenceBackend } from "../../src/reference/app.js";
+import { createSurfacesBackend } from "../../src/backend.js";
 import { composableGraphExportSurface } from "../../src/surfaces/composable_graph_export.js";
 import type { Principal } from "../../src/types.js";
 
@@ -25,7 +25,7 @@ function makeApp() {
   registerSurface(composableGraphExportSurface);
 
   const app = new Hono();
-  const backend = createReferenceBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: { serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" },
@@ -50,8 +50,8 @@ describe("composable_graph_export", () => {
       const app = makeApp();
       const res = await app.request("/api/graph/node-spec");
       const body = await res.json();
-      // The reference backend registers "mirror" first; that becomes the node name.
-      expect(body.json_schema.name).toBe("mirror");
+      // The surfaces backend registers "list_surfaces" first; that becomes the node name.
+      expect(body.json_schema.name).toBe("list_surfaces");
       expect(body.json_schema).toHaveProperty("input");
       expect(body.json_schema).toHaveProperty("output");
       expect(body.json_schema.input).toHaveProperty("type");
@@ -62,7 +62,7 @@ describe("composable_graph_export", () => {
       const app = makeApp();
       const res = await app.request("/api/graph/node-spec");
       const body = await res.json();
-      expect(body.langchain_tool.name).toBe("mirror");
+      expect(body.langchain_tool.name).toBe("list_surfaces");
       expect(body.langchain_tool).toHaveProperty("description");
       expect(body.langchain_tool).toHaveProperty("parameters");
       expect(body.langchain_tool.parameters).toHaveProperty("type");

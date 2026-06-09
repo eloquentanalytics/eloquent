@@ -1,8 +1,8 @@
 /**
  * Reference: eloquentpoll tests/unit/surfaces/schema-first-routing-descriptions.test.ts
- * Adapted for eloquentsurfaces: createReferenceApp pattern extended to register
+ * Adapted for eloquentsurfaces: createSurfacesApp pattern extended to register
  * schemaFirstRoutingDescriptionsSurface, "Test Service" config, route assertions
- * keyed to /api/echo and /api/complete instead of /api/poll.
+ * keyed to /api/tools/list_surfaces and /api/tools/get_surface instead of /api/poll.
  */
 
 import { describe, it, expect } from "vitest";
@@ -10,7 +10,7 @@ import { Hono } from "hono";
 import { honoAdapter } from "../../src/adapters/hono.js";
 import { mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
-import { createReferenceBackend } from "../../src/reference/app.js";
+import { createSurfacesBackend } from "../../src/backend.js";
 import { schemaFirstRoutingDescriptionsSurface } from "../../src/surfaces/schema_first_routing_descriptions.js";
 import type { Principal } from "../../src/types.js";
 
@@ -20,7 +20,7 @@ function makeApp() {
   registerSurface(schemaFirstRoutingDescriptionsSurface);
 
   const app = new Hono();
-  const backend = createReferenceBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: { serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" },

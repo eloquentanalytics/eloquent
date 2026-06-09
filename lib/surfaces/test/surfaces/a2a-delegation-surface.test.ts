@@ -16,8 +16,8 @@ import { honoAdapter } from "../../src/adapters/hono.js";
 import { mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
 import { defaultSink } from "../../src/telemetry.js";
-import { createReferenceBackend } from "../../src/reference/backend.js";
-import { edgeErrorHandler } from "../../src/reference/errors.js";
+import { createSurfacesBackend } from "../../src/backend.js";
+import { edgeErrorHandler } from "../../src/errors.js";
 import { a2aDelegationSurface } from "../../src/surfaces/a2a_delegation_surface.js";
 import type { Principal } from "../../src/types.js";
 
@@ -29,7 +29,7 @@ function makeApp(resolvePrincipal?: () => Promise<Principal>) {
   const app = new Hono();
   app.onError((err) => edgeErrorHandler(err));
 
-  const backend = createReferenceBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: {
@@ -76,11 +76,11 @@ describe("a2a_delegation_surface", () => {
       const body = await res.json();
       expect(body.skills).toBeInstanceOf(Array);
       expect(body.skills.length).toBeGreaterThan(0);
-      // Reference backend registers "mirror" and "llm" tools
-      const mirrorSkill = body.skills.find((s: { id: string }) => s.id === "mirror");
-      expect(mirrorSkill).toBeDefined();
-      expect(mirrorSkill.name).toBe("mirror");
-      expect(mirrorSkill).toHaveProperty("description");
+      // Surfaces backend registers "list_surfaces" and "get_surface" tools
+      const skill = body.skills.find((s: { id: string }) => s.id === "list_surfaces");
+      expect(skill).toBeDefined();
+      expect(skill.name).toBe("list_surfaces");
+      expect(skill).toHaveProperty("description");
     });
   });
 

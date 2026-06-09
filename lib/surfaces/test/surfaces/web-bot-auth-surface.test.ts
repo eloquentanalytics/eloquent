@@ -15,8 +15,8 @@ import { honoAdapter } from "../../src/adapters/hono.js";
 import { mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
 import { defaultSink } from "../../src/telemetry.js";
-import { createReferenceBackend } from "../../src/reference/backend.js";
-import { edgeErrorHandler } from "../../src/reference/errors.js";
+import { createSurfacesBackend } from "../../src/backend.js";
+import { edgeErrorHandler } from "../../src/errors.js";
 import { webBotAuthSurface } from "../../src/surfaces/web_bot_auth_surface.js";
 import type { Principal } from "../../src/types.js";
 
@@ -28,7 +28,7 @@ function makeApp() {
   const app = new Hono();
   app.onError((err) => edgeErrorHandler(err));
 
-  const backend = createReferenceBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: { serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" },

@@ -25,8 +25,8 @@ import { honoAdapter } from "../../src/adapters/hono.js";
 import { mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
 import { defaultSink } from "../../src/telemetry.js";
-import { createReferenceBackend } from "../../src/reference/backend.js";
-import { edgeErrorHandler } from "../../src/reference/errors.js";
+import { createSurfacesBackend } from "../../src/backend.js";
+import { edgeErrorHandler } from "../../src/errors.js";
 import { costAwareInvocationSurface } from "../../src/surfaces/cost_aware_invocation.js";
 import type { Principal } from "../../src/types.js";
 
@@ -38,7 +38,7 @@ function makeApp() {
   const app = new Hono();
   app.onError((err) => edgeErrorHandler(err));
 
-  const backend = createReferenceBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: { serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" },
@@ -97,7 +97,7 @@ describe("cost_aware_invocation", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body.preset).toBe("nonexistent");
-      // The reference backend always has tools registered, so total_tools_available > 0.
+      // The surfaces backend always has tools registered, so total_tools_available > 0.
       expect(body.total_tools_available).toBeGreaterThan(0);
     });
 

@@ -39,8 +39,8 @@ import {
   SMAXAGE_STATIC,
   SMAXAGE_RESOURCE,
 } from "../../src/surfaces/static_anonymous_html.js";
-import { createReferenceBackend } from "../../src/reference/app.js";
-import { edgeErrorHandler } from "../../src/reference/errors.js";
+import { createSurfacesBackend } from "../../src/backend.js";
+import { edgeErrorHandler } from "../../src/errors.js";
 import type { Principal } from "../../src/types.js";
 
 function makeApp() {
@@ -51,7 +51,7 @@ function makeApp() {
   const app = new Hono();
   app.onError((err) => edgeErrorHandler(err));
 
-  const backend = createReferenceBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: { serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" },

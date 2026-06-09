@@ -8,7 +8,7 @@
  * Adapted for eloquentsurfaces: no fetchMock/LiteLLM — helpers are tested
  * directly against plain record objects, HTTP tests use the manual registration
  * pattern (resetSurfaces + registerSurface + mountAll) with collectTools() data
- * derived from the reference backend's tool descriptors.
+ * derived from the surfaces backend's tool descriptors.
  */
 
 import { describe, it, expect } from "vitest";
@@ -16,7 +16,7 @@ import { Hono } from "hono";
 import { honoAdapter } from "../../src/adapters/hono.js";
 import { mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
-import { createReferenceBackend } from "../../src/reference/app.js";
+import { createSurfacesBackend } from "../../src/backend.js";
 import {
   modelVariantSeoSurface,
   buildVariantSeoRows,
@@ -36,7 +36,7 @@ function makeApp() {
   registerSurface(modelVariantSeoSurface);
 
   const app = new Hono();
-  const backend = createReferenceBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: { serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" },
@@ -174,13 +174,13 @@ describe("model_variant_seo_surface HTTP", () => {
     expect(body.count).toBe(body.variants.length);
   });
 
-  it("GET /api/models includes mirror and llm tool variants from reference backend", async () => {
+  it("GET /api/models includes list_surfaces and get_surface tool variants from surfaces backend", async () => {
     const app = makeApp();
     const res = await app.request("http://test/api/models");
     const body = await res.json();
     const names = body.variants.map((v: { id: string }) => v.id);
-    expect(names).toContain("mirror");
-    expect(names).toContain("llm");
+    expect(names).toContain("list_surfaces");
+    expect(names).toContain("get_surface");
   });
 
   it("is registered on GET /api/surfaces", async () => {

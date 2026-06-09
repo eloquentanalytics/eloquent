@@ -27,7 +27,7 @@ import { honoAdapter } from "../../src/adapters/hono.js";
 import { collectOpenApiPaths, mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
 import { defaultSink } from "../../src/telemetry.js";
-import { edgeErrorHandler } from "../../src/reference/errors.js";
+import { edgeErrorHandler } from "../../src/errors.js";
 import { x402DepositSurface } from "../../src/surfaces/x402_deposit_surface.js";
 import type { Backend, Principal, RequestContext, ToolCall } from "../../src/types.js";
 

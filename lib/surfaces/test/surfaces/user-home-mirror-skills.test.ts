@@ -7,7 +7,7 @@
  * Reference: eloquentpoll tests/unit/surfaces/user-home-mirror-skills.test.ts
  * Adapted for eloquentsurfaces: manual registration pattern (resetSurfaces +
  * builtinSurfaces + registerSurface + mountAll), skill name derived from the
- * reference backend's "mirror" tool instead of "prevent-hallucinations-with-a-poll",
+ * surfaces backend's "list_surfaces" tool instead of "prevent-hallucinations-with-a-poll",
  * and service slug derived from config.serviceName rather than "eloquent-poll".
  */
 
@@ -16,7 +16,7 @@ import { Hono } from "hono";
 import { honoAdapter } from "../../src/adapters/hono.js";
 import { mountAll, registerSurface, resetSurfaces } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
-import { createReferenceBackend } from "../../src/reference/app.js";
+import { createSurfacesBackend } from "../../src/backend.js";
 import {
   userHomeMirrorSkillsSurface,
   SKILL_SLUG,
@@ -37,7 +37,7 @@ function makeApp() {
   registerSurface(userHomeMirrorSkillsSurface);
 
   const app = new Hono();
-  const backend = createReferenceBackend();
+  const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: { serviceName: TEST_SERVICE, baseUrl: TEST_BASE, contact: "ops@test.local" },
@@ -72,8 +72,8 @@ describe("user_home_mirror_skills", () => {
     it("references tool-derived content from collectTools()", () => {
       makeApp();
       const md = buildSkillMarkdown(TEST_BASE);
-      // Reference backend always registers "mirror" and "llm"
-      expect(md).toContain("mirror");
+      // Surfaces backend always registers "list_surfaces" and "get_surface"
+      expect(md).toContain("list_surfaces");
     });
   });
 

@@ -5,7 +5,7 @@
  *
  * Tests for the sdk_generated_examples_and_quickstarts surface.
  * Ported from eloquentpoll's sdk-generated-examples.test.ts.
- * Uses the manual registration pattern; /api/poll replaced with /api/echo.
+ * Uses the manual registration pattern; /api/poll replaced with /api/tools/list_surfaces.
  */
 
 import { describe, it, expect } from "vitest";
@@ -59,7 +59,7 @@ describe("sdk_generated_examples_and_quickstarts", () => {
       expect(res.headers.get("Content-Type")).toBe("text/x-shellscript");
       const text = await res.text();
       expect(text).toContain("curl");
-      expect(text).toContain("/api/echo");
+      expect(text).toContain("/api/tools/list_surfaces");
     });
 
     it("returns typescript example with fetch calls to tool endpoints", async () => {
@@ -69,7 +69,7 @@ describe("sdk_generated_examples_and_quickstarts", () => {
       expect(res.headers.get("Content-Type")).toBe("text/typescript");
       const text = await res.text();
       expect(text).toContain("fetch");
-      expect(text).toContain("/api/echo");
+      expect(text).toContain("/api/tools/list_surfaces");
     });
 
     it("returns python example with requests calls to tool endpoints", async () => {
@@ -79,7 +79,7 @@ describe("sdk_generated_examples_and_quickstarts", () => {
       expect(res.headers.get("Content-Type")).toBe("text/x-python");
       const text = await res.text();
       expect(text).toContain("requests");
-      expect(text).toContain("/api/echo");
+      expect(text).toContain("/api/tools/list_surfaces");
     });
 
     it("returns mcp-config example as JSON with mcpServers", async () => {

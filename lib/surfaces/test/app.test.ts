@@ -1,13 +1,13 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { honoAdapter } from "../src/adapters/hono.js";
-import { createReferenceApp } from "../src/reference/app.js";
+import { createSurfacesApp } from "../src/app.js";
 import { collectTools, mountAll, registerSurface, resetSurfaces } from "../src/registry.js";
 import type { SurfaceActivationEvent } from "../src/types.js";
 
 function makeApp() {
   const events: SurfaceActivationEvent[] = [];
-  const app = createReferenceApp(
+  const app = createSurfacesApp(
     { serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" },
     { telemetry: (e) => events.push(e) },
   );
@@ -48,11 +48,6 @@ describe("terminal surfaces", () => {
     expect(list.some((s) => s.pattern_id === "robots_txt")).toBe(true);
   });
 
-  // Regression for the openapi-not-mounted bug:
-  // surfaces declare per-route `openapi:` fragments and the agent_homepage +
-  // human_homepage advertise GET /api/openapi as a discovery endpoint, but no
-  // surface actually mounted that path — agents following the homepage link
-  // got 404. mountAll now mounts the aggregated document next to /api/surfaces.
   it("serves an OpenAPI document aggregated from every registered surface at /api/openapi", async () => {
     const { app } = makeApp();
     const res = await app.request("/api/openapi");
@@ -67,55 +62,51 @@ describe("terminal surfaces", () => {
     expect(doc.openapi).toMatch(/^3\./);
     expect(doc.info.title).toBe("Test Service");
 
-    // At minimum, fragments contributed by the builtin discovery surfaces
-    // (robots, sitemap, llms.txt, oauth discovery, api catalog, MCP card,
-    // A2A card) must be present in the aggregated paths map.
     expect(doc.paths["/robots.txt"]).toBeTruthy();
     expect(doc.paths["/llms.txt"]).toBeTruthy();
     expect(doc.paths["/.well-known/mcp/server-card.json"]).toBeTruthy();
   });
 
-  it("includes mirror + llm tools in the MCP server card", async () => {
+  it("includes list_surfaces + get_surface tools in the MCP server card", async () => {
     const { app } = makeApp();
     const res = await app.request("/.well-known/mcp/server-card.json");
     const card = (await res.json()) as { tools: Array<{ name: string }> };
     const names = card.tools.map((t) => t.name);
-    expect(names).toContain("mirror");
-    expect(names).toContain("llm");
+    expect(names).toContain("list_surfaces");
+    expect(names).toContain("get_surface");
   });
 });
 
 describe("dispatch", () => {
-  it("routes /api/echo to the mirror tool and tags the event", async () => {
+  it("routes /api/tools/list_surfaces to the list_surfaces tool and tags the event", async () => {
     const { app, events } = makeApp();
-    const res = await app.request("/api/echo", {
+    const res = await app.request("/api/tools/list_surfaces", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ hello: "world" }),
+      body: JSON.stringify({}),
     });
     expect(res.status).toBe(200);
-    const data = (await res.json()) as { echo: { tool: string; args: unknown } };
-    expect(data.echo.tool).toBe("mirror");
-    expect(data.echo.args).toEqual({ hello: "world" });
+    const data = (await res.json()) as Array<{ pattern_id: string }>;
+    expect(Array.isArray(data)).toBe(true);
+    expect(data.length).toBeGreaterThan(0);
 
-    const ev = events.find((e) => e.surface_id === "reference_tool_invocation");
-    expect(ev?.tool).toBe("mirror");
+    const ev = events.find((e) => e.surface_id === "site_tool_invocation");
+    expect(ev?.tool).toBe("list_surfaces");
     expect(ev?.outcome).toBe("ok");
   });
 
-  it("routes /api/complete to the llm tool (offline fabrication)", async () => {
+  it("routes /api/tools/get_surface to the get_surface tool", async () => {
     const { app, events } = makeApp();
-    const res = await app.request("/api/complete", {
+    const res = await app.request("/api/tools/get_surface", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ prompt: "is the sky blue?" }),
+      body: JSON.stringify({ pattern_id: "robots_txt" }),
     });
     expect(res.status).toBe(200);
-    const data = (await res.json()) as { tool: string; completion: string };
-    expect(data.tool).toBe("llm");
-    expect(typeof data.completion).toBe("string");
+    const data = (await res.json()) as { pattern_id: string };
+    expect(data.pattern_id).toBe("robots_txt");
 
-    const ev = events.find((e) => e.tool === "llm");
+    const ev = events.find((e) => e.tool === "get_surface");
     expect(ev).toBeDefined();
   });
 });
@@ -178,6 +169,6 @@ describe("collectTools", () => {
     makeApp();
     const tools = collectTools();
     const names = tools.map((t) => t.name).sort();
-    expect(names).toEqual(["llm", "mirror"]);
+    expect(names).toEqual(["get_surface", "list_surfaces"]);
   });
 });

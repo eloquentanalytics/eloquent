@@ -29,7 +29,7 @@ import {
 } from "../../src/registry.js";
 import { builtinSurfaces } from "../../src/surfaces/index.js";
 import { defaultSink } from "../../src/telemetry.js";
-import { edgeErrorHandler } from "../../src/reference/errors.js";
+import { edgeErrorHandler } from "../../src/errors.js";
 import { billingBalanceSurface } from "../../src/surfaces/billing_balance_surface.js";
 import type { Backend, Principal, RequestContext, ToolCall } from "../../src/types.js";
 

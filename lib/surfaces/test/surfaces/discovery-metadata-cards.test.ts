@@ -6,10 +6,10 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { createReferenceApp } from "../../src/reference/app.js";
+import { createSurfacesApp } from "../../src/app.js";
 
 function makeApp() {
-  return createReferenceApp({ serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" });
+  return createSurfacesApp({ serviceName: "Test Service", baseUrl: "http://test.local", contact: "ops@test.local" });
 }
 
 describe("discovery_metadata_cards", () => {
@@ -90,8 +90,8 @@ describe("discovery_metadata_cards", () => {
       const res = await app.request("/api/agent-card");
       const body = await res.json();
       expect(Array.isArray(body.interfaces.mcp.tools)).toBe(true);
-      expect(body.interfaces.mcp.tools).toContain("mirror");
-      expect(body.interfaces.mcp.tools).toContain("llm");
+      expect(body.interfaces.mcp.tools).toContain("list_surfaces");
+      expect(body.interfaces.mcp.tools).toContain("get_surface");
     });
   });
 });
