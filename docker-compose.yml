@@ -180,6 +180,12 @@ services:
       DATABASE_URL: ${TAIL_DATABASE_URL}
       ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__TAIL}
       TAIL_OWNER_EMAIL: ${TAIL_OWNER_EMAIL}
+      # journalctl inside the container has its own /etc/machine-id (random
+      # per container) so without this it looks for /var/log/journal/<wrong-
+      # machine-id>/ and finds nothing. Passing the directory root makes it
+      # read every machine-id subdir, which is what we want for a host-mounted
+      # journal that survives container recreates.
+      JOURNAL_PATH: /var/log/journal
       AUTH0_DOMAIN: ${AUTH0_DOMAIN}
       TAIL_AUTH0_CLIENT_ID: ${TAIL_AUTH0_CLIENT_ID}
       TAIL_AUTH0_CLIENT_SECRET: ${TAIL_AUTH0_CLIENT_SECRET}
