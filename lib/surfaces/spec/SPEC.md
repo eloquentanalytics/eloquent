@@ -976,6 +976,32 @@ points import Hono.
 - Default sink: `JSON.stringify(event)` to stdout (unchanged). Hosts wire Axiom
   via the sink, matching how `axiomLogger` is used in `src/app.ts`.
 
+## deployable_contract
+
+When deployed as a service in this monorepo, `eloquentsurfaces` ships through
+the standard `ServiceModule` contract in `src/service.ts`:
+
+```ts
+export interface ServiceModule {
+  name: "surfaces";
+  createApp(env: NodeJS.ProcessEnv): Promise<Hono>;
+}
+```
+
+`createApp(env)` parses env via `src/config.ts`, loads the prebuilt agent and
+human distributions from `src/web/{agent,human}/`, and delegates to
+`createSurfacesApp(deps)` in `src/app.ts`. The deployable concrete shape — the
+three-face routing (`GET /` agent, `GET /api/*` JSON, `GET /app/*` human), the
+catalog backend's two tools (`list_surfaces`, `get_surface`), the static asset
+mounting, and the `siteToolInvocationSurface` registration — lives in
+`spec/website.md`. The page-level specs for the two web shells live in
+`spec/web-agent.md` and `spec/web-human.md`.
+
+The earlier `mirror` + `llm` reference-tool sketch described in `reference_app`
+above documents the *library protocol*. The canonical deployable is the
+catalog service described in `website.md`. There is no longer a separate
+`src/reference/` entry point or `eloquentsurfaces/reference` public export.
+
 ## open_questions
 
 1. Tool schema *authoring* (location is resolved). **Resolved:** the descriptor

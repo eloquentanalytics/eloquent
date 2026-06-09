@@ -1,51 +1,84 @@
 # Website Spec
 
-The `site/` directory contains a standalone Node.js application that dogfoods the `eloquentsurfaces` library. Its content is the surface catalog itself: the site registers every builtin surface, adds two backend tools for querying the catalog, and serves a homepage that renders the registry into an HTML table. The result is self-referential -- agents discover the site through standard discovery endpoints, then query what surfaces exist through traced tool invocations.
+The surfaces service ships as one deployable that exposes its own catalog. The
+service registers every builtin surface, adds two backend tools for querying
+the catalog, and serves a homepage that renders the registry. The result is
+self-referential -- agents discover the service through standard discovery
+endpoints, then query what surfaces exist through traced tool invocations.
 
 ## How it works
 
-The site depends on the library via `"eloquentsurfaces": "file:.."`. It imports from three entry points:
+The service lives entirely inside `src/`. Internal modules use relative imports
+(`./adapters/hono.js`, `./registry.js`, etc.); there is no inner workspace and
+no `eloquentsurfaces` package import from within `lib/surfaces/` itself.
+External consumers still import the published package via the entry points
+declared in `package.json`:
 
-- `eloquentsurfaces` -- registry functions (`resetSurfaces`, `registerSurface`, `mountAll`, `listSurfaces`, `builtinSurfaces`), error classes (`ValidationError`), types, and `defaultSink`
-- `eloquentsurfaces/hono` -- the `honoAdapter` that bridges Hono's routing to the library's neutral `SurfaceRouter`
-- `hono` / `@hono/node-server` -- HTTP framework and Node.js server
+- `eloquentsurfaces` -- registry, error classes, types, telemetry sink
+- `eloquentsurfaces/hono` -- the `honoAdapter` that bridges Hono's routing to
+  the library's neutral `SurfaceRouter`
+- `eloquentsurfaces/static` -- prebuilt distribution loading and mounting
+- `eloquentsurfaces/logger` -- shared pino logger
 
-No build step. tsx runs TypeScript directly; `tsc --noEmit` is used only for type checking.
+The deployable is wired through `src/service.ts` (the `ServiceModule` contract
+shared with every other service in this monorepo). It is built with `tsc`; the
+service runs the compiled `dist/`.
 
 ## File structure
 
 ```
-site/
-  package.json                        private, type:module, file:.. dep
-  tsconfig.json                       ES2022 / NodeNext, noEmit
-  index.ts                            entry point: PORT/BASE_URL from env, serve()
-  app.ts                              createSiteApp(): registry wiring + mountAll
-  backend.ts                          createSiteBackend(): Backend with two tools
-  homepage.ts                         renderAgentHomepage() + renderHumanHomepage(): override renderers
+src/
+  service.ts                          ServiceModule { name, createApp(env) }
+  app.ts                              createSurfacesApp(deps): Hono + mountAll
+  backend.ts                          createSurfacesBackend(): { list_surfaces, get_surface }
+  config.ts                           env parsing (PORT, BASE_URL, distribution dirs)
+  homepage.ts                         renderAgentHomepage / renderHumanHomepage overrides
   handlers/
     list_surfaces.ts                  ToolHandler for list_surfaces
     get_surface.ts                    ToolHandler for get_surface
+  web/
+    mount.ts                          registerSurfacesWebSurfaces + static asset serving
+    agent/                            agent console distribution (index.html + app.js)
+    human/                            human dashboard distribution (index.html, app.js, styles.css)
   surfaces/
     site_tool_invocation.ts           SurfaceRegistration with mount() + openapi
 ```
 
 ## Wiring sequence (app.ts)
 
-`createSiteApp(config)` follows the same sequence as `src/reference/app.ts`:
+`createSurfacesApp(deps)` runs the following sequence:
 
 1. `resetSurfaces()` -- clear the global registry (safe for repeated calls in tests)
 2. Register all `builtinSurfaces` (robots_txt, sitemap_xml, a2a_agent_card, mcp_server_card, oauth_discovery, api_catalog, llms_txt, link_headers, agent_homepage, human_homepage)
-3. Register `siteToolInvocationSurface` (the site's own active surface)
-4. Build a `configWithOverrides` that merges `renderAgentHomepage` and `renderHumanHomepage` into `config.overrides` so the builtin homepage surfaces render site-specific content
+3. Register `siteToolInvocationSurface` (the service's own active surface for tool dispatch)
+4. Build a `configWithOverrides` that merges `renderAgentHomepage` and `renderHumanHomepage` into `config.overrides` so the builtin homepage surfaces render service-specific content
 5. Create a Hono app
-6. Create the backend via `createSiteBackend()`
+6. Create the backend via `createSurfacesBackend()`
 7. Call `mountAll(honoAdapter(app), { backend, config: configWithOverrides, telemetry, resolvePrincipal })` -- this validates tool references, wires dispatch/fail/principal into the adapter, and mounts every enabled surface (including agent_homepage which serves GET /) with tracing
+8. Call `registerSurfacesWebSurfaces(app, distributions)` from `web/mount.ts` to wire static-asset serving for the prebuilt agent + human distributions and the `/app/*` SPA shell
 
-The homepage is now a builtin surface (`agent_homepage`) with full tracing and catalog presence. The site overrides the stock renderer via `config.overrides`.
+The homepage is now a builtin surface (`agent_homepage`) with full tracing and catalog presence. The service overrides the stock renderer via `config.overrides`.
+
+## ServiceModule contract (service.ts)
+
+`src/service.ts` exports the standard `ServiceModule` shape every service in
+the monorepo implements:
+
+```ts
+export interface ServiceModule {
+  name: "surfaces";
+  createApp(env: NodeJS.ProcessEnv): Promise<Hono>;
+}
+```
+
+`createApp(env)` parses environment variables through `src/config.ts`, resolves
+the prebuilt distribution directories, and delegates to `createSurfacesApp`.
+The root composition root (`src/main.ts` at repo level) lazy-loads this module
+the same way it loads `lib/account/src/service.ts` and `lib/models/src/service.ts`.
 
 ## Backend (backend.ts)
 
-`createSiteBackend()` returns a `Backend` with:
+`createSurfacesBackend()` returns a `Backend` with:
 
 | Tool | Handler | Description |
 |---|---|---|
@@ -56,7 +89,7 @@ Both descriptors carry `readOnlyHint: true` and `openWorldHint: false` annotatio
 
 ## Handlers (handlers/*.ts)
 
-Each handler is a plain `ToolHandler` function (the unparameterized form, with `call.args` cast at runtime). This avoids a contravariance issue: `ToolHandler<{ category?: string }>` is not assignable to `Record<string, ToolHandler>` because `ToolHandler` is contravariant on `TArgs`. The reference `mirrorHandler` uses the same pattern.
+Each handler is a plain `ToolHandler` function (the unparameterized form, with `call.args` cast at runtime). This avoids a contravariance issue: `ToolHandler<{ category?: string }>` is not assignable to `Record<string, ToolHandler>` because `ToolHandler` is contravariant on `TArgs`. Casting `call.args` inside the handler body is the pragmatic fix.
 
 Handlers return plain data, never a `Response`. The dispatch pipeline serializes the return value to JSON and wraps it in a `DispatchResult` with a pre-built `Response`.
 
@@ -79,10 +112,10 @@ Errors thrown by handlers (e.g. `ValidationError`) propagate through the tracer'
 
 ## Homepage and human shell
 
-The surfaces site serves two audiences from one process on one origin:
+The surfaces service serves two audiences from one process on one origin:
 
-- **`GET /`** -- agent console. A tight, semantic, screenshot- and DOM-legible page listing the catalog's tools and the ServiceProfile decision object. Optimized for coding-agent comprehension. Served by the `agent_homepage` builtin surface.
-- **`GET /app` and `/app/*`** -- human shell. A visually rich, narrative-driven, accessible marketing/exploration page with the same catalog data rendered as exploration UX. Steers automation traffic to `/`. Served as a prebuilt distribution or via `config.overrides.human_homepage`.
+- **`GET /`** -- agent console. A tight, semantic, screenshot- and DOM-legible page listing the catalog's tools and the ServiceProfile decision object. Optimized for coding-agent comprehension. Served by the `agent_homepage` builtin surface. Page spec: `spec/web-agent.md`.
+- **`GET /app` and `/app/*`** -- human shell. A visually rich, narrative-driven, accessible exploration page with the same catalog data rendered as exploration UX. Steers automation traffic to `/`. Served as a prebuilt distribution or via `config.overrides.human_homepage`. Page spec: `spec/web-human.md`.
 
 The agent console links to the human shell via `config.humanAppPath` (default `/app`). The legacy `?view=human` query parameter is still honored as a fallback rendered inline by `agent_homepage`, but the primary human experience lives at `/app`.
 
@@ -116,33 +149,30 @@ The library renders the ServiceProfile three ways from one source:
 - **JSON-LD** via `renderServiceProfileJsonLd()` -- schema.org WebAPI structured data
 - **Markdown** via `renderServiceProfileMarkdown()` -- for llms.txt
 
-### Agent homepage site override
+### Agent homepage override
 
-`renderAgentHomepage(config)` -- agent-focused page explaining "this is the eloquentsurfaces catalog site" with tool invocation examples, discovery endpoint listing, and the full surface registry in a structured format.
+`renderAgentHomepage(config)` -- agent-focused page explaining "this is the eloquent surfaces catalog" with tool invocation examples, discovery endpoint listing, and the full surface registry in a structured format. Used as the fallback when no agent distribution is loaded; the prebuilt `src/web/agent/index.html` takes precedence when present.
 
-### Human homepage site override
+### Human homepage override
 
-`renderHumanHomepage(config)` -- styled HTML page with discovery links bar, surface catalog table, and curl examples for both tool endpoints.
+`renderHumanHomepage(config)` -- styled HTML page with discovery links bar, surface catalog table, and curl examples for both tool endpoints. Used as the fallback when no human distribution is loaded; the prebuilt `src/web/human/index.html` takes precedence when present.
 
 Both override renderers use minimal inline CSS, no external dependencies, no client-side JavaScript.
 
-## Entry point (index.ts)
-
-Reads `PORT` (default 3000) and `BASE_URL` (default `http://localhost:$PORT`) from environment variables, creates the app, and starts the `@hono/node-server`. Prints all available endpoints to stderr on startup.
-
 ## Running
 
+The service runs through the monorepo composition root. From the repo root:
+
 ```sh
-# From the repo root -- builds the library first, then starts the site
-npm run site
-
-# Or manually:
-npm run build
-cd site && npm install && npm start
-
-# Dev mode with file watching:
-cd site && npm run dev
+npm run build --workspace=lib/surfaces
+PORT=3000 BASE_URL=http://localhost:3000 \
+  node --experimental-vm-modules -e \
+    "import('./lib/surfaces/dist/service.js').then(m => m.default.createApp(process.env)).then(app => import('@hono/node-server').then(s => s.serve({fetch:app.fetch,port:Number(process.env.PORT)})))"
 ```
+
+In production the same `service.default.createApp(env)` is invoked by the
+monorepo's main process. The deployable URL is
+`https://surfaces.eloquentanalytics.com`.
 
 ## Endpoints
 
@@ -184,16 +214,14 @@ Tool invocations produce events with `tool: "list_surfaces"` or `tool: "get_surf
 
 ## Design choices to remember
 
-**Why `file:..` and not a published package?** The site lives inside the repo and tracks the library at head. `npm install` symlinks it. No version drift, no publish step during development.
+**Why no inner workspace?** Earlier drafts kept the deployable in a sibling `site/` directory with its own `package.json` depending on the library via `file:..`. That created two competing "reference" entry points and blocked the `ServiceModule` activation contract that every other service in the monorepo follows. Collapsing everything into `src/` means one build, one tsconfig, one set of imports, and one `service.ts` entry that the root composition root can boot.
 
-**Why tsx instead of a build step?** The site is a deployable demo, not a distributable library. tsx runs TypeScript directly with no `outDir`, no source maps to manage, no stale `dist/` to clean. `tsc --noEmit` catches type errors without producing output.
+**Why unparameterized `ToolHandler` with runtime casts?** The `Backend.handlers` record is typed `Record<string, ToolHandler>` where `ToolHandler` defaults to `ToolHandler<unknown>`. Because `ToolHandler` is contravariant on `TArgs`, a `ToolHandler<{ category?: string }>` is not assignable to `ToolHandler<unknown>`. Casting `call.args` inside the handler body is the pragmatic fix -- it avoids leaking generics into the Backend type.
 
-**Why unparameterized `ToolHandler` with runtime casts?** The `Backend.handlers` record is typed `Record<string, ToolHandler>` where `ToolHandler` defaults to `ToolHandler<unknown>`. Because `ToolHandler` is contravariant on `TArgs`, a `ToolHandler<{ category?: string }>` is not assignable to `ToolHandler<unknown>`. Casting `call.args` inside the handler body is the pragmatic fix -- it matches the reference `mirrorHandler` pattern and avoids leaking generics into the Backend type.
+**Why are there two homepage surfaces?** `agent_homepage` is an active surface that owns `GET /` and serves the agent console. `human_homepage` is declaration-only (no `mount()`) so it appears in the surface catalog -- agents discovering the service learn that a human view exists at `/app`. The human shell is served separately (as a prebuilt distribution wired by `web/mount.ts`), not by the `agent_homepage` surface. The legacy `?view=human` query param is still honored inline as a fallback. Telemetry traces as `agent_homepage` for all homepage requests regardless of view param.
 
-**Why are there two homepage surfaces?** `agent_homepage` is an active surface that owns `GET /` and serves the agent console. `human_homepage` is declaration-only (no `mount()`) so it appears in the surface catalog -- agents discovering the service learn that a human view exists at `/app`. The human shell is served separately (as a prebuilt distribution or via the site's own static routing), not by the `agent_homepage` surface. The legacy `?view=human` query param is still honored inline as a fallback. Telemetry traces as `agent_homepage` for all homepage requests regardless of view param.
+**How do homepage overrides and distributions work?** The `resolveHomepageHtml` function checks three tiers: (1) a prebuilt `Distribution` in `config.distributions`, (2) a renderer in `config.overrides`, (3) the stock renderer. This lets hosts serve a fully built SPA, a server-rendered page, or accept the generic default. See "Three-tier homepage resolution" in the Homepage section.
 
-**How do homepage overrides and distributions work?** The `resolveHomepageHtml` function checks three tiers: (1) a prebuilt `Distribution` in `config.distributions`, (2) a renderer in `config.overrides`, (3) the stock renderer. This lets hosts serve a fully built SPA (complete does this), a server-rendered page (the surfaces site does this), or accept the generic default. See "Three-tier homepage resolution" in the Homepage section.
+**What is `humanAppPath`?** `SurfacesConfig.humanAppPath` (default `/app`) tells the agent console where to link for "switch to human view." Hosts that serve their human SPA at a different path can override it. The stock renderers and the service both respect this field.
 
-**What is `humanAppPath`?** `SurfacesConfig.humanAppPath` (default `/app`) tells the agent console where to link for "switch to human view." Hosts that serve their human SPA at a different path can override it. The stock renderers and the site both respect this field.
-
-**Why `resetSurfaces()` at the top of `createSiteApp`?** The library's registry is a global singleton. Without the reset, calling `createSiteApp` twice (in tests, or if the module is re-imported) would throw "Surface already registered" errors. The reference app does the same thing.
+**Why `resetSurfaces()` at the top of `createSurfacesApp`?** The library's registry is a global singleton. Without the reset, calling `createSurfacesApp` twice (in tests, or if the module is re-imported) would throw "Surface already registered" errors.
