@@ -109,56 +109,9 @@ ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
 Run the per-service smoke scripts against production. These verify health
 endpoints, auth enforcement, OAuth gates, and API round-trips.
 
-### Models
-
-```bash
-node lib/models/scripts/smoke.mjs
-```
-
-Set `MODELS_API_KEY` for authenticated endpoint checks:
-
-```bash
-MODELS_API_KEY=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
-  "grep ELOQUENT_API_KEY__MODELS /opt/eloquent/.env | cut -d= -f2") \
-  node lib/models/scripts/smoke.mjs
-```
-
-### Agents
-
-```bash
-node lib/agents/scripts/smoke.mjs
-```
-
-With master key:
-
-```bash
-AGENTS_API_KEY=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
-  "grep ELOQUENT_API_KEY__AGENTS /opt/eloquent/.env | cut -d= -f2") \
-  node lib/agents/scripts/smoke.mjs
-```
-
-### Tail
-
-```bash
-ELOQUENT_API_KEY__TAIL=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
-  "grep ELOQUENT_API_KEY__TAIL /opt/eloquent/.env | cut -d= -f2") \
-  node lib/tail/scripts/smoke-prod.mjs
-```
-
-### Account (requires Playwright storage state)
-
-```bash
-npm run oauth:smoke --prefix lib/account
-```
-
-If the storage state has expired (bounces to Auth0), re-run:
-
-```bash
-ACCOUNT_BASE_URL=https://account.eloquentanalytics.com \
-  npm run oauth:setup --prefix lib/account
-```
-
 ### Quick health check (all services)
+
+Run this first to catch crash-looping containers:
 
 ```bash
 for svc in surfaces complete polls account agents models tail; do
@@ -167,6 +120,103 @@ for svc in surfaces complete polls account agents models tail; do
     | node -e "process.stdin.on('data',d=>{try{const j=JSON.parse(d);console.log(j.status,j.db||'')}catch{console.log(d.toString().trim())}})" \
     || echo "UNREACHABLE"
 done
+```
+
+### Surfaces (public, no auth needed)
+
+```bash
+node lib/surfaces/scripts/site-smoke.mjs
+```
+
+Checks: agent console at `/`, human shell at `/app/`, `/api/surfaces`
+catalog, `/api/openapi`, `/robots.txt`, `/.well-known/mcp.json`,
+`POST /api/tools/list_surfaces`, `/llms.txt`.
+
+### Complete (requires master key + specialist ID)
+
+```bash
+ELOQUENT_API_KEY=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
+  "grep ELOQUENT_API_KEY__COMPLETE /opt/eloquent/.env | cut -d= -f2") \
+MASTER_CALLER_SPECIALIST_ID=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
+  "grep MASTER_CALLER_SPECIALIST_ID /opt/eloquent/.env | cut -d= -f2") \
+  node lib/complete/scripts/smoke-job-board.mjs
+```
+
+Checks: `/health`, full async job lifecycle (submit → worker fetch →
+result delivery → result retrieval).
+
+### Polls (requires Chrome + interactive Google sign-in on first run)
+
+```bash
+cd lib/polls && npx tsx scripts/production-smoke.ts
+```
+
+Pass `HEADED=1` to watch the browser. First run opens a headed Chrome
+window for Google OAuth. Subsequent runs replay the session headlessly.
+
+Checks: full poll lifecycle (create question → generate options → submit
+→ watch results until completion).
+
+### Models
+
+```bash
+MODELS_API_KEY=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
+  "grep ELOQUENT_API_KEY__MODELS /opt/eloquent/.env | cut -d= -f2") \
+  node lib/models/scripts/smoke.mjs
+```
+
+Checks: `/health`, discovery endpoints (`/robots.txt`, `/llms.txt`,
+`/.well-known/agent.json`), OAuth gates on `/` and `/app/`, API auth
+enforcement, models catalog, presets, workers.
+
+### Agents
+
+```bash
+AGENTS_API_KEY=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
+  "grep ELOQUENT_API_KEY__AGENTS /opt/eloquent/.env | cut -d= -f2") \
+  node lib/agents/scripts/smoke.mjs
+```
+
+Checks: `/health`, discovery endpoints, OAuth gates, API auth
+enforcement, agent definitions list.
+
+### Tail (requires Node 22+ for WebSocket global)
+
+```bash
+ELOQUENT_API_KEY__TAIL=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
+  "grep ELOQUENT_API_KEY__TAIL /opt/eloquent/.env | cut -d= -f2") \
+  node lib/tail/scripts/smoke-prod.mjs
+```
+
+Checks: `/health` with `journal:"following"`, WebSocket upgrade +
+connection, real-time log frame delivery (sends marker requests, waits
+for them to appear on the stream).
+
+### Account (requires Playwright storage state)
+
+```bash
+ACCOUNT_BASE_URL=https://account.eloquentanalytics.com \
+  npm run oauth:smoke --prefix lib/account
+```
+
+If the storage state has expired (bounces to Auth0), re-run setup first:
+
+```bash
+ACCOUNT_BASE_URL=https://account.eloquentanalytics.com \
+  npm run oauth:setup --prefix lib/account
+```
+
+Checks: `/app/` dashboard renders, `/api/auth/me` returns session,
+`/api/specialists/<id>` works with cookie-only auth, `/` agent shell
+serves.
+
+### Environment audit
+
+Verify all env vars referenced in `docker-compose.yml` are present and
+non-empty in the Droplet's `.env`:
+
+```bash
+bash scripts/audit-prod-env.sh
 ```
 
 ## Rollback
