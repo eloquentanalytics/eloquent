@@ -11,7 +11,7 @@
 --
 --   psql "$ADMIN_URI/eloquent" \
 --     -v polls_pw="'...'" -v complete_pw="'...'" -v account_pw="'...'" \
---     -v tail_pw="'...'" \
+--     -v agents_pw="'...'" -v models_pw="'...'" -v tail_pw="'...'" \
 --     -f db/bootstrap.sql
 --
 -- For environments provisioned before the `eloquentcomplete` → `complete`
@@ -35,6 +35,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'account') THEN
     CREATE ROLE account LOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'agents') THEN
+    CREATE ROLE agents LOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'models') THEN
+    CREATE ROLE models LOGIN;
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tail') THEN
     CREATE ROLE tail LOGIN;
   END IF;
@@ -44,18 +50,24 @@ $$;
 ALTER ROLE polls    PASSWORD :polls_pw;
 ALTER ROLE complete PASSWORD :complete_pw;
 ALTER ROLE account  PASSWORD :account_pw;
+ALTER ROLE agents   PASSWORD :agents_pw;
+ALTER ROLE models   PASSWORD :models_pw;
 ALTER ROLE tail     PASSWORD :tail_pw;
 
 -- 2. Each role owns its own schema (so it can create and alter its own tables).
 CREATE SCHEMA IF NOT EXISTS polls    AUTHORIZATION polls;
 CREATE SCHEMA IF NOT EXISTS complete AUTHORIZATION complete;
 CREATE SCHEMA IF NOT EXISTS account  AUTHORIZATION account;
+CREATE SCHEMA IF NOT EXISTS agents   AUTHORIZATION agents;
+CREATE SCHEMA IF NOT EXISTS models   AUTHORIZATION models;
 CREATE SCHEMA IF NOT EXISTS tail     AUTHORIZATION tail;
 
 -- 3. Unqualified table names resolve to the role's own schema first.
 ALTER ROLE polls    SET search_path = polls, public;
 ALTER ROLE complete SET search_path = complete, public;
 ALTER ROLE account  SET search_path = account, public;
+ALTER ROLE agents   SET search_path = agents, public;
+ALTER ROLE models   SET search_path = models, public;
 ALTER ROLE tail     SET search_path = tail, public;
 
 -- 4. Documented exceptions (cross-schema reads).
@@ -76,6 +88,10 @@ ALTER ROLE tail     SET search_path = tail, public;
 --       same hot auth path. See lib/polls/src/lib/account-reads.ts.
 --   (c) `account` reads `polls` and `complete` for migration / cross-reference
 --       reporting. Not a hot path.
+--   (d) `agents` reads `account.api_keys` + `account.specialists` on the
+--       hot auth path. See lib/agents/src/middleware/auth.ts.
+--   (e) `models` reads `account.api_keys` + `account.specialists` on the
+--       hot auth path. See lib/models/src/middleware/auth.ts.
 --   (f) `tail` reads `account.api_keys` + `account.specialists` to resolve
 --       bearer tokens that arrive on the tail streaming connection. Hot path
 --       for every websocket / SSE / chunked-HTTP read. See
@@ -116,6 +132,18 @@ GRANT USAGE ON SCHEMA complete TO account;
 GRANT SELECT ON ALL TABLES IN SCHEMA complete TO account;
 ALTER DEFAULT PRIVILEGES FOR ROLE complete IN SCHEMA complete
   GRANT SELECT ON TABLES TO account;
+
+-- agents reads account (hot auth path: API key lookups) -- exception (d)
+GRANT USAGE ON SCHEMA account TO agents;
+GRANT SELECT ON ALL TABLES IN SCHEMA account TO agents;
+ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
+  GRANT SELECT ON TABLES TO agents;
+
+-- models reads account (hot auth path: API key lookups) -- exception (e)
+GRANT USAGE ON SCHEMA account TO models;
+GRANT SELECT ON ALL TABLES IN SCHEMA account TO models;
+ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
+  GRANT SELECT ON TABLES TO models;
 
 -- tail reads account (hot auth path: bearer token resolution on streaming
 -- connections, whitelist enforcement) -- exception (f)
