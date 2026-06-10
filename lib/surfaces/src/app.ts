@@ -1,25 +1,22 @@
 /**
  * createSurfacesApp — the deployable Hono factory for the surfaces catalog
  * service. Registers every builtin surface plus the siteToolInvocationSurface,
- * wires the catalog backend (list_surfaces + get_surface), serves the human
- * SPA at /app/*, and delegates all other routing to mountAll.
+ * wires the catalog backend (list_surfaces + get_surface), and delegates the
+ * human SPA + static-asset mounting to registerSurfacesWebSurfaces.
  *
  * The ServiceModule (src/service.ts) wraps this with env parsing.
  */
 
 import { Hono } from "hono";
 import { honoAdapter } from "./adapters/hono.js";
-import {
-  loadDistributions,
-  mountDistributionAssets,
-  type DistributionDirs,
-} from "./adapters/static.js";
+import { loadDistributions, type DistributionDirs } from "./adapters/static.js";
 import { mountAll, registerSurface, resetSurfaces } from "./registry.js";
 import { builtinSurfaces } from "./surfaces/index.js";
 import { siteToolInvocationSurface } from "./surfaces/site_tool_invocation.js";
 import { defaultSink } from "./telemetry.js";
 import { createSurfacesBackend } from "./backend.js";
 import { renderAgentHomepage, renderHumanHomepage } from "./homepage.js";
+import { registerSurfacesWebSurfaces } from "./web/mount.js";
 import type { Principal, SurfacesConfig, TelemetrySink } from "./types.js";
 
 export interface SurfacesAppOptions {
@@ -55,21 +52,18 @@ export function createSurfacesApp(config: SurfacesConfig, opts: SurfacesAppOptio
 
   const app = new Hono();
 
-  if (opts.distributionDirs) mountDistributionAssets(app, opts.distributionDirs);
-
-  // Human shell at /app — serves the human distribution's index.html (or the
-  // override renderer as fallback). Per SERVICE_ACTIVATION, /app is the
-  // human-facing experience; / is the agent console.
-  const humanHtml = distributions.human?.indexHtml ?? renderHumanHomepage(configWithContent);
-  app.get("/app", (c) => c.redirect("/app/"));
-  app.get("/app/*", (c) => c.html(humanHtml));
-
   const backend = createSurfacesBackend();
   mountAll(honoAdapter(app), {
     backend,
     config: configWithContent,
     telemetry: opts.telemetry ?? defaultSink,
     resolvePrincipal: async (): Promise<Principal> => ({ kind: "anonymous" }),
+  });
+
+  registerSurfacesWebSurfaces(app, {
+    distributionDirs: opts.distributionDirs,
+    distributions,
+    humanFallbackHtml: renderHumanHomepage(configWithContent),
   });
 
   return app;
