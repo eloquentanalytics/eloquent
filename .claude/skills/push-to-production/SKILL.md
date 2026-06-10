@@ -106,8 +106,10 @@ ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
 
 ## Post-deploy smoke tests
 
-Run the per-service smoke scripts against production. These verify health
-endpoints, auth enforcement, OAuth gates, and API round-trips.
+Smoke scripts are bundled in `${CLAUDE_SKILL_DIR}/scripts/`. Run them
+against production to verify health, auth, OAuth gates, and API
+round-trips. Three services (complete, polls, account) have heavier
+deps and must run from their service directories.
 
 ### Quick health check (all services)
 
@@ -125,44 +127,19 @@ done
 ### Surfaces (public, no auth needed)
 
 ```bash
-node lib/surfaces/scripts/site-smoke.mjs
+node ${CLAUDE_SKILL_DIR}/scripts/smoke-surfaces.mjs
 ```
 
 Checks: agent console at `/`, human shell at `/app/`, `/api/surfaces`
 catalog, `/api/openapi`, `/robots.txt`, `/.well-known/mcp.json`,
 `POST /api/tools/list_surfaces`, `/llms.txt`.
 
-### Complete (requires master key + specialist ID)
-
-```bash
-ELOQUENT_API_KEY=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
-  "grep ELOQUENT_API_KEY__COMPLETE /opt/eloquent/.env | cut -d= -f2") \
-MASTER_CALLER_SPECIALIST_ID=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
-  "grep MASTER_CALLER_SPECIALIST_ID /opt/eloquent/.env | cut -d= -f2") \
-  node lib/complete/scripts/smoke-job-board.mjs
-```
-
-Checks: `/health`, full async job lifecycle (submit → worker fetch →
-result delivery → result retrieval).
-
-### Polls (requires Chrome + interactive Google sign-in on first run)
-
-```bash
-cd lib/polls && npx tsx scripts/production-smoke.ts
-```
-
-Pass `HEADED=1` to watch the browser. First run opens a headed Chrome
-window for Google OAuth. Subsequent runs replay the session headlessly.
-
-Checks: full poll lifecycle (create question → generate options → submit
-→ watch results until completion).
-
 ### Models
 
 ```bash
 MODELS_API_KEY=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
   "grep ELOQUENT_API_KEY__MODELS /opt/eloquent/.env | cut -d= -f2") \
-  node lib/models/scripts/smoke.mjs
+  node ${CLAUDE_SKILL_DIR}/scripts/smoke-models.mjs
 ```
 
 Checks: `/health`, discovery endpoints (`/robots.txt`, `/llms.txt`,
@@ -174,7 +151,7 @@ enforcement, models catalog, presets, workers.
 ```bash
 AGENTS_API_KEY=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
   "grep ELOQUENT_API_KEY__AGENTS /opt/eloquent/.env | cut -d= -f2") \
-  node lib/agents/scripts/smoke.mjs
+  node ${CLAUDE_SKILL_DIR}/scripts/smoke-agents.mjs
 ```
 
 Checks: `/health`, discovery endpoints, OAuth gates, API auth
@@ -185,14 +162,39 @@ enforcement, agent definitions list.
 ```bash
 ELOQUENT_API_KEY__TAIL=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
   "grep ELOQUENT_API_KEY__TAIL /opt/eloquent/.env | cut -d= -f2") \
-  node lib/tail/scripts/smoke-prod.mjs
+  node ${CLAUDE_SKILL_DIR}/scripts/smoke-tail.mjs
 ```
 
 Checks: `/health` with `journal:"following"`, WebSocket upgrade +
 connection, real-time log frame delivery (sends marker requests, waits
 for them to appear on the stream).
 
-### Account (requires Playwright storage state)
+### Complete (run from service dir — imports worker-sdk)
+
+```bash
+ELOQUENT_API_KEY=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
+  "grep ELOQUENT_API_KEY__COMPLETE /opt/eloquent/.env | cut -d= -f2") \
+MASTER_CALLER_SPECIALIST_ID=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
+  "grep MASTER_CALLER_SPECIALIST_ID /opt/eloquent/.env | cut -d= -f2") \
+  node lib/complete/scripts/smoke-job-board.mjs
+```
+
+Checks: `/health`, full async job lifecycle (submit, worker fetch,
+result delivery, result retrieval). Must run from repo root because it
+imports `../dist/src/worker-sdk.js`.
+
+### Polls (run from service dir — requires tsx + Chrome)
+
+```bash
+cd lib/polls && npx tsx scripts/production-smoke.ts
+```
+
+Pass `HEADED=1` to watch the browser. First run opens a headed Chrome
+window for Google OAuth. Subsequent runs replay the session headlessly.
+Checks: full poll lifecycle (create question, generate options, submit,
+watch results until completion).
+
+### Account (run from service dir — requires Playwright)
 
 ```bash
 ACCOUNT_BASE_URL=https://account.eloquentanalytics.com \
@@ -216,7 +218,7 @@ Verify all env vars referenced in `docker-compose.yml` are present and
 non-empty in the Droplet's `.env`:
 
 ```bash
-bash scripts/audit-prod-env.sh
+bash ${CLAUDE_SKILL_DIR}/scripts/audit-prod-env.sh
 ```
 
 ## Rollback
