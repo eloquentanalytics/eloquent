@@ -29,6 +29,7 @@ import {
   getCookie,
   type SessionData,
 } from "../lib/session.js";
+import { autoWhitelistOwner, type TailAutoWhitelistConfig } from "eloquentsurfaces";
 
 export interface AuthRoutesOptions {
   db: postgres.Sql;
@@ -42,6 +43,8 @@ export interface AuthRoutesOptions {
   accountBaseUrl: string;
   /** When true, Set-Cookie carries `; Secure`. False in local dev (no HTTPS). */
   secureCookies?: boolean;
+  /** Optional tail auto-whitelist config (SPEC §5.2). */
+  tailAutoWhitelist?: TailAutoWhitelistConfig;
 }
 
 /**
@@ -209,6 +212,22 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
 
     const sealed = await sealSession(sessionData, auth0Secret);
     setSessionCookie(c, sealed, { secure: secureCookies });
+
+    // Tail auto-whitelist: if the owner just logged in, whitelist their IP.
+    // Surfaces reads TAIL_API_KEY / TAIL_BASE_URL from process.env — no
+    // per-service config plumbing required.
+    {
+      const clientIp = c.req.header("x-forwarded-for")?.split(",")[0]?.trim()
+        ?? c.req.header("x-real-ip") ?? "";
+      if (clientIp) {
+        autoWhitelistOwner(
+          opts.tailAutoWhitelist ?? {},
+          payload.sub,
+          clientIp,
+          payload.email,
+        );
+      }
+    }
 
     // Resolve returnTo and clear the cookie. Both Set-Cookie writes use
     // `{ append: true }` (the helper already does, here we do it inline).

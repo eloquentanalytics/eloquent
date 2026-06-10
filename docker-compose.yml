@@ -37,6 +37,7 @@ services:
       - polls
       - account
       - agents
+      - models
       - tail
 
   surfaces:
@@ -158,6 +159,33 @@ services:
       AUTH0_CLIENT_ID: ${AGENTS_AUTH0_CLIENT_ID}
       AUTH0_CLIENT_SECRET: ${AGENTS_AUTH0_CLIENT_SECRET}
       AUTH0_SECRET: ${AUTH0_SECRET}
+      # Tail auto-whitelist: surfaces reads this from process.env (SPEC §5.2).
+      TAIL_API_KEY: ${ELOQUENT_API_KEY__TAIL}
+    depends_on:
+      - account
+
+  models:
+    build: .
+    image: eloquent:latest
+    restart: unless-stopped
+    logging: *default-logging
+    env_file:
+      - .env
+    environment:
+      ELOQUENT_SERVICE: models
+      PORT: "3000"
+      NODE_ENV: production
+      APP_BASE_URL: https://models.eloquentanalytics.com
+      DATABASE_URL: ${MODELS_DATABASE_URL}
+      ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__MODELS}
+      ACCOUNT_BASE_URL: http://account:3000
+      ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__MODELS}
+      AUTH0_DOMAIN: ${AUTH0_DOMAIN}
+      AUTH0_CLIENT_ID: ${MODELS_AUTH0_CLIENT_ID}
+      AUTH0_CLIENT_SECRET: ${MODELS_AUTH0_CLIENT_SECRET}
+      AUTH0_SECRET: ${AUTH0_SECRET}
+      # Tail auto-whitelist: surfaces reads this from process.env (SPEC §5.2).
+      TAIL_API_KEY: ${ELOQUENT_API_KEY__TAIL}
     depends_on:
       - account
 

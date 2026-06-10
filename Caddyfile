@@ -20,6 +20,14 @@ account.eloquentanalytics.com {
 	reverse_proxy account:3000
 }
 
+agents.eloquentanalytics.com {
+	reverse_proxy agents:3000
+}
+
+models.eloquentanalytics.com {
+	reverse_proxy models:3000
+}
+
 tail.eloquentanalytics.com {
 	reverse_proxy tail:3000
 }

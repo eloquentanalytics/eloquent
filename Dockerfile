@@ -33,8 +33,12 @@ COPY lib/surfaces/ lib/surfaces/
 COPY lib/agents/package.json lib/agents/package-lock.json lib/agents/
 RUN cd lib/agents && npm ci
 
-# tail also consumes surfaces via file: link — surfaces sources are already
-# present from the agents stage above, so we can npm ci directly.
+# models also consumes surfaces via file: link — surfaces sources are already
+# present from the agents stage above.
+COPY lib/models/package.json lib/models/package-lock.json lib/models/
+RUN cd lib/models && npm ci
+
+# tail also consumes surfaces via file: link.
 COPY lib/tail/package.json lib/tail/package-lock.json lib/tail/
 RUN cd lib/tail && npm ci
 
@@ -49,6 +53,7 @@ RUN cd lib/polls && npm run build
 RUN cd lib/complete && npm run build
 RUN cd lib/account && npm run build
 RUN cd lib/agents && npm run build
+RUN cd lib/models && npm run build
 RUN cd lib/tail && npm run build
 
 ENV PORT=3000 NODE_ENV=production
