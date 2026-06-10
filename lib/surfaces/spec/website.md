@@ -31,7 +31,7 @@ src/
   service.ts                          ServiceModule { name, createApp(env) }
   app.ts                              createSurfacesApp(deps): Hono + mountAll
   backend.ts                          createSurfacesBackend(): { list_surfaces, get_surface }
-  config.ts                           env parsing (PORT, BASE_URL, distribution dirs)
+  config.ts                           env parsing (PORT, BASE_URL, SERVICE_NAME, CONTACT)
   homepage.ts                         renderAgentHomepage / renderHumanHomepage overrides
   handlers/
     list_surfaces.ts                  ToolHandler for list_surfaces
@@ -75,6 +75,18 @@ export interface ServiceModule {
 the prebuilt distribution directories, and delegates to `createSurfacesApp`.
 The root composition root (`src/main.ts` at repo level) lazy-loads this module
 the same way it loads `lib/account/src/service.ts` and `lib/models/src/service.ts`.
+
+The env vars parsed by `src/config.ts`:
+
+| Var | Default | Purpose |
+|---|---|---|
+| `PORT` | `3000` | Host port (used by the composition root, not by the Hono app) |
+| `BASE_URL` | `http://localhost:${PORT}` | Public URL written into discovery cards, llms.txt, OpenAPI |
+| `SERVICE_NAME` | `Eloquent Surfaces` | Service name shown on every homepage and stamped into telemetry `site_id` |
+| `CONTACT` | `ops@eloquentanalytics.com` | Contact carried in agent/MCP/A2A cards |
+
+Distribution directories are resolved at runtime relative to the compiled
+module via `src/web/mount.ts:resolveSurfacesDistributionDirs()`, not from env.
 
 ## Backend (backend.ts)
 
