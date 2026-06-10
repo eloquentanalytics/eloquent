@@ -85,7 +85,7 @@ describe("discovery_metadata_cards", () => {
       }
     });
 
-    it("includes mcp tools listing mirror and llm", async () => {
+    it("includes mcp tools listing list_surfaces and get_surface", async () => {
       const app = makeApp();
       const res = await app.request("/api/agent-card");
       const body = await res.json();
