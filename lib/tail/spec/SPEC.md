@@ -330,16 +330,33 @@ Access is tightly controlled.
 
 ### 5.1 Auth model
 
+The whitelist ACL is tail-specific and **stays in tail** (auth module
+§1 explicitly scopes it out). It matches the bearer token / caller IP
+against the `tail.whitelist` table tail owns, not against
+`account.api_keys`, so it does NOT use the module's `createKeyValidator`.
+What it DOES borrow from `eloquentsurfaces/auth` (§2): the `hashKey`
+primitive for token hashing and the module's master-key comparison rule
+(see below). The middleware also extracts WebSocket bearer tokens from
+`Sec-WebSocket-Protocol: bearer-<token>` and the `?token=` / `?access_token=`
+query params, because browser WebSocket clients cannot set headers.
+
 Three auth paths, checked in order:
 
 1. **Master key.** If the bearer token equals `ELOQUENT_API_KEY`, the
    request is authorized with full access to all services and all
-   severity levels. No whitelist lookup required.
+   severity levels. No whitelist lookup required. The comparison
+   follows the auth module's rule (§3.2): the master key matches only
+   when it is **configured and non-empty** — an unset or empty
+   `ELOQUENT_API_KEY` means the master path does not exist, never an
+   empty-string equality that would let a blank token through.
 
 2. **Whitelist by token hash.** If the bearer token's SHA-256 hash
-   matches a row in `whitelist` where `auth_type = 'token'`,
-   `is_active = true`, and `expires_at` is null or in the future,
-   the request is authorized with the scopes from that row.
+   (computed with the module's `hashKey`) matches a row in `whitelist`
+   where `auth_type = 'token'`, `is_active = true`, and `expires_at`
+   is null or in the future, the request is authorized with the scopes
+   from that row. `hashKey` is the unsalted lowercase-hex SHA-256 of the
+   full token bytes — byte-identical to tail's prior local
+   `createHash("sha256")` so existing token-hash rows still match.
 
 3. **Whitelist by IP address.** If no bearer token is provided (or
    the token doesn't match), the service checks the caller's IP
@@ -354,20 +371,40 @@ If none match, the request is rejected with `403`.
 ### 5.2 Auto-whitelist on owner login (self-hosted Auth0)
 
 Tail self-hosts an Auth0 OIDC client at `tail.eloquentanalytics.com`. The
-service exposes four routes:
+four OIDC routes are produced by the shared `createOidcAuth` factory from
+**`eloquentsurfaces/auth`** (the platform-auth module, spec
+`lib/surfaces/spec/auth.md` §4), not a private copy. Tail supplies the
+factory its own config and two hooks; the OIDC dance (state cookie,
+JSON token exchange, JWKS ID-token verification, sealed-cookie set,
+returnTo handling) is the module's.
 
 | Route | Purpose |
 |-------|---------|
 | `GET /api/auth/login` | Redirect to `https://<AUTH0_DOMAIN>/authorize` with a CSRF state cookie. |
-| `GET /api/auth/callback` | Exchange the authorization code, verify the ID token against Auth0's JWKS, seal an `eq_tail_session` cookie, and — if the verified email claim matches `TAIL_OWNER_EMAIL` — upsert the caller's IP into `tail.whitelist` for 24 hours. |
+| `GET /api/auth/callback` | Exchange the authorization code, verify the ID token against Auth0's JWKS, seal an `eq_tail_session` cookie, and — via the `onSessionCreated` hook — if the verified email claim matches `TAIL_OWNER_EMAIL`, upsert the caller's IP into `tail.whitelist` for 24 hours. |
 | `GET /api/auth/logout` | Clear the session cookie and redirect to `https://<AUTH0_DOMAIN>/v2/logout`. |
 | `GET /api/auth/me` | Return the current session as JSON, or `401` if absent. |
 
-On a successful callback, after the sealed session cookie is set, the
-service compares the verified `email` claim against the
-`TAIL_OWNER_EMAIL` env var. When they match, the service reads the
-caller's IP (`x-forwarded-for` first, then `x-real-ip`) and upserts a
-row into `tail.whitelist`:
+**Factory config.** `createOidcAuth<SessionBase>` is wired with
+`cookieName: "eq_tail_session"`, `auth0Domain: AUTH0_DOMAIN`,
+`auth0ClientId: TAIL_AUTH0_CLIENT_ID`,
+`auth0ClientSecret: TAIL_AUTH0_CLIENT_SECRET`,
+`sealSecret: AUTH0_SECRET`, `appBaseUrl: APP_BASE_URL`,
+`secureCookies: NODE_ENV === "production"`, `defaultRedirect: "/app/"`.
+
+**`onVerifiedIdentity` (bare identity passthrough).** Tail has no
+specialist concept (§7 of the auth module). The hook maps the verified
+ID-token claims straight to a `SessionBase` with `specialistId: null`:
+`{ specialistId: null, auth0UserId: claims.sub, email: claims.email,
+name?, picture? }`. Tail never returns a `{ redirect }` — every
+verified login produces a session. The login is purely an identity
+ceremony; the whitelist ACL (§5.1) remains the access gate.
+
+**`onSessionCreated` (owner auto-whitelist).** Fire-and-forget hook run
+after the session cookie is set. It compares the verified `email` claim
+against `TAIL_OWNER_EMAIL`. When they match, it reads the caller's IP
+(`x-forwarded-for` first, then `x-real-ip`) and upserts a row into
+`tail.whitelist`:
 
 - `auth_type = 'ip'`
 - `ip_address = <caller IP>`
@@ -377,12 +414,34 @@ row into `tail.whitelist`:
 - `label = "owner-auto:<ip>"`
 
 Stale auto entries (`is_auto = true AND expires_at < now()`) are swept
-on each upsert.
+on each upsert. This upsert is tail's **native** write — it is NOT the
+surfaces `autoWhitelistOwner` HTTP hook (which agents/models use to call
+tail over the network). Tail owns `tail.whitelist` and writes it
+in-process. Because `onSessionCreated` is fire-and-forget, a failed
+upsert never fails the login; the operator can still whitelist manually.
 
 Non-owner logins still produce a sealed session — `/api/auth/me` will
 return their identity — but no whitelist row is written, so the §5.1
 gate keeps them out of `/api/tail` and the whitelist CRUD until the
 operator adds them manually.
+
+**Session shape (deliberate change).** Sessions are now `SessionBase`
+(auth module §4.4): `{ specialistId: null, auth0UserId, email, name?,
+picture? }`. Tail's former `createdAt` / `expiresAt` session fields are
+**dropped** — the iron-webcrypto seal TTL (7 days) governs expiry, so a
+redundant in-payload expiry is unnecessary. `email` is a required field
+of `SessionBase`; a verified ID token always carries `sub`, and the
+passthrough records `claims.email ?? ""`.
+
+**When Auth0 is unconfigured.** All Auth0 env vars are optional
+(`AUTH0_DOMAIN`, `TAIL_AUTH0_CLIENT_ID`, `TAIL_AUTH0_CLIENT_SECRET`,
+`AUTH0_SECRET` default to `""`). The factory is constructed
+unconditionally with empty strings — no throw at construct time
+(preserving tail's prior no-throw-on-missing semantics). `/api/auth/me`
+returns `401` with no cookie; `/api/auth/login` redirects to an
+`/authorize` URL built from the empty domain; a real `/api/auth/callback`
+fails at the JWKS fetch / token exchange and returns `401`. Boot is never
+blocked by missing Auth0 config — local dev and unit tests run without it.
 
 **Why IP-based:** Bearer tokens in WebSocket URLs are awkward on mobile
 browsers. The owner logs in from their phone, the phone's IP is
@@ -559,19 +618,27 @@ The streaming endpoint (section 3). Auth: whitelist or master key.
 
 ### 8.2a Auth0 self-hosted login
 
-Tail self-hosts an Auth0 OIDC client. The four auth routes are public —
-they do NOT go through the §5 whitelist gate (the gate only protects
-streaming + admin endpoints).
+Tail self-hosts an Auth0 OIDC client via the shared `createOidcAuth`
+factory (`eloquentsurfaces/auth` §4; see §5.2). The four auth routes are
+public — they do NOT go through the §5 whitelist gate (the gate only
+protects streaming + admin endpoints).
 
 | Route | Purpose |
 |-------|---------|
 | `GET /api/auth/login` | Redirect to Auth0 `/authorize`. Optional `?returnTo=/path` is honoured if it parses as a same-origin relative path. |
-| `GET /api/auth/callback` | Exchange the code, verify the ID token, seal the session cookie, and (when `email === TAIL_OWNER_EMAIL`) upsert `tail.whitelist` for the caller IP. Redirects to the stashed `returnTo` or `/app/`. |
+| `GET /api/auth/callback` | Exchange the code, verify the ID token, seal the session cookie, and (when `email === TAIL_OWNER_EMAIL`) upsert `tail.whitelist` for the caller IP via the `onSessionCreated` hook. Redirects to the stashed `returnTo` or `/app/`. |
 | `GET /api/auth/logout` | Clear the session cookie and redirect to Auth0 `/v2/logout`. |
-| `GET /api/auth/me` | Return `{ auth0UserId, email?, name? }` for the current session, or `401` if absent. |
+| `GET /api/auth/me` | Return the current session JSON (`{ specialistId: null, auth0UserId, email, name?, picture? }`), or `401` if absent. |
 
-See §5.2 for the owner auto-whitelist write that happens inside the
-callback handler.
+The `/api/auth/me` body is the module's session shape minus internal
+fields (auth module §4.4). For tail this is `SessionBase` with
+`specialistId: null` always present. This is a **deliberate change**
+from tail's prior `{ auth0UserId, email?, name? }` body: `specialistId`
+(always `null`) is now included, and `email` is always present (empty
+string when the ID token omits it) rather than conditionally omitted.
+
+See §5.2 for the owner auto-whitelist write that happens via the
+`onSessionCreated` hook.
 
 ### 8.3 `GET /api/whitelist`
 
@@ -737,6 +804,18 @@ whitelist for 24 hours. The streaming endpoint and static assets at
 (`/api/auth/{login,callback,logout,me}`) are public so the browser can
 complete the round trip.
 
+**Principal bridging (deferred).** The surfaces `mountAll` call takes a
+`resolvePrincipal` callback (auth module §7). Tail's whitelist ACL does
+not produce the module's `eqAuth` context key — it sets its own
+`tailAuth` (master / token / ip) — so the module's `principalFromAuth`
+helper has nothing to read. Tail keeps the `{ kind: "anonymous" }`
+principal stub at the web mount: there is no specialist concept, and
+`surface_activation` telemetry from the operator-only console does not
+need agent attribution. Mapping `tailAuth.method === "master"` to an
+`eqAuth`-shaped principal is the lighter-touch alternative and is left
+deferred — adopting it would mean synthesizing an `AuthResult` for a
+context key nothing else in tail reads.
+
 The **agent console** at `/` follows
 `dev/DESIGNING_WEB_PAGES_FOR_AGENTS.md`: semantic structure first,
 headings that describe content and structure, native controls,
@@ -891,7 +970,14 @@ acceptable because:
 
 ## 13. Implementation status
 
-No implementation exists yet. Build sequence:
+The service is implemented. Auth was migrated to the shared
+`eloquentsurfaces/auth` module (auth.md §8, tail row): the OIDC half —
+`routes/auth.ts` and the OIDC portion of `lib/session.ts` — is replaced
+by the `createOidcAuth` factory (§5.2). The whitelist ACL middleware
+(`middleware/auth.ts`) stays local but now hashes tokens with the
+module's `hashKey` and follows the module's configured-and-non-empty
+master-key rule (§5.1). Tail's prior session `createdAt` / `expiresAt`
+fields are dropped (iron TTL governs). Build sequence (historical):
 
 1. Database schema (`tail` schema: whitelist, connections tables).
 2. Bootstrap SQL addition: `tail` role, schema, cross-schema grants
@@ -928,6 +1014,11 @@ No implementation exists yet. Build sequence:
 - `lib/complete/spec/SPEC.md` — sibling service spec.
 - `lib/account/spec/SPEC.md` — identity, API keys, specialist
   hierarchy, cross-schema read grants.
+- `lib/surfaces/spec/auth.md` — the platform-auth module. §2 key
+  crypto (`hashKey`), §3.2 master-key comparison rule, §4
+  `createOidcAuth` + sealed sessions, §8 adoption map (tail row), §9
+  deliberate behavior changes. Tail builds its local whitelist ACL on
+  this module's primitives.
 - `dev/SERVICE_ACTIVATION.md` — ServiceModule contract, three-face
   routing.
 - `Caddyfile` — subdomain routing.
