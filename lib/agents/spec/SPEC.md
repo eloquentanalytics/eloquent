@@ -220,17 +220,22 @@ separate audit table can be added without changing existing schema.
 
 ## 3. Environment configuration
 
-| Variable                  | Required | Default         | Purpose                                                                                   |
-|---------------------------|----------|-----------------|-------------------------------------------------------------------------------------------|
-| `DATABASE_URL`            | yes      | —               | Postgres connection (`agents` role).                                                      |
-| `ACCOUNT_BASE_URL`        | yes      | —               | Origin of the account service for delegated writes (§1.2).                                |
-| `ACCOUNT_API_KEY`         | yes      | —               | Bearer token presented to account for service-to-service calls.                           |
-| `ELOQUENT_API_KEY`        | yes      | —               | Master key for admin routes and service-to-service callers. Same naming as `complete`.    |
-| `APP_BASE_URL`            | no       | `http://localhost:3000` | Public origin (used in surfaces config and User-Agent header).                     |
-| `AGENTS_SCHEDULER_ENABLED`| no       | `true`          | Set to `false` to disable the cron scheduler (useful during development or library import).|
-| `PORT`                    | no       | `3000`          | HTTP listen port.                                                                         |
-| `NODE_ENV`                | no       | `development`   | Production mode gates logging format and SSRF protection.                                 |
-| `AXIOM_TOKEN`, `AXIOM_DATASET` | no | unset           | Optional log shipper.                                                                     |
+| Variable                   | Required | Default         | Purpose                                                                                   |
+|----------------------------|----------|-----------------|-------------------------------------------------------------------------------------------|
+| `DATABASE_URL`             | yes      | —               | Postgres connection (`agents` role).                                                      |
+| `ACCOUNT_BASE_URL`         | yes      | —               | Origin of the account service for delegated writes (§1.2) and OIDC login redirect.       |
+| `ACCOUNT_API_KEY`          | yes      | —               | Bearer token for `AccountClient` (§4.5).                                                  |
+| `ELOQUENT_API_KEY`         | yes      | —               | Master key for admin routes and service-to-service callers.                               |
+| `AUTH0_DOMAIN`             | yes      | —               | Auth0 tenant domain (e.g. `eloquent.us.auth0.com`).                                       |
+| `AUTH0_CLIENT_ID`          | yes      | —               | Auth0 application client ID.                                                              |
+| `AUTH0_CLIENT_SECRET`      | yes      | —               | Auth0 application client secret.                                                          |
+| `AUTH0_SECRET`             | yes      | —               | iron-webcrypto seal secret for `eq_agents_session` cookies.                               |
+| `ACCOUNT_INTERNAL_SECRET`  | no       | unset           | HMAC layer for gated account writes (§4.5). Without it, hold/settle/disable 502.         |
+| `APP_BASE_URL`             | no       | `http://localhost:3000` | Public origin (used in surfaces config and User-Agent header).               |
+| `AGENTS_SCHEDULER_ENABLED` | no       | `true`          | Set to `false` to disable the cron scheduler.                                             |
+| `PORT`                     | no       | `3000`          | HTTP listen port.                                                                         |
+| `NODE_ENV`                 | no       | `development`   | Production mode gates logging format and SSRF protection.                                 |
+| `AXIOM_TOKEN`, `AXIOM_DATASET` | no  | unset           | Optional log shipper.                                                                     |
 
 **Hardcoded constants (not env vars in v1):**
 
@@ -250,30 +255,117 @@ needed.
 
 ## 4. Authentication
 
-The agents service resolves principals from `eqk-…` bearer tokens using
-the same mechanism as `complete` (`lib/complete/spec/SPEC.md` §4.1).
+Auth is delegated to `eloquentsurfaces/auth` (`lib/surfaces/spec/auth.md`).
+Agents adopts the module per the adoption map (auth.md §8, agents row).
 
-### 4.1 Bearer token resolution
+### 4.1 Bearer-key validation
 
-Read the `Authorization: Bearer <token>` header. If `token` equals
-`ELOQUENT_API_KEY`, the request is authed as master. Otherwise, hash the
-token (SHA-256 hex), look up in `account.api_keys`, check key gates
-(`revoked_at`, `expires_at`) and specialist gates (`disabled_at`, including
-the transitive owner kill switch), and attach `specialistId` to context.
+`createKeyValidator` from `eloquentsurfaces/auth` with `schema: "account"` and
+`masterKey: ELOQUENT_API_KEY`. One validator instance is shared by the API
+middleware and the web gate.
+
+Deliberate behavior changes from auth.md §9:
+
+1. **Service keys validate.** The old INNER JOIN dropped service keys
+   (`specialist_id IS NULL`); the LEFT JOIN accepts them.
+2. **Auth failures are opaque.** All failures collapse to one 401 body —
+   no reason leakage.
+3. **Non-`eqk-` tokens rejected without a DB query.**
+4. **`last_used_at` updated.** `onValidKey` wires to
+   `accountClient.touchLastUsed(keyHash)` (§4.5).
+5. **`isMaster` added.** The `AuthResult` carried in `c.get("eqAuth")` now
+   includes `isMaster: true` for the master key. Routes read auth via
+   `getAuth(c)` from `eloquentsurfaces/auth`.
 
 ### 4.2 Authorization
 
-Ownership is resolved by joining `account.specialists` on `specialist_id`
-— a specialist with `owner_id IS NULL` is an owner; `owner_id IS NOT NULL`
-is an agent.
+Ownership is resolved from `getAuth(c)`: `auth.isOwner` is `true` when
+`owner_id IS NULL` (specialist) or when using the master key.
 
-- **Create** (`POST /api/agents`): requires owner. Agents cannot create
+- **Create** (`POST /api/agents`): requires `isOwner`. Agents cannot create
   other agents.
 - **Read** (`GET /api/agents/:id`, `GET .../runs`): requires owner or the
   definition's own `specialist_id`.
-- **Update / delete** (`PATCH`, `DELETE`): requires owner.
-- **Trigger** (`POST .../trigger`): requires owner.
-- **Admin** (`/api/admin/*`): requires master key.
+- **Update / delete** (`PATCH`, `DELETE`): requires `isOwner`.
+- **Trigger** (`POST .../trigger`): requires `isOwner`.
+- **Admin** (`/api/admin/*`): requires master key (`auth.isMaster`).
+
+### 4.3 Context key
+
+The single context key is `eqAuth` (set by `createAuthMiddleware`).
+`getAuth(c)` is the only sanctioned accessor. Legacy per-service keys
+(`specialistId`, `isOwner` — set via `c.set(…)`) are retired at adoption.
+
+### 4.4 OIDC login and sealed sessions
+
+`createOidcAuth` from `eloquentsurfaces/auth` with:
+
+- `cookieName: "eq_agents_session"`
+- `defaultRedirect: "/app/"`
+- `secureCookies: NODE_ENV === "production"`
+
+**`onVerifiedIdentity`** — SELECT-or-redirect rule: query
+`account.specialists WHERE auth0_user_id = $sub AND owner_id IS NULL AND
+disabled_at IS NULL`; miss → `{ redirect: accountBaseUrl + "/api/auth/login" }`.
+Never provisions specialists (agents has SELECT-only on that table).
+
+**`onSessionCreated`** — `autoWhitelistOwner` fire-and-forget (surfaces
+hook) on the caller's IP, same as models. Failure never fails login.
+
+The `eq_agents_session` cookie is iron-webcrypto sealed (AES-256-CBC +
+HMAC-SHA256, TTL 7 days, `; Secure` in production). Two Set-Cookie
+headers survive (append semantics enforced by the module).
+
+### 4.5 Account writes via shared AccountClient
+
+`new AccountClient({ baseUrl, apiKey, internalSecret?, logger })` from
+`eloquentsurfaces/auth`. The HMAC layer (`internalSecret`) is optional at
+construction; gated methods throw `AccountClientError(0, "internal secret
+not configured")` synchronously when it is absent. Call sites catch
+`AccountClientError` and return 502.
+
+Method mapping from the old local client:
+
+| Old method signature | New method call |
+|---|---|
+| `placeHold({ specialistId, costMills, identifier, ttlSeconds })` | `createHold({ specialistId, costMills, identifier, ttlSeconds })` |
+| `settleHold({ holdId, identifier, finalCostMills? })` | `settleHold(holdId, { identifier, finalCostMills? })` |
+| `releaseHold({ holdId })` | `releaseHold(holdId)` |
+| `createAgent({ ownerId, label })` | `createAgentSpecialist({ ownerId, label })` |
+| `disableSpecialist({ specialistId })` | `disableSpecialist(specialistId)` |
+
+Old methods returned discriminated unions (`{ placed: true }` / `{ placed:
+false, reason }`). New methods throw `AccountClientError` on non-2xx.
+All call sites (`routes/agents.ts`, `routes/runs.ts`, `lib/scheduler.ts`,
+`app.ts`, `service.ts`) catch `AccountClientError` and preserve observable
+failure behavior.
+
+### 4.6 Web gate
+
+`createWebGate` from `eloquentsurfaces/auth` with the same validator
+instance as the API middleware. Gated paths: `/`, `/app`, `/app/`.
+The master key and service keys are accepted at the gate (unified with
+API auth — auth.md §9 change 6).
+
+### 4.7 Principal bridging
+
+`principalFromAuth(c)` from `eloquentsurfaces/auth` replaces the anonymous
+stub in `web/mount.ts`. `surface_activation` events now carry `user_id`.
+
+### 4.8 Deleted files (at adoption)
+
+`middleware/auth.ts`, `middleware/web-gate.ts`, `routes/auth.ts`,
+`lib/session.ts`, `lib/account-client.ts`.
+
+### 4.9 Deliberate behavior changes (auth.md §9)
+
+1. Service keys validate (LEFT JOIN).
+2. Auth failures collapse to one 401 body.
+3. Non-`eqk-` tokens rejected without a DB query.
+4. `last_used_at` updated (within debounce).
+5. `isMaster` in auth context.
+6. Web gate accepts master key.
+8. Auth paths log via structured logger, not `console.error`.
 
 ---
 
@@ -674,6 +766,10 @@ This spec is the target. No implementation exists yet. Build sequence:
   mount pattern.
 - `lib/surfaces/spec/SPEC.md` — surface registration, `ServiceProfile`,
   distribution mechanism.
+- `lib/surfaces/spec/auth.md` — platform auth module (cross-cutting);
+  §8 agents row; §9 deliberate behavior changes.
+- `lib/models/spec/SPEC.md` — worked example of the auth adoption (same
+  SELECT-or-redirect OIDC rule, same AccountClient migration).
 - `dev/SERVICE_ACTIVATION.md` — `ServiceModule` contract, three-face
   routing.
 - `dev/MONOREPO_SPEC.md` — monorepo architecture, database scoping.
