@@ -11,6 +11,7 @@ import {
   IdempotencyConflictError,
   type JobRow,
 } from "./jobs.js";
+import { getAuth } from "eloquentsurfaces/auth";
 import { errorEnvelope } from "./server.js";
 
 /**
@@ -22,10 +23,10 @@ import { errorEnvelope } from "./server.js";
  *   POST /v1/jobs/{id}/result            — { result } | { error }
  *   POST /v1/jobs/{id}/release           — { reason }
  *
- * The worker specialist is taken from c.get("callerSpecialistId") (set by
- * the auth middleware in src/server.ts) — it is never carried in the
- * request body. There is no fencing token; the row's bound specialist is
- * the only writer.
+ * The worker specialist is taken from getAuth(c)?.specialistId (the shared
+ * eloquentsurfaces/auth context set by src/server.ts, SPEC §4) — it is
+ * never carried in the request body. There is no fencing token; the row's
+ * bound specialist is the only writer.
  */
 export interface WorkerRouteDeps {
   pool: Pool;
@@ -71,8 +72,7 @@ const ReleaseBodySchema = z.object({
 });
 
 function readSpecialist(c: unknown): string | null {
-  const ctx = c as { get(k: string): unknown };
-  const id = ctx.get("callerSpecialistId");
+  const id = getAuth(c as Parameters<typeof getAuth>[0])?.specialistId;
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
@@ -481,9 +481,7 @@ export function registerClientJobRoutes(
     const correlationId =
       (c.req.header("x-request-id") as string | undefined) ?? null;
     const idempotencyKey = c.req.header("idempotency-key") ?? null;
-    const callerSpecialistId = (
-      c as unknown as { get(k: string): unknown }
-    ).get("callerSpecialistId") as string | undefined;
+    const callerSpecialistId = getAuth(c)?.specialistId ?? undefined;
 
     if (!callerSpecialistId) {
       return c.json(
@@ -578,10 +576,7 @@ export function registerClientJobRoutes(
     const { id } = c.req.valid("param");
     const correlationId =
       (c.req.header("x-request-id") as string | undefined) ?? null;
-    const requesterSpecialistId =
-      ((c as unknown as { get(k: string): unknown }).get(
-        "callerSpecialistId",
-      ) as string | undefined) ?? null;
+    const requesterSpecialistId = getAuth(c)?.specialistId ?? null;
 
     const existing = await getJob(deps.pool, id);
     if (!existing) {
@@ -719,12 +714,11 @@ export function registerAdminInspectorRoute(
   deps: AdminInspectorRouteDeps,
 ): void {
   app.openapi(adminJobsRoute, async (c) => {
-    // §5.11.1 master-only. The auth middleware sets isMaster=true on the
-    // master ELOQUENT_API_KEY path; any issued eqk- key sets it to false.
-    // An unauthenticated request never sets it. Treat anything other than
-    // a hard `true` as 401.
-    const isMaster =
-      (c as unknown as { get(k: string): unknown }).get("isMaster") === true;
+    // §5.11.1 master-only. The shared auth middleware resolves the master
+    // ELOQUENT_API_KEY path to getAuth(c)?.isMaster === true; any issued
+    // eqk- key resolves to false; an unauthenticated request resolves to
+    // null. Treat anything other than a hard `true` as 401.
+    const isMaster = getAuth(c)?.isMaster === true;
     if (!isMaster) {
       return c.json(
         errorEnvelope("Master key required", "authentication_error"),

@@ -1,9 +1,16 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { Logger } from "pino";
 import { installHonoLogging } from "eloquentsurfaces/hono";
+import {
+  createKeyValidator,
+  createAuthMiddleware,
+  getAuth,
+  type AccountClient,
+  type KeyValidator,
+  type Sql,
+} from "eloquentsurfaces/auth";
 import type { HandlerDeps } from "./handler.js";
-import { resolveAuth, requireAuth } from "./auth/middleware.js";
-import type { KeyStore } from "./auth/store.js";
+import { requireAuth, openAiErrorBody } from "./auth/middleware.js";
 import {
   handleChatCompletion,
   IdempotencyConflictError,
@@ -146,14 +153,54 @@ export function errorEnvelope(message: string, type: string): OpenAIErrorEnvelop
 
 export interface AppOptions {
   logger?: Logger;
-  keyStore?: KeyStore;
-  /** Specialist id master-key callers are attributed to. */
+  /**
+   * postgres.js-style tagged-template client for the key validator's
+   * cross-schema read (auth.md §3.2). complete supplies this via the
+   * pg.Pool → Sql adapter (`poolToSql`). When omitted, no /v1/* auth
+   * middleware is mounted (used by surfaces-only unit tests).
+   */
+  db?: Sql;
+  /** Shared write-path client (auth.md §6) — wired to onValidKey touch. */
+  accountClient?: AccountClient;
+  /** Specialist id master-key callers are attributed to (auth.md §3.2). */
   masterCallerSpecialistId?: string | null;
+  /** Validator cache TTL (KEY_CACHE_TTL_MS); 0 = off. */
+  keyCacheTtlMs?: number;
 }
 
 export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
   const app = new OpenAPIHono();
   const rootLogger = opts?.logger ?? deps.logger;
+  const masterKey = deps.eloquentApiKey;
+
+  // Shared key validator (auth.md §3.1) — one instance fronts the /v1/*
+  // bearer middleware. last_used_at is delegated via onValidKey →
+  // accountClient.touchLastUsed (auth.md §3.4 / §6.3). Built when a db
+  // client is supplied OR a master key is configured: the master-key path
+  // (auth.md §3.2) is a pure string-equality short-circuit that never
+  // touches the db, so a master-only deployment still resolves the master
+  // bearer to eqAuth. When master is set without a db, issued (eqk-) tokens
+  // have nothing to validate against and correctly fail. Surfaces-only unit
+  // tests supply neither and skip the auth chain entirely.
+  const validator: KeyValidator | undefined =
+    opts?.db || masterKey
+      ? createKeyValidator({
+          // The master path never reads `db`; this stub only runs for
+          // non-master tokens in a master-only (no-db) deployment, where
+          // it must yield "no row" so the token fails closed.
+          db: opts?.db ?? ((async () => []) as Sql),
+          schema: "account",
+          masterKey: masterKey || undefined,
+          masterCallerSpecialistId: opts?.masterCallerSpecialistId ?? null,
+          cacheTtlMs: opts?.keyCacheTtlMs ?? 0,
+          ...(opts?.accountClient
+            ? { onValidKey: (keyHash: string) => opts.accountClient!.touchLastUsed(keyHash) }
+            : {}),
+        })
+      : undefined;
+  // Exposed so the entrypoint can share the SAME instance with the admin
+  // key routes (cache clear on revoke, auth.md §3.2).
+  (app as unknown as { eqValidator?: KeyValidator }).eqValidator = validator;
 
   // Logger install — root, covers every request (including /health). One call
   // wires both the requestLogger middleware (emits one http_request line per
@@ -206,18 +253,25 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
     await next();
   });
 
-  app.use(
-    "/v1/*",
-    resolveAuth({
-      masterKey: deps.eloquentApiKey,
-      store: opts?.keyStore,
-      masterCallerSpecialistId: opts?.masterCallerSpecialistId ?? null,
-    }),
-  );
+  // Soft/hard split (auth.md §3.3, SPEC §4.5): the shared middleware
+  // resolves a Bearer token into eqAuth WITHOUT failing on a missing/bad
+  // token (required:false); the rate limiter sits between; then the
+  // complete-local requireAuth hard-fails with the OpenAI envelope when a
+  // master key is configured. With no validator (surfaces-only tests) the
+  // auth chain is skipped entirely.
+  if (validator) {
+    app.use(
+      "/v1/*",
+      createAuthMiddleware(validator, {
+        required: false,
+        errorBody: openAiErrorBody,
+      }),
+    );
+  }
 
   app.use("/v1/*", rateLimiter({ eloquentApiKey: deps.eloquentApiKey }));
 
-  if (deps.eloquentApiKey) {
+  if (validator && deps.eloquentApiKey) {
     app.use("/v1/*", requireAuth(deps.eloquentApiKey));
   }
 
@@ -235,7 +289,7 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
     const request = c.req.valid("json");
     const correlationId: string = (c as any).get("correlationId") ?? generateCorrelationId();
     const logger: Logger | undefined = (c as any).get("logger");
-    const callerSpecialistId = c.get("callerSpecialistId");
+    const callerSpecialistId = getAuth(c)?.specialistId ?? null;
     const idempotencyKey = c.req.header("idempotency-key") ?? null;
 
     if (!callerSpecialistId) {

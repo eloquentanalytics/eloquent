@@ -48,10 +48,13 @@ function rowAt(over: Partial<JobRow> = {}): JobRow {
 function createApp(pool: CapturingPool) {
   const app = new OpenAPIHono();
   app.use(async (c, next) => {
-    (c as unknown as { set(k: string, v: unknown): void }).set(
-      "callerSpecialistId",
-      CALLER_ID,
-    );
+    (c as unknown as { set(k: string, v: unknown): void }).set("eqAuth", {
+      specialistId: CALLER_ID,
+      email: null,
+      isMaster: false,
+      isOwner: false,
+      method: "bearer",
+    });
     await next();
   });
   registerClientJobRoutes(app, {

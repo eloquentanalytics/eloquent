@@ -1,14 +1,9 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./server.js";
 import { createLogger, setLogger, TraceBuffer, registerAdminRoutes } from "./observability/index.js";
-import {
-  AccountKeyStore,
-  CachingKeyStore,
-  DEFAULT_KEY_CACHE_TTL_MS,
-  registerKeyRoutes,
-} from "./auth/index.js";
-import { AccountClient } from "./auth/account-client.js";
-import type { KeyStore } from "./auth/index.js";
+import { AccountClient, type KeyValidator } from "eloquentsurfaces/auth";
+import { registerKeyRoutes } from "./auth/routes.js";
+import { poolToSql } from "./auth/pg-sql-adapter.js";
 import type { HandlerDeps } from "./handler.js";
 import { ensureSchema } from "./schema.js";
 import { sweepStale } from "./jobs.js";
@@ -27,6 +22,9 @@ const eloquentApiKey = process.env.ELOQUENT_API_KEY ?? "";
 const databaseUrl = process.env.DATABASE_URL ?? "";
 const accountBaseUrl = process.env.ACCOUNT_BASE_URL ?? "";
 const accountApiKey = process.env.ACCOUNT_API_KEY ?? "";
+const accountInternalSecret = process.env.ACCOUNT_INTERNAL_SECRET || undefined;
+/** auth.md §3.1 — complete's cache TTL default is 60s. */
+const DEFAULT_KEY_CACHE_TTL_MS = 60_000;
 const keyCacheTtlMs = parseInt(
   process.env.KEY_CACHE_TTL_MS ?? String(DEFAULT_KEY_CACHE_TTL_MS),
   10,
@@ -91,8 +89,6 @@ const handlerDeps: HandlerDeps = {
   logger,
 };
 
-let keyStore: KeyStore | undefined;
-
 if (!accountBaseUrl || !accountApiKey) {
   logger.error(
     "ACCOUNT_BASE_URL and ACCOUNT_API_KEY are required (writes are delegated over HTTP per SPEC §1.2)",
@@ -100,22 +96,33 @@ if (!accountBaseUrl || !accountApiKey) {
   process.exit(1);
 }
 
+// Shared eloquentsurfaces/auth AccountClient (auth.md §6) — the only
+// write path. The optional ACCOUNT_INTERNAL_SECRET enables the HMAC layer
+// for account's internal-gated endpoints (e.g. POST /api/keys/touch);
+// without it touchLastUsed degrades to a logged no-op (auth.md §6.3).
 const accountClient = new AccountClient({
   baseUrl: accountBaseUrl,
   apiKey: accountApiKey,
+  ...(accountInternalSecret ? { internalSecret: accountInternalSecret } : {}),
+  touchDebounceMs: keyCacheTtlMs,
+  logger: logger as unknown as ConstructorParameters<typeof AccountClient>[0]["logger"],
 });
-const accountStore = new AccountKeyStore(pgPool, accountClient);
-keyStore = new CachingKeyStore(accountStore, keyCacheTtlMs);
 logger.info(
-  { accountBaseUrl },
-  "API key store enabled (reads: cross-schema SELECT; writes: HTTP to account)",
+  { accountBaseUrl, internalSecret: accountInternalSecret ? "set" : "unset" },
+  "auth wired (reads: cross-schema SELECT via poolToSql; writes: shared AccountClient)",
 );
 
 const app = createApp(handlerDeps, {
   logger,
-  keyStore,
+  db: poolToSql(pgPool),
+  accountClient,
   masterCallerSpecialistId,
+  keyCacheTtlMs,
 });
+
+// The same validator instance the /v1/* middleware uses — shared with the
+// admin key routes so a revoke clears the in-memory cache (auth.md §3.2).
+const validator = (app as unknown as { eqValidator?: KeyValidator }).eqValidator;
 
 registerWorkerRoutes(app, { pool: pgPool, claimWindowMs });
 registerClientJobRoutes(app, { pool: pgPool, jobDeadlineMs });
@@ -124,7 +131,8 @@ registerAdminRoutes(app, { traceBuffer });
 
 registerKeyRoutes(app, {
   masterKey: eloquentApiKey || undefined,
-  keyStore,
+  accountClient,
+  ...(validator ? { validator } : {}),
 });
 
 // §5.11.1 operator job inspector — master-key only.

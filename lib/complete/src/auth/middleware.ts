@@ -1,93 +1,47 @@
-import type { MiddlewareHandler } from "hono";
+/**
+ * complete-local auth middleware glue over eloquentsurfaces/auth (SPEC §4.5).
+ *
+ * The shared `createAuthMiddleware(validator, { required:false, errorBody })`
+ * resolves a Bearer token into the single `eqAuth` context value (read via
+ * `getAuth(c)`). complete pairs it with the `requireAuth` hard gate below to
+ * preserve the pre-adoption soft/hard split, and uses `openAiErrorBody` so
+ * 401s keep complete's OpenAI envelope rather than the module default.
+ */
 
-declare module "hono" {
-  interface ContextVariableMap {
-    eqAuthorized: boolean;
-    /** Caller specialist UUID for non-master keys, or the configured master-caller fallback. */
-    callerSpecialistId: string | null;
-    /** Whether the request authenticated with the master ELOQUENT_API_KEY. */
-    isMaster: boolean;
-  }
-}
+import type { Context, MiddlewareHandler } from "hono";
+import { getAuth } from "eloquentsurfaces/auth";
 import { errorEnvelope } from "../server.js";
-import { hashKey, hasKeyPrefix } from "./keys.js";
-import type { KeyStore } from "./store.js";
 
-export interface ResolveAuthOptions {
-  masterKey?: string;
-  store?: KeyStore;
-  /** Specialist id to attribute master-key calls to. Required when master can post jobs. */
-  masterCallerSpecialistId?: string | null;
+/**
+ * The 401 body complete emits on any auth failure — the OpenAI
+ * authentication-error envelope (SPEC §4.5). Passed as `errorBody` to the
+ * shared `createAuthMiddleware`.
+ */
+export function openAiErrorBody(_c: Context): Response {
+  return new Response(
+    JSON.stringify(errorEnvelope("Unauthorized", "authentication_error")),
+    { status: 401, headers: { "Content-Type": "application/json" } },
+  );
 }
 
-function extractBearerToken(authHeader: string | undefined): string | undefined {
-  if (!authHeader) return undefined;
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  return match?.[1];
-}
-
-export function resolveAuth(opts: ResolveAuthOptions): MiddlewareHandler {
-  const { masterKey, store, masterCallerSpecialistId } = opts;
-
-  return async (c, next) => {
-    const token = extractBearerToken(c.req.header("authorization"));
-    if (!token) return next();
-
-    if (masterKey && token === masterKey) {
-      c.set("eqAuthorized", true);
-      c.set("isMaster", true);
-      c.set("callerSpecialistId", masterCallerSpecialistId ?? null);
-      return next();
-    }
-
-    if (!hasKeyPrefix(token) || !store) return next();
-
-    const hash = hashKey(token);
-    const meta = await store.getByHash(hash);
-    if (!meta || meta.revoked) return next();
-
-    c.set("eqAuthorized", true);
-    c.set("isMaster", false);
-    c.set("callerSpecialistId", meta.specialistId);
-    void store.touchLastUsed(hash).catch(() => {});
-
-    return next();
-  };
-}
-
+/**
+ * Hard auth gate for `/v1/*`. Built on `getAuth(c)` (the shared eqAuth
+ * context). Mounted AFTER the resolve-only `createAuthMiddleware`.
+ *
+ * Preserves complete's documented master-key-unset behavior: when no
+ * master key is configured, enforcement is disabled entirely and the gate
+ * is a pass-through (pre-adoption `requireAuth(undefined)` semantics). When
+ * a master key is configured, an unresolved `eqAuth` is a 401 with the
+ * OpenAI envelope.
+ */
 export function requireAuth(masterKey?: string): MiddlewareHandler {
   return async (c, next) => {
     if (!masterKey) {
       return next();
     }
-    if (c.get("eqAuthorized") === true) {
+    if (getAuth(c) != null) {
       return next();
     }
-    return c.json(
-      errorEnvelope("Unauthorized", "authentication_error"),
-      401,
-    );
-  };
-}
-
-export function masterOnly(masterKey?: string): MiddlewareHandler {
-  return async (c, next) => {
-    if (!masterKey) {
-      return c.json(
-        errorEnvelope(
-          "Key management requires ELOQUENT_API_KEY",
-          "server_error",
-        ),
-        503,
-      );
-    }
-    const token = extractBearerToken(c.req.header("authorization"));
-    if (!token || token !== masterKey) {
-      return c.json(
-        errorEnvelope("Unauthorized", "authentication_error"),
-        401,
-      );
-    }
-    await next();
+    return c.json(errorEnvelope("Unauthorized", "authentication_error"), 401);
   };
 }

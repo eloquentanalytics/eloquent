@@ -14,7 +14,7 @@ import { CapturingPool } from "./_pool.js";
  *   POST /v1/jobs/{id}/result           — { result } | { error }
  *   POST /v1/jobs/{id}/release          — { reason }
  *
- * The auth middleware sets c.get("callerSpecialistId") to the worker
+ * The auth middleware sets eqAuth (getAuth(c)?.specialistId) to the worker
  * specialist. Routes read that — there is no specialist or claim_epoch
  * in any request body. The §4 gate (kind='worker') is exercised by the
  * server-level test suite.
@@ -48,17 +48,21 @@ function rowAt(over: Partial<JobRow> = {}): JobRow {
 
 /**
  * Mount the worker routes on a Hono app, with a stub middleware that
- * pretends the auth layer has resolved `callerSpecialistId` to WORKER_ID.
- * This is the contract the real auth middleware satisfies; we test the
- * route in isolation by simulating the result.
+ * pretends the shared auth layer has resolved the worker specialist into
+ * eqAuth (getAuth(c)?.specialistId === WORKER_ID). This is the contract
+ * the real eloquentsurfaces/auth middleware satisfies (SPEC §4); we test
+ * the route in isolation by simulating the resolved context.
  */
 function createApp(pool: CapturingPool, specialistId: string = WORKER_ID) {
   const app = new OpenAPIHono();
   app.use(async (c, next) => {
-    (c as unknown as { set(k: string, v: unknown): void }).set(
-      "callerSpecialistId",
+    (c as unknown as { set(k: string, v: unknown): void }).set("eqAuth", {
       specialistId,
-    );
+      email: null,
+      isMaster: false,
+      isOwner: false,
+      method: "bearer",
+    });
     await next();
   });
   registerWorkerRoutes(app, { pool: pool as never, claimWindowMs: 30_000 });
@@ -126,7 +130,7 @@ describe("POST /v1/jobs/next (replaces /v1/jobs/claim)", () => {
   it("returns 401 when no specialist is resolved (auth failure)", async () => {
     const pool = new CapturingPool();
     const app = new OpenAPIHono();
-    // No middleware sets callerSpecialistId — simulates unauthenticated.
+    // No middleware sets eqAuth — simulates unauthenticated.
     registerWorkerRoutes(app, { pool: pool as never, claimWindowMs: 30_000 });
 
     const res = await app.request("/v1/jobs/next", {

@@ -1,11 +1,25 @@
+/**
+ * Admin key-management routes (SPEC §5.11). Master-key gated; delegates
+ * all writes to the shared `eloquentsurfaces/auth` AccountClient (the only
+ * write path, auth.md §6). Reads never touch account.api_keys directly.
+ *
+ *   POST   /v1/admin/keys      → AccountClient.createServiceKey
+ *   GET    /v1/admin/keys      → AccountClient.listServiceKeys
+ *   DELETE /v1/admin/keys/{id} → AccountClient.deleteKey, then
+ *                                validator.clearCache() on success
+ */
+
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import type { MiddlewareHandler } from "hono";
+import type { AccountClient, KeyValidator } from "eloquentsurfaces/auth";
 import { errorEnvelope } from "../server.js";
-import { masterOnly } from "./middleware.js";
-import type { KeyStore } from "./store.js";
 
 export interface KeyRouteDeps {
   masterKey?: string;
-  keyStore?: KeyStore;
+  /** Shared write-path client (auth.md §6). Absent → key management 503. */
+  accountClient?: AccountClient;
+  /** The same validator instance the API middleware uses (cache clear on revoke). */
+  validator?: KeyValidator;
 }
 
 const ErrorEnvelopeSchema = z.object({
@@ -50,18 +64,12 @@ const issueKeyRoute = createRoute({
   path: "/v1/admin/keys",
   request: {
     body: {
-      content: {
-        "application/json": {
-          schema: IssueKeyBodySchema,
-        },
-      },
+      content: { "application/json": { schema: IssueKeyBodySchema } },
     },
   },
   responses: {
     201: {
-      content: {
-        "application/json": { schema: IssueKeyResponseSchema },
-      },
+      content: { "application/json": { schema: IssueKeyResponseSchema } },
       description: "Key issued (plaintext shown once)",
     },
     401: {
@@ -80,9 +88,7 @@ const listKeysRoute = createRoute({
   path: "/v1/admin/keys",
   responses: {
     200: {
-      content: {
-        "application/json": { schema: ListKeysResponseSchema },
-      },
+      content: { "application/json": { schema: ListKeysResponseSchema } },
       description: "List key metadata",
     },
     401: {
@@ -99,16 +105,10 @@ const listKeysRoute = createRoute({
 const revokeKeyRoute = createRoute({
   method: "delete",
   path: "/v1/admin/keys/{id}",
-  request: {
-    params: z.object({
-      id: z.string(),
-    }),
-  },
+  request: { params: z.object({ id: z.string() }) },
   responses: {
     200: {
-      content: {
-        "application/json": { schema: RevokeKeyResponseSchema },
-      },
+      content: { "application/json": { schema: RevokeKeyResponseSchema } },
       description: "Key revoked",
     },
     401: {
@@ -126,79 +126,121 @@ const revokeKeyRoute = createRoute({
   },
 });
 
-function requireKeyStore(keyStore: KeyStore | undefined) {
-  if (!keyStore) {
+/**
+ * Master-key gate (SPEC §4.3, §5.11). Mirrors the pre-adoption masterOnly
+ * shape: 503 when the master key is unconfigured (key management is
+ * unavailable), 401 when present but the bearer is not the master key.
+ */
+function masterGate(masterKey?: string): MiddlewareHandler {
+  return async (c, next) => {
+    if (!masterKey) {
+      return c.json(
+        errorEnvelope("Key management requires ELOQUENT_API_KEY", "server_error"),
+        503,
+      );
+    }
+    const header = c.req.header("authorization") ?? "";
+    const token = header.replace(/^Bearer\s+/i, "");
+    if (token !== masterKey) {
+      return c.json(errorEnvelope("Unauthorized", "authentication_error"), 401);
+    }
+    await next();
+  };
+}
+
+function requireClient(accountClient: AccountClient | undefined) {
+  if (!accountClient) {
     return errorEnvelope(
-      "Key management requires a configured key store (DATABASE_URL or REDIS_URL)",
+      "Key management requires a configured account client (ACCOUNT_BASE_URL / ACCOUNT_API_KEY)",
       "server_error",
     );
   }
   return null;
 }
 
-export function registerKeyRoutes(
-  app: OpenAPIHono,
-  deps: KeyRouteDeps,
-): void {
-  const guard = masterOnly(deps.masterKey);
+/** Pull the inbound correlation id (stamped by installHonoLogging) for the hop. */
+function callCtx(c: unknown): { requestId: string } | undefined {
+  const requestId = (c as { get(k: string): string | undefined }).get(
+    "correlationId",
+  );
+  return requestId ? { requestId } : undefined;
+}
 
+function toEpochMs(value: unknown): number {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return Date.now();
+}
+
+function rowToMetadata(row: unknown): {
+  id: string;
+  label: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+  revoked: boolean;
+} {
+  const r = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
+  return {
+    id: typeof r.id === "string" ? r.id : "",
+    label: typeof r.label === "string" ? r.label : "",
+    createdAt: toEpochMs(r.created_at),
+    lastUsedAt: r.last_used_at != null ? toEpochMs(r.last_used_at) : null,
+    revoked: r.revoked_at != null,
+  };
+}
+
+export function registerKeyRoutes(app: OpenAPIHono, deps: KeyRouteDeps): void {
+  const guard = masterGate(deps.masterKey);
   app.use("/v1/admin/keys", guard);
   app.use("/v1/admin/keys/*", guard);
 
   app.openapi(issueKeyRoute, async (c) => {
-    const unavailable = requireKeyStore(deps.keyStore);
-    if (unavailable) {
-      return c.json(unavailable, 503);
-    }
+    const unavailable = requireClient(deps.accountClient);
+    if (unavailable) return c.json(unavailable, 503);
 
     const body = c.req.valid("json");
-    // Hono /v1/* middleware in server.ts stamps `correlationId` from
-    // incoming X-Request-Id or generates one; thread it through to the
-    // KeyStore so the complete -> account hop reuses the same id.
-    const requestId = (c as unknown as { get(k: string): string | undefined }).get("correlationId");
-    const { key, metadata } = await deps.keyStore!.createKey(
-      { label: body.label },
-      requestId ? { requestId } : undefined,
+    const raw = await deps.accountClient!.createServiceKey(
+      body.label != null ? { label: body.label } : {},
+      callCtx(c),
     );
-
+    const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const meta = rowToMetadata(r);
     return c.json(
       {
-        key,
-        id: metadata.id,
-        label: metadata.label,
-        createdAt: metadata.createdAt,
+        key: typeof r.key === "string" ? r.key : "",
+        id: meta.id,
+        label: meta.label,
+        createdAt: meta.createdAt,
       },
       201,
     );
   });
 
   app.openapi(listKeysRoute, async (c) => {
-    const unavailable = requireKeyStore(deps.keyStore);
-    if (unavailable) {
-      return c.json(unavailable, 503);
-    }
+    const unavailable = requireClient(deps.accountClient);
+    if (unavailable) return c.json(unavailable, 503);
 
-    const requestId = (c as unknown as { get(k: string): string | undefined }).get("correlationId");
-    const keys = await deps.keyStore!.listKeys(requestId ? { requestId } : undefined);
-    return c.json({ keys }, 200);
+    const rows = await deps.accountClient!.listServiceKeys(callCtx(c));
+    return c.json({ keys: rows.map(rowToMetadata) }, 200);
   });
 
   app.openapi(revokeKeyRoute, async (c) => {
-    const unavailable = requireKeyStore(deps.keyStore);
-    if (unavailable) {
-      return c.json(unavailable, 503);
-    }
+    const unavailable = requireClient(deps.accountClient);
+    if (unavailable) return c.json(unavailable, 503);
 
     const { id } = c.req.valid("param");
-    const requestId = (c as unknown as { get(k: string): string | undefined }).get("correlationId");
-    const revoked = await deps.keyStore!.revokeById(id, requestId ? { requestId } : undefined);
+    const revoked = await deps.accountClient!.deleteKey(id, callCtx(c));
     if (!revoked) {
-      return c.json(
-        errorEnvelope("Key not found", "invalid_request_error"),
-        404,
-      );
+      return c.json(errorEnvelope("Key not found", "invalid_request_error"), 404);
     }
-
-    return c.json({ id: revoked.id, revoked: true }, 200);
+    // A real revocation happened — drop the validator cache so the key is
+    // not served stale from this instance (auth.md §3.2).
+    deps.validator?.clearCache();
+    const meta = rowToMetadata(revoked);
+    return c.json({ id: meta.id || id, revoked: true }, 200);
   });
 }

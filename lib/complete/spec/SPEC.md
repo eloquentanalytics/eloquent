@@ -64,9 +64,12 @@ read in the system, declared in `db/bootstrap.sql` and listed in
 into other schemas are ever attempted.
 
 All `account` writes that `complete` needs (e.g. creating issued
-caller keys) are delegated over HTTP through the account client
-(`src/auth/account-client.ts`). This is the trinity contract: hot reads
-are direct for latency; writes always go through the owning service.
+caller keys, revoking service keys, touching `last_used_at`) are
+delegated over HTTP through the shared `AccountClient` from
+`eloquentsurfaces/auth` (§6 of `lib/surfaces/spec/auth.md`). This is
+the trinity contract: hot reads are direct for latency; writes always
+go through the owning service. `complete` no longer ships a private
+account HTTP client — it adopts the platform one.
 
 ### 1.3 Performance constraints
 
@@ -280,9 +283,10 @@ error. Variables marked **optional** have documented defaults.
 | `DATABASE_URL`                | yes      | —                  | Postgres connection (`complete` role). Must include `sslmode=require` for production.            |
 | `ELOQUENT_API_KEY`            | yes      | —                  | Master key (prefix `eqk-`). Authorizes admin routes and is the service-to-service bearer.        |
 | `MASTER_CALLER_SPECIALIST_ID` | yes      | —                  | The specialist UUID billed for requests authed by the master key.                                |
-| `ACCOUNT_BASE_URL`            | yes      | —                  | Origin of the account service for delegated key writes.                                          |
+| `ACCOUNT_BASE_URL`            | yes      | —                  | Origin of the account service for delegated key writes (the shared `AccountClient`, §4.5).       |
 | `ACCOUNT_API_KEY`             | yes      | —                  | Bearer token presented to account when delegating key writes.                                    |
-| `KEY_CACHE_TTL_MS`            | no       | `60000`            | In-memory key-cache TTL. Lower = faster revocation propagation, more DB load.                    |
+| `ACCOUNT_INTERNAL_SECRET`     | no       | —                  | HMAC layer for account's internal-gated endpoints (`POST /api/keys/touch`, auth.md §6.1). Unset → `touchLastUsed` degrades to a no-op; auth still works. |
+| `KEY_CACHE_TTL_MS`            | no       | `60000`            | In-memory key-cache TTL (`createKeyValidator` `cacheTtlMs`). Lower = faster revocation propagation, more DB load. |
 | `JOB_CLAIM_WINDOW_MS`         | no       | `30000`            | Default lease length granted on a successful claim. Workers extend it with heartbeats (§7.3).    |
 | `JOB_DEADLINE_MS`             | no       | `600000`           | Default per-job overall deadline. Caller may override per-request (§5.3).                        |
 | `JOB_SWEEP_INTERVAL_MS`       | no       | `5000`             | Wall-clock cadence of the lease/deadline sweeper (§7.5).                                         |
@@ -314,24 +318,43 @@ single source of truth for what must be set; this table mirrors it.
 Both flows go through the same auth middleware. The discriminator is
 the `kind` of the specialist behind the key (§4.2).
 
+Auth is the shared `eloquentsurfaces/auth` module
+(`lib/surfaces/spec/auth.md`), not a private complete implementation.
+One `createKeyValidator` instance (schema `"account"`, master bypass,
+`cacheTtlMs = KEY_CACHE_TTL_MS`, `onValidKey → accountClient.touchLastUsed`)
+backs the middleware. The validator's resolved principal is written to
+the single sanctioned context key `eqAuth`, read everywhere through
+`getAuth(c)`. The legacy per-service context keys (`eqAuthorized`,
+`callerSpecialistId`, `isMaster`) are retired at adoption, not aliased:
+`callerSpecialistId ≡ getAuth(c)?.specialistId`,
+`isMaster ≡ getAuth(c)?.isMaster`, and "authorized" ≡ `getAuth(c) != null`.
+
 ### 4.1 Bearer token resolution
 
-The middleware reads `Authorization: Bearer <token>` and resolves as
-follows:
+`createKeyValidator(...).validate(token)` reads
+`Authorization: Bearer <token>` and resolves as follows (auth.md §3.2):
 
-1. If `token` equals `ELOQUENT_API_KEY`, the request is authed as
-   master with `caller_specialist_id = MASTER_CALLER_SPECIALIST_ID`.
-   Master is permitted to act as either a caller or a worker; it is the
+1. If `token` equals `ELOQUENT_API_KEY` (and it is set and non-empty),
+   the request is authed as master with
+   `specialistId = MASTER_CALLER_SPECIALIST_ID`, `isMaster = true`,
+   short-circuiting before the prefix guard and the DB. Master is
+   permitted to act as either a caller or a worker; it is the
    service-to-service identity used by polls and by integration tests.
-2. Otherwise, the token must start with `eqk-`. The middleware
-   SHA-256-hashes it and queries `account.api_keys` by `key_hash`.
-3. If the key is missing, revoked (`revoked_at IS NOT NULL`), or
-   expired (`expires_at < now()`), the request returns `401 unauthorized`.
-4. The key's `specialist_id` is joined to `account.specialists` to
-   resolve the principal. If `specialists.disabled_at IS NOT NULL`, or
-   any ancestor of the specialist chain has `disabled_at IS NOT NULL`,
-   the request returns `401 unauthorized` (the account spec calls this
-   the kill switch; complete honors it transitively).
+   An unset/empty `ELOQUENT_API_KEY` means the master bypass does not
+   exist (never an empty-string comparison).
+2. Otherwise, the token must start with `eqk-` or it is rejected without
+   any DB query. A well-formed token is SHA-256-hashed and resolved with
+   ONE `LEFT JOIN` query against `account.api_keys` /
+   `account.specialists`. Service keys (`specialist_id IS NULL`)
+   resolve — the LEFT JOIN does not drop them.
+3. If the key is missing, revoked (`revoked_at IS NOT NULL`), expired
+   (`expires_at <= now()`), the specialist is disabled, or (for keys
+   with a specialist) the owner is disabled, the validator returns a
+   single `null` — every rejection reason collapses to one outcome (no
+   reason leakage). The middleware turns that into `401 unauthorized`.
+4. On success the validator returns `{ specialistId, email, isMaster,
+   isOwner, method }` and fires `onValidKey(keyHash)` once
+   (fire-and-forget `touchLastUsed`, §4.5).
 5. The specialist's `kind` (§4.2) determines whether the principal is a
    caller or a worker.
 
@@ -376,11 +399,56 @@ the in-memory cache.
 
 Anonymous (no `Authorization` header) requests are rate-limited per
 source IP using a sliding `RATE_LIMIT_WINDOW_MS` window with a
-`RATE_LIMIT_MAX` cap. Authenticated requests bypass the limiter — the
-intent is to keep open-internet probing from cheap, not to throttle
-authenticated callers. Throttling authenticated callers is a future
-account-side concern (daily/monthly spend caps in `lib/account/spec/SPEC.md`
-§7.3), not a complete-side concern.
+`RATE_LIMIT_MAX` cap. Authenticated requests bypass the limiter (any
+request with a resolved `getAuth(c)`) — the intent is to keep
+open-internet probing cheap, not to throttle authenticated callers.
+Throttling authenticated callers is a future account-side concern
+(daily/monthly spend caps in `lib/account/spec/SPEC.md` §7.3), not a
+complete-side concern.
+
+### 4.5 Platform-module adoption
+
+`complete` adopts `eloquentsurfaces/auth` (`lib/surfaces/spec/auth.md`)
+instead of a private auth stack. The mechanics:
+
+- **Soft/hard split.** `/v1/*` mounts `createAuthMiddleware(validator,
+  { required: false, errorBody })` (resolve-only — a presented token is
+  validated and `eqAuth` set if valid, but a missing/invalid token does
+  not 401 here), then a complete-local `requireAuth` that hard-fails
+  with the OpenAI envelope when `getAuth(c)` is unset. This preserves
+  the pre-adoption two-phase shape (`resolveAuth` + `requireAuth`).
+- **Master-key-unset enforcement.** When `ELOQUENT_API_KEY` is unset,
+  the master bypass does not exist (auth.md §3.2) **and** complete's
+  `requireAuth` becomes a pass-through — enforcement is disabled
+  entirely, matching the pre-adoption behavior where an unconfigured
+  master key meant `/v1/*` was open. Configuring the master key turns
+  enforcement on.
+- **Error envelope.** The `errorBody` option keeps complete's OpenAI
+  shape `{"error":{"message":"Unauthorized","type":"authentication_error",
+  "param":null,"code":null}}` with status 401, rather than the module's
+  default `{"error":"..."}` body.
+- **Cache.** `cacheTtlMs = KEY_CACHE_TTL_MS` (default 60 000) fronts the
+  validator's LEFT JOIN with an in-memory TTL map. Revocation through
+  the `AccountClient` calls `validator.clearCache()` so a key revoked on
+  this instance is not served stale.
+- **last_used_at.** `onValidKey` wires `accountClient.touchLastUsed`,
+  which debounces per-hash and POSTs to account's internal-gated
+  `POST /api/keys/touch` (auth.md §6.3). Without `ACCOUNT_INTERNAL_SECRET`
+  the touch degrades to a logged no-op; auth is unaffected.
+
+#### 4.5.1 Deliberate behavior changes (auth.md §9)
+
+Everything else is bug-for-bug compatible; these are the intended
+changes at adoption:
+
+1. **Service keys validate.** Keys with `specialist_id IS NULL` resolve
+   (the LEFT JOIN replaces complete's prior gate behavior). Pre-adoption
+   they collapsed to `revoked` in `rowToMetadata`.
+2. **`last_used_at` becomes accurate** (within the debounce window) for
+   complete-only traffic — previously a documented no-op.
+3. **Service-key revoke hits a real route.** `DELETE /v1/admin/keys/{id}`
+   delegates to account's `DELETE /api/keys/:id`, which now exists
+   server-side. Pre-adoption that route 404'd against account.
 
 ---
 
@@ -684,10 +752,18 @@ Audit emit: `job.cancelled` (§10.1).
 
 Under `/v1/admin`. Require the master key.
 
-- `POST /v1/admin/keys` — issue a caller or worker key. Delegates to the
-  account service over HTTP (§1.2). Body declares `kind`.
-- `GET /v1/admin/keys` — list keys (passthrough to account).
-- `DELETE /v1/admin/keys/{id}` — revoke a key (passthrough to account).
+- `POST /v1/admin/keys` — issue a service key. Delegates to the
+  account service over HTTP via `AccountClient.createServiceKey` (§1.2).
+- `GET /v1/admin/keys` — list keys via `AccountClient.listServiceKeys`.
+- `DELETE /v1/admin/keys/{id}` — revoke a service key via
+  `AccountClient.deleteKey`, which targets account's `DELETE /api/keys/:id`
+  (now a real route, auth.md §6.4). On a successful revoke the validator
+  cache is cleared. A 404 from account maps to complete's own 404.
+
+The admin gate requires the master key (`getAuth(c)?.isMaster`). When
+`ELOQUENT_API_KEY` is unconfigured the routes return `503` (key
+management unavailable); when configured but the bearer is not the
+master key, `401`.
 
 #### 5.11.1 `GET /v1/admin/jobs` — operator job inspector
 
