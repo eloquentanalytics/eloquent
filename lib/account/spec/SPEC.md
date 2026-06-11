@@ -830,6 +830,45 @@ keys also emit `key.issued` with `actor_specialist_id` and
 
 Lists all service keys (rows where `specialist_id IS NULL`), newest first.
 
+---
+
+`DELETE /api/keys/:id` — authenticated.
+
+Revokes a **service key** (row where `specialist_id IS NULL`) by id: sets
+`revoked_at` to *now* iff the row matches the id, is a service key, and is
+not already revoked. Specialist-owned keys are NOT revocable through this
+route (use the specialist-scoped variant) — a specialist key id here
+returns 404 indistinguishably from a missing id. Emits `key.revoked`
+(actor and target both null, as for service-key issuance).
+
+Response: `200 {"revoked": true}` | `404 {"error":"Key not found or
+already revoked"}`.
+
+Added for the surfaces auth module (eloquentsurfaces/auth spec §6.4):
+complete's service-key rotation previously called this path when it did
+not exist.
+
+---
+
+`POST /api/keys/touch` — authenticated **+ internal gate (§5.4)**.
+
+Body: `{"key_hash": <sha256 hex>}` (required, else 400).
+
+Behavior: `UPDATE api_keys SET last_used_at = now() WHERE key_hash = …`.
+Idempotent and intentionally oblivious: an unknown hash still returns
+200 (the caller learns nothing about key existence from this route).
+No audit event — `last_used_at` is operational telemetry, not an
+authority change.
+
+This is the delegation target for sibling services' `last_used_at`
+touches (decision 0001): their roles hold SELECT-only on
+`account.api_keys`, so the write happens here. Callers debounce
+client-side (eloquentsurfaces/auth spec §6.3); the gate (IP allowlist +
+HMAC) bounds the blast radius of the unauthenticated-by-bearer-standards
+write.
+
+Response: `200 {"touched": true}`.
+
 #### ApiKeyRecord representation (JSON)
 
 ```
