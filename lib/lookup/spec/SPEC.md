@@ -449,25 +449,65 @@ assessments when someone actually needs the value.
 | `LOOKUP_SCHEDULER_BATCH_SIZE` | no | `10` | Keys per tick. |
 | `LOOKUP_MAX_ASSESSMENT_COST_USD` | no | `0.50` | Per-assessment cost ceiling. |
 | `LOOKUP_DEFAULT_MODEL` | no | `claude-sonnet-4` | Default model for assessments. |
+| `ACCOUNT_BASE_URL` | no | — | Account service origin. Required for touchLastUsed (§7.2). |
+| `ACCOUNT_API_KEY` | no | — | Bearer token for account service. Required for touchLastUsed (§7.2). |
+| `ACCOUNT_INTERNAL_SECRET` | no | — | HMAC secret for account internal gate (§7.2). Reserved for future use. |
 
 ---
 
 ## 7. Authentication
 
-All routes require a bearer token. Same resolution as sibling services:
-hash the token, look up in `account.api_keys`, check gates.
+Auth is provided by the shared `eloquentsurfaces/auth` module
+(`lib/surfaces/spec/auth.md`). Lookup is a bearer-only service: no
+OIDC, no web gate, no sessions.
 
-- **Read** (`GET /api/lookup/:key`, `GET /api/lookup/:key/history`):
+### 7.1 Module wiring
+
+- **Validator:** `createKeyValidator({ db, schema: "account", masterKey })`.
+  Bearer path executes one LEFT JOIN (not INNER) against
+  `account.api_keys k LEFT JOIN account.specialists s …` so service
+  keys (`specialist_id IS NULL`) validate (auth.md §9 change 1).
+- **Middleware:** `createAuthMiddleware(validator)` on `"/api/*"`.
+  Sets `eqAuth` in the Hono context. `getAuth(c)` is the only
+  sanctioned read; the legacy per-service keys (`specialistId`,
+  `isOwner`, `isMaster`) are retired on adoption.
+- **Auth failure bodies** collapse to two shapes (auth.md §9 change 2):
+  - No / malformed header → `{ "error": "Authentication required" }` 401
+  - Bad or revoked token → `{ "error": "Invalid or revoked API key" }` 401
+- **Non-`eqk-` tokens** are rejected without a DB query (auth.md §9
+  change 3).
+- **`requireMaster`** gate reads `getAuth(c)?.isMaster` — rebuilt to
+  use the shared accessor, not the legacy `c.get("isMaster")`.
+
+### 7.2 last_used_at (touchLastUsed)
+
+Lookup has no account client today. An `AccountClient`
+(touch-only, bearer layer only) is constructed **only when both
+`ACCOUNT_BASE_URL` and `ACCOUNT_API_KEY` are present in env**;
+otherwise `onValidKey` is omitted and `last_used_at` is not updated.
+`ACCOUNT_INTERNAL_SECRET` is accepted (optional) for future gated
+endpoint use. All three are new optional config entries.
+
+> **Status: deferred — full AccountClient.** The full 19-endpoint
+> AccountClient capability (provision, meter, etc.) is not needed
+> today. Only `touchLastUsed` is wired when the env vars are present.
+> Complete the wiring (docker-compose, Dockerfile env) as a follow-up.
+
+### 7.3 Route-level auth requirements
+
+- **Read** (`GET /api/lookup/:key`, `GET /api/lookup/:key/history`,
+  `GET /api/lookup/:key/prompts`, `GET /api/lookup`):
   any valid bearer token.
 - **Write** (`POST /api/lookup/:key`, `POST /api/lookup/:key/assess`,
-  `DELETE /api/lookup/:key`): master key only in v1. Future versions may
-  support per-key ACLs.
-- **Admin** (`POST /api/admin/*`): master key only.
+  `PATCH /api/lookup/:key`, `PATCH /api/lookup/:key/assessments/:id`,
+  `DELETE /api/lookup/:key`): master key only in v1. Future versions
+  may support per-key ACLs.
+- **Admin** (`POST /api/admin/import`, `GET /api/admin/stats`):
+  master key only.
 
-The GET path with a prompt is a read that may trigger a write (the
-assessment). This is permitted for any valid bearer because the
-assessment is a side effect of trying to answer the question — the
-caller is asking for a value, not directly manipulating the store.
+The GET path with a prompt may trigger an LLM assessment as a side
+effect. This is permitted for any valid bearer — the caller is asking
+for a value, not directly manipulating the store.
 
 ---
 
@@ -544,6 +584,10 @@ Standard `eloquentsurfaces` integration. Agent console at `/`, API at
 The human dashboard shows: key browser, assessment timelines per key,
 confidence decay curves, cost-per-key breakdowns, stale key alerts,
 and a live assessment trigger for ad-hoc lookups.
+
+`mountLookupWeb` passes `resolvePrincipal: principalFromAuth` (from
+`eloquentsurfaces/auth §7`) so `surface_activation` telemetry events
+carry the authenticated user id. The anonymous stub is retired.
 
 ---
 
