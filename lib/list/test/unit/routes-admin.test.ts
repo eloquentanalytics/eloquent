@@ -1,18 +1,28 @@
 import { describe, it, expect } from "vitest";
 import { Hono } from "hono";
+import { EQ_AUTH_KEY } from "eloquentsurfaces/auth";
 import { createAdminRoutes } from "../../src/routes/admin.js";
 import type { ListStore } from "../../src/lib/store.js";
 import { createMemoryListStore } from "../_memory-store.js";
 
 const BASE = "http://localhost";
 
+/**
+ * Stub auth middleware for admin route unit tests. Sets the shared `eqAuth`
+ * context key (auth.md §3.3) rather than the legacy per-service keys that
+ * were retired at eloquentsurfaces/auth adoption.
+ */
 function buildApp(store: ListStore, opts: { isMaster?: boolean } = {}): Hono {
   const isMaster = opts.isMaster ?? true;
   const app = new Hono();
   app.use("/api/*", async (c, next) => {
-    c.set("specialistId", isMaster ? null : "spec-1");
-    c.set("isOwner", true);
-    c.set("isMaster", isMaster);
+    c.set(EQ_AUTH_KEY, {
+      specialistId: isMaster ? null : "spec-1",
+      email: null,
+      isMaster,
+      isOwner: true,
+      method: "master" as const,
+    });
     await next();
   });
   app.route("/", createAdminRoutes({ store }));

@@ -768,6 +768,9 @@ only when the user signals they want fresh discovery.
 | `POLLS_BASE_URL` | yes | — | Origin of polls for multi-model fan-out. |
 | `POLLS_API_KEY` | yes | — | Bearer token for polls. |
 | `ELOQUENT_API_KEY` | yes | — | Master key for admin routes. |
+| `ACCOUNT_BASE_URL` | no | — | Origin of the account service. When set together with `ACCOUNT_API_KEY`, enables `touchLastUsed` on each valid key (auth.md §3.4). Compose follow-up. |
+| `ACCOUNT_API_KEY` | no | — | Bearer token for the AccountClient (auth.md §6). |
+| `ACCOUNT_INTERNAL_SECRET` | no | — | HMAC secret for AccountClient gated endpoints (auth.md §6.1). Not required for `touchLastUsed`. Compose follow-up. |
 | `APP_BASE_URL` | no | `http://localhost:3000` | Public origin. |
 | `PORT` | no | `3000` | HTTP listen port. |
 | `LIST_DISCOVERY_MODEL` | no | `claude-sonnet-4` | Model for the discovery `complete` call. |
@@ -790,8 +793,33 @@ only when the user signals they want fresh discovery.
 
 ## 8. Authentication
 
-All routes require a bearer token. Same resolution as sibling services:
-hash the token, look up in `account.api_keys`, check gates.
+All routes require a bearer token. Auth is implemented via the shared
+`eloquentsurfaces/auth` module (`lib/surfaces/src/auth/`) using
+`createKeyValidator` + `createAuthMiddleware` (auth.md §§3.1–3.3).
+
+### 8.1 Token resolution
+
+`createKeyValidator` is configured with:
+
+- `schema: "account"` — queries `account.api_keys` with a **LEFT JOIN**
+  so service keys (`specialist_id IS NULL`) validate correctly.
+  (auth.md §9 deliberate change 1)
+- `masterKey: ELOQUENT_API_KEY` — master-key short-circuit before the DB.
+- `onValidKey: accountClient.touchLastUsed(keyHash)` — fire-and-forget
+  touch via AccountClient (auth.md §3.4). Only wired when
+  `ACCOUNT_BASE_URL` + `ACCOUNT_API_KEY` are both present; otherwise
+  `onValidKey` is omitted entirely.
+
+Auth failures collapse to the canonical bodies (auth.md §3.3):
+- Missing/empty Authorization header → 401 `{"error":"Authentication required"}`.
+- Bad/revoked/expired/disabled token → 401 `{"error":"Invalid or revoked API key"}`.
+- Non-`eqk-` tokens are rejected without any DB query (auth.md §3.2 step 1).
+
+Auth context lives at the `eqAuth` context key; route code reads it via
+`getAuth(c)` — not the legacy `specialistId`/`isMaster` context keys
+the pre-adoption middleware set.
+
+### 8.2 Route auth tiers
 
 - **Read** (`GET /api/list/:slug`, `GET /api/list/:slug/runs`,
   `GET /api/list/:slug/prompts`): any valid bearer token.
@@ -800,12 +828,27 @@ hash the token, look up in `account.api_keys`, check gates.
   `POST /api/list/:slug/items/:id/decision`,
   `DELETE /api/list/:slug`): master key only in v1. Future versions may
   support per-list ACLs.
-- **Admin** (`POST /api/admin/*`): master key only.
+- **Admin** (`POST /api/admin/*`, `DELETE /api/list/:slug/feedback`):
+  master key only.
 
 `POST /api/list/:slug/refresh` is a write because it spends tokens and
 mutates the candidates/items/votes tables. `POST
 /api/list/:slug/items/:id/decision` is a write because it changes item
 status and appends to the feedback signal.
+
+Master-only routes are gated by a local `requireMaster` middleware that
+reads `getAuth(c)?.isMaster` (not the legacy `c.get("isMaster")`).
+
+### 8.3 Deliberate behavior changes at adoption (auth.md §9 for list)
+
+1. **Service keys validate** — the INNER JOIN in the pre-adoption middleware
+   dropped `specialist_id IS NULL` rows; they now pass the LEFT JOIN (return
+   403 on write gates, not 401).
+2. **Auth failures stop leaking reason** — revoked / expired / disabled
+   all collapse to the same 401 body; no `"API key has been revoked"` etc.
+3. **Non-`eqk-` tokens rejected without DB hit** — prefix guard added.
+4. **`last_used_at` becomes accurate** — when AccountClient is configured,
+   `touchLastUsed` fires on each valid key.
 
 ---
 
@@ -926,7 +969,20 @@ complete and polls primitives.
 
 ## 13. Implementation status
 
-No implementation exists yet. Build sequence:
+Core service is implemented (commits 1bafd40 spec / 529b57f test / 054bc23 src).
+
+### 13.1 Auth adoption (this PR)
+
+Adopts `eloquentsurfaces/auth` per auth.md §8 (list row) and §9:
+
+- `src/middleware/auth.ts` replaced by `createKeyValidator` +
+  `createAuthMiddleware` from `eloquentsurfaces/auth`.
+- `requireMaster` local middleware rebuilt on `getAuth(c)?.isMaster`.
+- `principalFromAuth` wired into `web/mount.ts` `resolvePrincipal`.
+- `touchLastUsed` conditional on `ACCOUNT_BASE_URL` + `ACCOUNT_API_KEY`
+  presence (compose follow-up).
+
+Build sequence (completed):
 
 1. Database schema (lists, items, candidates, votes, prompt_revisions, feedback_events, runs).
 2. Pure-function pipeline pieces: normalize, dedup prefilter, vote aggregation, example-block assembler.
@@ -935,8 +991,13 @@ No implementation exists yet. Build sequence:
 5. Removal sweep.
 6. Scheduler.
 7. Admin routes (import, stats, feedback purge).
-8. Web surfaces (three-bucket dashboard, prompt editor, run history).
-9. Docker/Caddy (`ELOQUENT_SERVICE=list`, `list.eloquentanalytics.com`).
+8. **Auth adoption** — `eloquentsurfaces/auth` (this task).
+
+Deferred:
+
+9. Web surfaces (three-bucket dashboard, prompt editor, run history).
+10. Docker/Caddy (`ELOQUENT_SERVICE=list`, `list.eloquentanalytics.com`).
+11. `ACCOUNT_BASE_URL` / `ACCOUNT_API_KEY` wired into docker-compose (compose follow-up).
 
 ---
 

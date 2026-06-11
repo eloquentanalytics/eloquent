@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import type { Hono } from "hono";
 import postgres from "postgres";
+import { AccountClient } from "eloquentsurfaces/auth";
 import { createListApp } from "./app.js";
 import { ensureSchema } from "./schema.js";
 import { log } from "./lib/logger.js";
@@ -47,6 +48,29 @@ const service: ServiceModule = {
 
     await ensureSchema(sql);
     log.info("list_schema_ready");
+
+    // Optional AccountClient for touchLastUsed (SPEC §8.1, auth.md §3.4).
+    // Only constructed when both base URL and API key are present — list has
+    // no ACCOUNT_BASE_URL / ACCOUNT_API_KEY in docker-compose today so this
+    // is a no-op until the compose follow-up lands.
+    const accountBaseUrl = env.ACCOUNT_BASE_URL;
+    const accountApiKey = env.ACCOUNT_API_KEY;
+    const accountInternalSecret = env.ACCOUNT_INTERNAL_SECRET;
+    const accountClient =
+      accountBaseUrl && accountApiKey
+        ? new AccountClient({
+            baseUrl: accountBaseUrl,
+            apiKey: accountApiKey,
+            ...(accountInternalSecret ? { internalSecret: accountInternalSecret } : {}),
+          })
+        : undefined;
+
+    if (!accountClient) {
+      log.warn({
+        have_account_base_url: !!accountBaseUrl,
+        have_account_api_key: !!accountApiKey,
+      }, "list_account_client_disabled_last_used_at_not_tracked");
+    }
 
     const store = createPostgresListStore(sql);
 
@@ -144,6 +168,7 @@ const service: ServiceModule = {
     const app = createListApp({
       db: sql,
       eloquentApiKey,
+      accountClient,
       store,
       runner,
       completeBaseUrl: env.COMPLETE_BASE_URL,

@@ -23,6 +23,12 @@ export const config = {
   DATABASE_URL: required("DATABASE_URL"),
   ELOQUENT_API_KEY: required("ELOQUENT_API_KEY"),
 
+  // Optional AccountClient for touchLastUsed (SPEC §8.1, auth.md §3.4).
+  // Not required — list functions fully without it. Compose follow-up.
+  ACCOUNT_BASE_URL: optional("ACCOUNT_BASE_URL"),
+  ACCOUNT_API_KEY: optional("ACCOUNT_API_KEY"),
+  ACCOUNT_INTERNAL_SECRET: optional("ACCOUNT_INTERNAL_SECRET"),
+
   COMPLETE_BASE_URL: optional("COMPLETE_BASE_URL"),
   COMPLETE_API_KEY: optional("COMPLETE_API_KEY"),
   COMPLETE_SPECIALIST_ID: optional("COMPLETE_SPECIALIST_ID"),
