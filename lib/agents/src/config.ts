@@ -63,6 +63,12 @@ export const config = {
   PORT: parseInt(optional("PORT", "3000"), 10),
   NODE_ENV: optional("NODE_ENV", "development"),
 
+  // Optional HMAC layer for gated account writes (auth.md §6.1, SPEC §4.5).
+  // Without it, createHold/settleHold/releaseHold/disableSpecialist/
+  // createAgentSpecialist throw AccountClientError(0, "internal secret
+  // not configured") synchronously and call sites return 502.
+  ACCOUNT_INTERNAL_SECRET: optional("ACCOUNT_INTERNAL_SECRET"),
+
   AXIOM_TOKEN: optional("AXIOM_TOKEN"),
   AXIOM_DATASET: optional("AXIOM_DATASET"),
 };

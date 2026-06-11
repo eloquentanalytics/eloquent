@@ -9,9 +9,10 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import type { Hono } from "hono";
 import postgres from "postgres";
+import { AccountClient } from "eloquentsurfaces/auth";
+import { createLogger } from "eloquentsurfaces/logger";
 import { createAgentsApp } from "./app.js";
 import { ensureSchema } from "./schema.js";
-import { createAccountClient } from "./lib/account-client.js";
 import { createSandboxExecutor } from "./lib/sandbox.js";
 import { startScheduler } from "./lib/scheduler.js";
 
@@ -53,13 +54,22 @@ const service: ServiceModule = {
     const secureCookies = nodeEnv === "production";
     const schedulerEnabled = (env.AGENTS_SCHEDULER_ENABLED ?? "true") === "true";
 
+    // Optional HMAC layer for gated account writes (SPEC §4.5, auth.md §6.1).
+    // Without it, createHold/settleHold/releaseHold/disableSpecialist/
+    // createAgentSpecialist throw synchronously and call sites return 502.
+    const accountInternalSecret = env.ACCOUNT_INTERNAL_SECRET;
+
     const sql = postgres(databaseUrl);
 
     await ensureSchema(sql);
 
-    const accountClient = createAccountClient({
+    const logger = createLogger({ service: "agents" });
+
+    const accountClient = new AccountClient({
       baseUrl: accountBaseUrl,
       apiKey: accountApiKey,
+      ...(accountInternalSecret ? { internalSecret: accountInternalSecret } : {}),
+      logger,
     });
 
     const sandbox = createSandboxExecutor();
@@ -70,7 +80,6 @@ const service: ServiceModule = {
       db: sql,
       accountClient,
       sandbox,
-      accountApiKey,
       accountBaseUrl,
       appBaseUrl,
       nodeEnv,
@@ -80,6 +89,7 @@ const service: ServiceModule = {
       auth0ClientSecret,
       auth0Secret,
       secureCookies,
+      logger,
     });
 
     // Mount web surfaces if built distributions exist
@@ -104,7 +114,6 @@ const service: ServiceModule = {
         db: sql,
         accountClient,
         sandbox,
-        accountApiKey,
         nodeEnv,
       });
 

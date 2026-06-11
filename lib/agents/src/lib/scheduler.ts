@@ -11,7 +11,10 @@
  */
 
 import type postgres from "postgres";
-import type { AccountClient } from "./account-client.js";
+import {
+  type AccountClient,
+  AccountClientError,
+} from "eloquentsurfaces/auth";
 import type { SandboxExecutor } from "./sandbox.js";
 import { createFetchBridge } from "./fetch-bridge.js";
 import { SCHEDULER_TICK_MS } from "../config.js";
@@ -50,7 +53,6 @@ export interface SchedulerDeps {
   db: postgres.Sql;
   accountClient: AccountClient;
   sandbox: SandboxExecutor;
-  accountApiKey: string;
   nodeEnv: string;
 }
 
@@ -85,36 +87,41 @@ export async function schedulerTick(
     }
 
     try {
-      // Place hold (SPEC §6.2 step 1)
-      let holdResult;
+      // Place hold via shared AccountClient (SPEC §6.2 step 1)
+      let holdId: string;
       try {
-        holdResult = await deps.accountClient.placeHold({
+        const holdResult = await deps.accountClient.createHold({
           specialistId: def.specialist_id,
           costMills: Number(def.hold_cost_mills),
           identifier: `agent-run-${def.id}-${now.getTime()}`,
           ttlSeconds: Math.ceil((Number(def.timeout_ms) + 30_000) / 1000),
-          bearer: deps.accountApiKey,
         });
-      } catch (_err) {
-        // Account unreachable -- skipped (SPEC §6.2 step 1)
-        await deps.db`
-          INSERT INTO agent_runs (definition_id, trigger, status, error_message, started_at, finished_at, duration_ms)
-          VALUES (${def.id}, 'cron', 'skipped', 'Account service unreachable', ${now}, ${now}, 0)
-        `;
-        continue;
-      }
 
-      if (!holdResult.placed) {
-        // Hold failed -- skipped (SPEC §6.2 step 1)
-        const reason = "reason" in holdResult ? holdResult.reason : "unknown";
-        await deps.db`
-          INSERT INTO agent_runs (definition_id, trigger, status, error_message, started_at, finished_at, duration_ms)
-          VALUES (${def.id}, 'cron', 'skipped', ${`Hold failed: ${reason}`}, ${now}, ${now}, 0)
-        `;
-        continue;
-      }
+        // Account returns { placed, hold_id } or throws AccountClientError
+        const placed = (holdResult as { placed?: boolean }).placed;
+        const newHoldId = (holdResult as { hold_id?: string }).hold_id;
 
-      const holdId = holdResult.holdId;
+        if (placed === false || !newHoldId) {
+          // Hold failed -- skipped (SPEC §6.2 step 1)
+          const reason = (holdResult as { reason?: string }).reason ?? "unknown";
+          await deps.db`
+            INSERT INTO agent_runs (definition_id, trigger, status, error_message, started_at, finished_at, duration_ms)
+            VALUES (${def.id}, 'cron', 'skipped', ${`Hold failed: ${reason}`}, ${now}, ${now}, 0)
+          `;
+          continue;
+        }
+        holdId = newHoldId;
+      } catch (err) {
+        if (err instanceof AccountClientError) {
+          // Account unreachable -- skipped (SPEC §6.2 step 1)
+          await deps.db`
+            INSERT INTO agent_runs (definition_id, trigger, status, error_message, started_at, finished_at, duration_ms)
+            VALUES (${def.id}, 'cron', 'skipped', 'Account service unreachable', ${now}, ${now}, 0)
+          `;
+          continue;
+        }
+        throw err;
+      }
 
       // Insert running run (SPEC §6.2 step 2)
       const [run] = await deps.db`
@@ -163,20 +170,23 @@ export async function schedulerTick(
         `;
       }
 
-      // Settle hold (SPEC §6.2 step 5)
+      // Settle hold via shared AccountClient (SPEC §6.2 step 5)
       try {
-        await deps.accountClient.settleHold({
-          holdId,
+        await deps.accountClient.settleHold(holdId, {
           identifier: `agent-run-${run.id}`,
-          bearer: deps.accountApiKey,
         });
-      } catch {
+      } catch (err) {
         // Log but don't fail the run (SPEC §6.2 step 5 -- TTL causes natural expiry)
-        console.error(`Failed to settle hold ${holdId} for run ${run.id}`);
+        if (err instanceof AccountClientError) {
+          console.error(JSON.stringify({
+            level: "error", service: "agents",
+            message: `Failed to settle hold ${holdId} for run ${run.id}`,
+            status: err.status,
+          }));
+        }
       }
 
       // Advance schedule (SPEC §6.2 step 6)
-      // Import cron dynamically to compute next run
       try {
         const { computeNextRun } = await import("./cron.js");
         const nextRunAt = computeNextRun(def.cron_expression, def.timezone, now);
@@ -229,13 +239,10 @@ export async function crashRecovery(deps: SchedulerDeps): Promise<void> {
       WHERE id = ${run.id}
     `;
 
-    // Release hold (SPEC §6.3)
+    // Release hold via shared AccountClient (SPEC §6.3)
     if (run.hold_id) {
       try {
-        await deps.accountClient.releaseHold({
-          holdId: run.hold_id,
-          bearer: deps.accountApiKey,
-        });
+        await deps.accountClient.releaseHold(run.hold_id);
       } catch {
         // Best-effort release; hold TTL provides natural safety
       }

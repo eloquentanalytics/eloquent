@@ -1,0 +1,3 @@
+# Canonical specification artifacts for the agents service.
+# All behavior expectations live here. When changing this folder, no
+# other frozen folder's files may appear in the same commit.
