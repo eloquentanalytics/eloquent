@@ -57,13 +57,13 @@ No account data is denormalized onto agents-owned tables.
 **HTTP writes (delegated to ACCOUNT_BASE_URL):** All mutations to account
 state go over HTTP:
 
-| Operation              | Account endpoint                              | When called                                    |
-|------------------------|-----------------------------------------------|------------------------------------------------|
-| Provision specialist   | `POST /api/specialists/agent`                 | Agent definition creation (§7.2)               |
-| Place hold             | `POST /api/billing/hold`                      | Before each run (§6.2 step 1)                  |
-| Settle hold            | `POST /api/billing/settle`                    | After run completes (§6.2 step 5)              |
-| Release hold           | `POST /api/billing/release`                   | On crash recovery (§6.3)                       |
-| Disable specialist     | `POST /api/specialists/:id/disable`           | On definition soft-delete (§7.5)               |
+| Operation              | Account endpoint                                   | When called                                    |
+|------------------------|----------------------------------------------------|------------------------------------------------|
+| Provision specialist   | `POST /api/specialists/agent`                      | Agent definition creation (§7.2)               |
+| Place hold             | `POST /api/billing/holds`                          | Before each run (§6.2 step 1)                  |
+| Settle hold            | `POST /api/billing/holds/:id/settle`               | After run completes (§6.2 step 5)              |
+| Release hold           | `POST /api/billing/holds/:id/release`              | On crash recovery (§6.3)                       |
+| Disable specialist     | `POST /api/specialists/:id/disable`                | On definition soft-delete (§7.5)               |
 
 If the account service is unreachable for a write, the agents service does
 NOT treat this as a budget problem. See §6.2 step 1 for the distinction.
@@ -745,16 +745,24 @@ HTML, accessible, plain ESM + inline CSS).
 
 ## 12. Implementation status
 
-This spec is the target. No implementation exists yet. Build sequence:
+Core implementation is complete and deployed. The auth layer has been
+adopted from `eloquentsurfaces/auth` (trinity-frozen as of this commit).
+
+Implemented and frozen:
 
 1. Database schema (`agent_definitions`, `agent_runs`).
 2. ServiceModule (`lib/agents/src/service.ts`).
-3. API routes (CRUD, run history, trigger).
-4. Sandbox runtime (QuickJS-in-WASM, fetch bridge).
-5. Scheduler (cron evaluator, at-most-once loop).
-6. Account integration (hold/settle, specialist provisioning).
-7. Web surfaces (agent console, human dashboard).
-8. Docker/Caddy (`ELOQUENT_SERVICE=agents`, `agents.eloquentanalytics.com`).
+3. API routes (CRUD, run history, trigger) — `src/routes/agents.ts`, `src/routes/runs.ts`.
+4. Sandbox runtime (QuickJS-in-WASM, fetch bridge) — `src/lib/sandbox.ts`, `src/lib/fetch-bridge.ts`.
+5. Scheduler (cron evaluator, at-most-once loop) — `src/lib/scheduler.ts`.
+6. Account integration via shared `AccountClient` from `eloquentsurfaces/auth`.
+7. Auth adoption: `eloquentsurfaces/auth` (bearer middleware, OIDC, web gate, AccountClient).
+
+Not yet implemented (deferred):
+
+- Web surfaces (agent console, human dashboard) — `web/agent`, `web/human` distributions.
+- Docker/Caddy config (`ELOQUENT_SERVICE=agents`, `agents.eloquentanalytics.com`).
+- Admin routes (`/api/admin/*`) requiring master key.
 
 ---
 
