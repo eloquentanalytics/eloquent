@@ -39,6 +39,8 @@ services:
       - agents
       - models
       - tail
+      - lookup
+      - list
 
   surfaces:
     build: .
@@ -223,6 +225,67 @@ services:
       - /run/log/journal:/run/log/journal:ro
     depends_on:
       - account
+
+  lookup:
+    build: .
+    image: eloquent:latest
+    restart: unless-stopped
+    logging: *default-logging
+    env_file:
+      - .env
+    environment:
+      ELOQUENT_SERVICE: lookup
+      PORT: "3000"
+      NODE_ENV: production
+      APP_BASE_URL: https://lookup.eloquentanalytics.com
+      DATABASE_URL: ${LOOKUP_DATABASE_URL}
+      ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__LOOKUP}
+      # Lookup → complete is a local docker-network call. Complete's master
+      # key bypasses account.api_keys (same pattern polls uses), so reusing
+      # ELOQUENT_API_KEY__COMPLETE here keeps the wiring simple — no extra
+      # api_keys row, no inter-service onboarding. The specialist UUID is
+      # required by complete's /v1/chat/completions Zod schema (§5.3.2);
+      # MASTER_CALLER_SPECIALIST_ID already lives in .env for the same
+      # purpose in the production smoke harness. Unset any of the three
+      # to disable the LLM-assessment path (CRUD + picker still work).
+      COMPLETE_BASE_URL: http://complete:3000
+      COMPLETE_API_KEY: ${ELOQUENT_API_KEY__COMPLETE}
+      COMPLETE_SPECIALIST_ID: ${MASTER_CALLER_SPECIALIST_ID}
+      LOOKUP_DEFAULT_MODEL: ${LOOKUP_DEFAULT_MODEL:-claude-sonnet-4}
+      LOOKUP_SCHEDULER_ENABLED: ${LOOKUP_SCHEDULER_ENABLED:-true}
+      LOOKUP_SCHEDULER_INTERVAL_MS: ${LOOKUP_SCHEDULER_INTERVAL_MS:-60000}
+      LOOKUP_SCHEDULER_BATCH_SIZE: ${LOOKUP_SCHEDULER_BATCH_SIZE:-10}
+    depends_on:
+      - account
+      - complete
+
+  list:
+    build: .
+    image: eloquent:latest
+    restart: unless-stopped
+    logging: *default-logging
+    env_file:
+      - .env
+    environment:
+      ELOQUENT_SERVICE: list
+      PORT: "3000"
+      NODE_ENV: production
+      APP_BASE_URL: https://list.eloquentanalytics.com
+      DATABASE_URL: ${LIST_DATABASE_URL}
+      ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__LIST}
+      COMPLETE_BASE_URL: http://complete:3000
+      COMPLETE_API_KEY: ${ELOQUENT_API_KEY__COMPLETE}
+      COMPLETE_SPECIALIST_ID: ${MASTER_CALLER_SPECIALIST_ID}
+      LIST_JUDGE_MODELS: ${LIST_JUDGE_MODELS:-claude-sonnet-4,gpt-4o,gemini-2-flash}
+      LIST_DISCOVERY_MODEL: ${LIST_DISCOVERY_MODEL:-claude-sonnet-4}
+      LIST_DEDUP_MODEL: ${LIST_DEDUP_MODEL:-claude-sonnet-4}
+      LIST_SCHEDULER_ENABLED: ${LIST_SCHEDULER_ENABLED:-true}
+      LIST_SCHEDULER_INTERVAL_MS: ${LIST_SCHEDULER_INTERVAL_MS:-60000}
+      LIST_SCHEDULER_BATCH_SIZE: ${LIST_SCHEDULER_BATCH_SIZE:-5}
+      LIST_MAX_RUN_COST_USD: ${LIST_MAX_RUN_COST_USD:-5.00}
+    depends_on:
+      - account
+      - complete
 
   redis:
     image: redis:7

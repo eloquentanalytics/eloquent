@@ -42,19 +42,29 @@ RUN cd lib/models && npm ci
 COPY lib/tail/package.json lib/tail/package-lock.json lib/tail/
 RUN cd lib/tail && npm ci
 
+# lookup also consumes surfaces via file: link.
+COPY lib/lookup/package.json lib/lookup/package-lock.json lib/lookup/
+RUN cd lib/lookup && npm ci
+
+# list also consumes surfaces via file: link.
+COPY lib/list/package.json lib/list/package-lock.json lib/list/
+RUN cd lib/list && npm ci
+
 # Copy sources and build each service.
 #
 # Build order matters: polls, complete, account, and agents all import the
 # compiled output of surfaces (eloquentsurfaces/dist/...). Surfaces must be
 # tsc'd first so its dist/*.d.ts files exist by the time the consumers run.
 COPY . .
-RUN cd lib/surfaces && npm run build && cd site && npm install --include=dev
+RUN cd lib/surfaces && npm run build
 RUN cd lib/polls && npm run build
 RUN cd lib/complete && npm run build
 RUN cd lib/account && npm run build
 RUN cd lib/agents && npm run build
 RUN cd lib/models && npm run build
 RUN cd lib/tail && npm run build
+RUN cd lib/lookup && npm run build
+RUN cd lib/list && npm run build
 
 ENV PORT=3000 NODE_ENV=production
 EXPOSE 3000

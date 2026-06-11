@@ -31,3 +31,11 @@ models.eloquentanalytics.com {
 tail.eloquentanalytics.com {
 	reverse_proxy tail:3000
 }
+
+lookup.eloquentanalytics.com {
+	reverse_proxy lookup:3000
+}
+
+list.eloquentanalytics.com {
+	reverse_proxy list:3000
+}

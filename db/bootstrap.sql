@@ -12,6 +12,7 @@
 --   psql "$ADMIN_URI/eloquent" \
 --     -v polls_pw="'...'" -v complete_pw="'...'" -v account_pw="'...'" \
 --     -v agents_pw="'...'" -v models_pw="'...'" -v tail_pw="'...'" \
+--     -v lookup_pw="'...'" -v list_pw="'...'" \
 --     -f db/bootstrap.sql
 --
 -- For environments provisioned before the `eloquentcomplete` → `complete`
@@ -44,6 +45,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tail') THEN
     CREATE ROLE tail LOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lookup') THEN
+    CREATE ROLE lookup LOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'list') THEN
+    CREATE ROLE list LOGIN;
+  END IF;
 END
 $$;
 
@@ -53,6 +60,8 @@ ALTER ROLE account  PASSWORD :account_pw;
 ALTER ROLE agents   PASSWORD :agents_pw;
 ALTER ROLE models   PASSWORD :models_pw;
 ALTER ROLE tail     PASSWORD :tail_pw;
+ALTER ROLE lookup   PASSWORD :lookup_pw;
+ALTER ROLE list     PASSWORD :list_pw;
 
 -- 2. Each role owns its own schema (so it can create and alter its own tables).
 CREATE SCHEMA IF NOT EXISTS polls    AUTHORIZATION polls;
@@ -61,6 +70,8 @@ CREATE SCHEMA IF NOT EXISTS account  AUTHORIZATION account;
 CREATE SCHEMA IF NOT EXISTS agents   AUTHORIZATION agents;
 CREATE SCHEMA IF NOT EXISTS models   AUTHORIZATION models;
 CREATE SCHEMA IF NOT EXISTS tail     AUTHORIZATION tail;
+CREATE SCHEMA IF NOT EXISTS lookup   AUTHORIZATION lookup;
+CREATE SCHEMA IF NOT EXISTS list     AUTHORIZATION list;
 
 -- 3. Unqualified table names resolve to the role's own schema first.
 ALTER ROLE polls    SET search_path = polls, public;
@@ -69,6 +80,8 @@ ALTER ROLE account  SET search_path = account, public;
 ALTER ROLE agents   SET search_path = agents, public;
 ALTER ROLE models   SET search_path = models, public;
 ALTER ROLE tail     SET search_path = tail, public;
+ALTER ROLE lookup   SET search_path = lookup, public;
+ALTER ROLE list     SET search_path = list, public;
 
 -- 4. Documented exceptions (cross-schema reads).
 --
@@ -96,6 +109,10 @@ ALTER ROLE tail     SET search_path = tail, public;
 --       bearer tokens that arrive on the tail streaming connection. Hot path
 --       for every websocket / SSE / chunked-HTTP read. See
 --       lib/tail/src/middleware/auth.ts.
+--   (g) `lookup` reads `account.api_keys` + `account.specialists` on the
+--       hot auth path. See lib/lookup/src/middleware/auth.ts.
+--   (h) `list` reads `account.api_keys` + `account.specialists` on the
+--       hot auth path. See lib/list/src/middleware/auth.ts.
 
 -- polls reads complete
 GRANT USAGE ON SCHEMA complete TO polls;
@@ -151,6 +168,18 @@ GRANT USAGE ON SCHEMA account TO tail;
 GRANT SELECT ON ALL TABLES IN SCHEMA account TO tail;
 ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
   GRANT SELECT ON TABLES TO tail;
+
+-- lookup reads account (hot auth path: API key lookups) -- exception (g)
+GRANT USAGE ON SCHEMA account TO lookup;
+GRANT SELECT ON ALL TABLES IN SCHEMA account TO lookup;
+ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
+  GRANT SELECT ON TABLES TO lookup;
+
+-- list reads account (hot auth path: API key lookups) -- exception (h)
+GRANT USAGE ON SCHEMA account TO list;
+GRANT SELECT ON ALL TABLES IN SCHEMA account TO list;
+ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
+  GRANT SELECT ON TABLES TO list;
 
 -- Write-own is implicit: each role owns its schema, every other role only ever
 -- receives SELECT, so no role can INSERT/UPDATE/DELETE outside its own schema.

@@ -106,23 +106,20 @@ ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
 
 ## Post-deploy smoke tests
 
-Smoke scripts are bundled in `${CLAUDE_SKILL_DIR}/scripts/`. Run them
-against production to verify health, auth, OAuth gates, and API
-round-trips. Three services (complete, polls, account) have heavier
-deps and must run from their service directories.
+Smoke scripts are bundled in `${CLAUDE_SKILL_DIR}/scripts/`. Always
+run `smoke-all.mjs` first — it covers all 7 services with health,
+auth enforcement, and OAuth gate checks using only fetch (no deps).
+Then run the per-service deep tests for any service that changed.
 
-### Quick health check (all services)
-
-Run this first to catch crash-looping containers:
+### All services (run this first)
 
 ```bash
-for svc in surfaces complete polls account agents models tail; do
-  echo -n "$svc: "
-  curl -sf --max-time 5 "https://$svc.eloquentanalytics.com/health" 2>&1 \
-    | node -e "process.stdin.on('data',d=>{try{const j=JSON.parse(d);console.log(j.status,j.db||'')}catch{console.log(d.toString().trim())}})" \
-    || echo "UNREACHABLE"
-done
+node ${CLAUDE_SKILL_DIR}/scripts/smoke-all.mjs
 ```
+
+Covers every service: health + DB connectivity, auth enforcement (401
+on protected endpoints), OAuth gates (302 redirects), public pages,
+and journal state (tail). ~40 checks total, no API keys needed.
 
 ### Surfaces (public, no auth needed)
 
