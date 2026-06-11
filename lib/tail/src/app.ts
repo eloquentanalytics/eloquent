@@ -52,7 +52,7 @@ export interface AppDeps {
   auth0ClientId: string;
   /** Auth0 application client secret for the tail service. */
   auth0ClientSecret: string;
-  /** Secret used to seal the session cookie (iron-webcrypto, >= 32 bytes). */
+  /** Secret used to seal the session cookie (sealSecret for createOidcAuth, >= 32 bytes). */
   auth0Secret: string;
   /** When true, Set-Cookie includes `; Secure`. Defaults to true. */
   secureCookies?: boolean;
