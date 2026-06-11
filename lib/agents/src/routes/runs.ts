@@ -8,7 +8,11 @@
 
 import { Hono } from "hono";
 import type postgres from "postgres";
-import type { AccountClient } from "../lib/account-client.js";
+import {
+  getAuth,
+  type AccountClient,
+  AccountClientError,
+} from "eloquentsurfaces/auth";
 import type { SandboxExecutor } from "../lib/sandbox.js";
 import { createFetchBridge } from "../lib/fetch-bridge.js";
 
@@ -16,19 +20,18 @@ export interface RunRouteDeps {
   db: postgres.Sql;
   accountClient: AccountClient;
   sandbox: SandboxExecutor;
-  accountApiKey: string;
   nodeEnv: string;
 }
 
 export function createRunRoutes(deps: RunRouteDeps): Hono {
-  const { db, accountClient, sandbox, accountApiKey, nodeEnv } = deps;
+  const { db, accountClient, sandbox, nodeEnv } = deps;
   const app = new Hono();
 
   // --- POST /api/agents/:id/trigger (SPEC §7.7) ---
   app.post("/api/agents/:id/trigger", async (c) => {
     const defId = c.req.param("id");
-    const callerIsOwner = c.get("isOwner" as never) as boolean;
-    if (!callerIsOwner) {
+    const auth = getAuth(c);
+    if (!auth?.isOwner) {
       return c.json({ error: "Only owners can trigger agents" }, 403);
     }
 
@@ -55,34 +58,49 @@ export function createRunRoutes(deps: RunRouteDeps): Hono {
     // Generate a run id up front so we can use it in the hold identifier
     const [{ id: runId }] = await db`SELECT gen_random_uuid() as id`;
 
-    // Place hold
-    const holdResult = await accountClient.placeHold({
-      specialistId: def.specialist_id,
-      costMills: Number(def.hold_cost_mills),
-      identifier: `agent-run-${runId}`,
-      ttlSeconds: Math.ceil((Number(def.timeout_ms) + 30000) / 1000),
-      bearer: accountApiKey,
-    });
+    // Place hold via shared AccountClient (SPEC §6.2 step 1)
+    let holdId: string;
+    try {
+      const holdResult = await accountClient.createHold({
+        specialistId: def.specialist_id,
+        costMills: Number(def.hold_cost_mills),
+        identifier: `agent-run-${runId}`,
+        ttlSeconds: Math.ceil((Number(def.timeout_ms) + 30000) / 1000),
+      });
 
-    if (!holdResult.placed) {
-      // Skipped run
-      const errorMessage =
-        "reason" in holdResult
-          ? `Hold failed: ${holdResult.reason}`
-          : "Hold failed";
+      // Account returns { placed, hold_id } or throws
+      const placed = (holdResult as { placed?: boolean }).placed;
+      const newHoldId = (holdResult as { hold_id?: string }).hold_id;
 
-      await db`
-        INSERT INTO agent_runs (id, definition_id, trigger, status, error_message, started_at, finished_at, duration_ms)
-        VALUES (${runId}, ${defId}, 'manual', 'skipped', ${errorMessage}, now(), now(), 0)
-      `;
+      if (placed === false || !newHoldId) {
+        const reason = (holdResult as { reason?: string }).reason ?? "hold failed";
+        const errorMessage = `Hold failed: ${reason}`;
 
-      return c.json(
-        { run_id: runId, status: "skipped", error: errorMessage },
-        200,
-      );
+        await db`
+          INSERT INTO agent_runs (id, definition_id, trigger, status, error_message, started_at, finished_at, duration_ms)
+          VALUES (${runId}, ${defId}, 'manual', 'skipped', ${errorMessage}, now(), now(), 0)
+        `;
+
+        return c.json(
+          { run_id: runId, status: "skipped", error: errorMessage },
+          200,
+        );
+      }
+      holdId = newHoldId;
+    } catch (err) {
+      if (err instanceof AccountClientError) {
+        const errorMessage = "Account service unreachable";
+        await db`
+          INSERT INTO agent_runs (id, definition_id, trigger, status, error_message, started_at, finished_at, duration_ms)
+          VALUES (${runId}, ${defId}, 'manual', 'skipped', ${errorMessage}, now(), now(), 0)
+        `;
+        return c.json(
+          { run_id: runId, status: "skipped", error: errorMessage },
+          200,
+        );
+      }
+      throw err;
     }
-
-    const holdId = holdResult.holdId;
 
     // Insert running run
     await db`
@@ -131,16 +149,20 @@ export function createRunRoutes(deps: RunRouteDeps): Hono {
       `;
     }
 
-    // Settle hold
+    // Settle hold via shared AccountClient (SPEC §6.2 step 5)
     try {
-      await accountClient.settleHold({
-        holdId,
+      await accountClient.settleHold(holdId, {
         identifier: `agent-run-${runId}`,
-        bearer: accountApiKey,
       });
-    } catch {
-      // Log but don't fail
-      console.error(`Failed to settle hold ${holdId} for run ${runId}`);
+    } catch (err) {
+      // Log but don't fail the request — hold TTL causes natural expiry
+      if (err instanceof AccountClientError) {
+        console.error(JSON.stringify({
+          level: "error", service: "agents",
+          message: `Failed to settle hold ${holdId} for run ${runId}`,
+          status: err.status,
+        }));
+      }
     }
 
     return c.json({ run_id: runId, status: "running" }, 202);
@@ -149,8 +171,9 @@ export function createRunRoutes(deps: RunRouteDeps): Hono {
   // --- GET /api/agents/:id/runs (SPEC §7.8) ---
   app.get("/api/agents/:id/runs", async (c) => {
     const defId = c.req.param("id");
-    const callerSpecialistId = c.get("specialistId" as never) as string;
-    const callerIsOwner = c.get("isOwner" as never) as boolean;
+    const auth = getAuth(c);
+    const callerSpecialistId = auth?.specialistId ?? null;
+    const callerIsOwner = auth?.isOwner ?? false;
 
     // Look up the definition
     const defRows = await db`
@@ -220,8 +243,9 @@ export function createRunRoutes(deps: RunRouteDeps): Hono {
   app.get("/api/agents/:id/runs/:runId", async (c) => {
     const defId = c.req.param("id");
     const runId = c.req.param("runId");
-    const callerSpecialistId = c.get("specialistId" as never) as string;
-    const callerIsOwner = c.get("isOwner" as never) as boolean;
+    const auth = getAuth(c);
+    const callerSpecialistId = auth?.specialistId ?? null;
+    const callerIsOwner = auth?.isOwner ?? false;
 
     // Look up the definition
     const defRows = await db`

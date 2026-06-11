@@ -10,23 +10,26 @@
 
 import { Hono } from "hono";
 import type postgres from "postgres";
-import type { AccountClient } from "../lib/account-client.js";
+import {
+  getAuth,
+  type AccountClient,
+  AccountClientError,
+} from "eloquentsurfaces/auth";
 import { MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, DEFAULT_HOLD_COST_MILLS } from "../config.js";
 
 export interface AgentRouteDeps {
   db: postgres.Sql;
   accountClient: AccountClient;
-  accountApiKey: string;
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps): Hono {
-  const { db, accountClient, accountApiKey } = deps;
+  const { db, accountClient } = deps;
   const app = new Hono();
 
   // --- POST /api/agents (SPEC §7.2) ---
   app.post("/api/agents", async (c) => {
-    const callerIsOwner = c.get("isOwner" as never) as boolean;
-    if (!callerIsOwner) {
+    const auth = getAuth(c);
+    if (!auth?.isOwner) {
       return c.json({ error: "Only owners can create agents" }, 403);
     }
 
@@ -58,15 +61,20 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
       return c.json({ error: `Invalid timezone: ${timezone}` }, 422);
     }
 
-    // Create agent specialist via account (SPEC §7.2 step 4)
-    const callerSpecialistId = c.get("specialistId" as never) as string;
-    const agentResult = await accountClient.createAgent({
-      ownerId: callerSpecialistId,
-      label: name,
-      bearer: accountApiKey,
-    });
-    if ("error" in agentResult) {
-      return c.json({ error: agentResult.error }, 500);
+    // Create agent specialist via shared AccountClient (SPEC §7.2 step 4)
+    const callerSpecialistId = auth.specialistId;
+    let agentSpecialist: { id: string };
+    try {
+      const result = await accountClient.createAgentSpecialist({
+        ownerId: callerSpecialistId!,
+        label: name,
+      });
+      agentSpecialist = (result as { specialist: { id: string } }).specialist;
+    } catch (err) {
+      if (err instanceof AccountClientError) {
+        return c.json({ error: "account service unavailable" }, 502);
+      }
+      throw err;
     }
 
     // Clamp timeout_ms (SPEC §7.2 step 3)
@@ -101,7 +109,7 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
         (specialist_id, name, description, script, cron_expression, timezone,
          timeout_ms, hold_cost_mills, env, enabled_at, next_run_at, created_at, updated_at)
       VALUES
-        (${agentResult.specialist.id}, ${name}, ${description}, ${script},
+        (${agentSpecialist.id}, ${name}, ${description}, ${script},
          ${cron_expression}, ${timezone}, ${timeout_ms}, ${hold_cost_mills},
          ${JSON.stringify(env)}, ${enabled_at}, ${next_run_at}, ${now}, ${now})
       RETURNING *
@@ -112,15 +120,15 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
 
   // --- GET /api/agents (SPEC §7.3) ---
   app.get("/api/agents", async (c) => {
-    const callerIsOwner = c.get("isOwner" as never) as boolean;
-    if (!callerIsOwner) {
+    const auth = getAuth(c);
+    if (!auth?.isOwner) {
       return c.json({ error: "Only owners can list agents" }, 403);
     }
 
     const enabledParam = c.req.query("enabled");
     const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 100);
     const before = c.req.query("before");
-    const callerSpecialistId = c.get("specialistId" as never) as string;
+    const callerSpecialistId = auth.specialistId;
 
     let definitions;
     if (enabledParam === "true") {
@@ -205,8 +213,9 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
   // --- GET /api/agents/:id (SPEC §7.4) ---
   app.get("/api/agents/:id", async (c) => {
     const defId = c.req.param("id");
-    const callerSpecialistId = c.get("specialistId" as never) as string;
-    const callerIsOwner = c.get("isOwner" as never) as boolean;
+    const auth = getAuth(c);
+    const callerSpecialistId = auth?.specialistId ?? null;
+    const callerIsOwner = auth?.isOwner ?? false;
 
     const rows = await db`
       SELECT * FROM agent_definitions
@@ -255,8 +264,8 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
   // --- PATCH /api/agents/:id (SPEC §7.5) ---
   app.patch("/api/agents/:id", async (c) => {
     const defId = c.req.param("id");
-    const callerIsOwner = c.get("isOwner" as never) as boolean;
-    if (!callerIsOwner) {
+    const auth = getAuth(c);
+    if (!auth?.isOwner) {
       return c.json({ error: "Only owners can update agents" }, 403);
     }
 
@@ -337,16 +346,6 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
 
     updates.updated_at = now;
 
-    // Build a dynamic UPDATE query
-    const setClauses: string[] = [];
-    const values: unknown[] = [];
-    let idx = 1;
-    for (const [key, value] of Object.entries(updates)) {
-      setClauses.push(`${key} = $${idx}`);
-      values.push(value);
-      idx++;
-    }
-
     // Use tagged template for postgres.js
     const [updated] = await db`
       UPDATE agent_definitions SET
@@ -377,8 +376,8 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
   // --- DELETE /api/agents/:id (SPEC §7.6) ---
   app.delete("/api/agents/:id", async (c) => {
     const defId = c.req.param("id");
-    const callerIsOwner = c.get("isOwner" as never) as boolean;
-    if (!callerIsOwner) {
+    const auth = getAuth(c);
+    if (!auth?.isOwner) {
       return c.json({ error: "Only owners can delete agents" }, 403);
     }
 
@@ -414,11 +413,15 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
       WHERE id = ${defId}
     `;
 
-    // Disable specialist via account (SPEC §7.6 step 2)
-    await accountClient.disableSpecialist({
-      specialistId: def.specialist_id,
-      bearer: accountApiKey,
-    });
+    // Disable specialist via shared AccountClient (SPEC §7.6 step 2)
+    try {
+      await accountClient.disableSpecialist(def.specialist_id);
+    } catch (err) {
+      if (err instanceof AccountClientError) {
+        return c.json({ error: "account service unavailable" }, 502);
+      }
+      throw err;
+    }
 
     return c.body(null, 204);
   });
