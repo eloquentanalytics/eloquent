@@ -79,7 +79,7 @@ describe("AccountClient — gated methods require internalSecret", () => {
       // no internalSecret
       fetchImpl,
     });
-    expect(() => client.provisionSpecialist({ email: "a@b.com", auth0UserId: "auth0|1" }))
+    expect(() => client.provisionSpecialist({ label: "svc", email: "a@b.com" }))
       .toThrow(AccountClientError);
   });
 
@@ -88,7 +88,7 @@ describe("AccountClient — gated methods require internalSecret", () => {
     const client = new AccountClient({ baseUrl: BASE_URL, apiKey: API_KEY, fetchImpl });
     let err: AccountClientError | undefined;
     try {
-      client.provisionSpecialist({ email: "a@b.com", auth0UserId: "auth0|1" });
+      client.provisionSpecialist({ label: "svc", email: "a@b.com" });
     } catch (e) {
       if (e instanceof AccountClientError) err = e;
     }
@@ -110,7 +110,7 @@ describe("AccountClient — HMAC signature (known-answer verification)", () => {
       internalSecret: INTERNAL_SECRET,
       fetchImpl,
     });
-    await client.provisionSpecialist({ email: "a@b.com", auth0UserId: "auth0|1" });
+    await client.provisionSpecialist({ label: "svc", email: "a@b.com" });
     expect(captured.length).toBeGreaterThanOrEqual(1);
     const req = captured[0]!;
     const authHeader = req.headers["x-account-internal-auth"] ?? req.headers["X-Account-Internal-Auth"];
@@ -134,7 +134,7 @@ describe("AccountClient — HMAC signature (known-answer verification)", () => {
       fetchImpl,
     });
     // POST /api/billing/meter is gated
-    await client.meterBilling({ specialistId: SPEC_ID, amount: 1 });
+    await client.meterBilling({ specialistId: SPEC_ID, costMills: 1, identifier: "evt-q" });
     const req = captured[0]!;
     const authHeader = req.headers["x-account-internal-auth"] ?? req.headers["X-Account-Internal-Auth"];
     expect(authHeader).toBeDefined();
@@ -325,7 +325,7 @@ describe("AccountClient — billing credit/meter send specialist_id", () => {
       internalSecret: INTERNAL_SECRET,
       fetchImpl,
     });
-    await client.meterBilling({ specialistId: SPEC_ID, amount: 10 });
+    await client.meterBilling({ specialistId: SPEC_ID, costMills: 10, identifier: "evt-1" });
     const req = captured[0]!;
     const body = JSON.parse(req.body) as Record<string, unknown>;
     expect(body["specialist_id"]).toBe(SPEC_ID);
@@ -340,10 +340,87 @@ describe("AccountClient — billing credit/meter send specialist_id", () => {
       internalSecret: INTERNAL_SECRET,
       fetchImpl,
     });
-    await client.creditBilling({ specialistId: SPEC_ID, amount: 5 });
+    await client.creditBilling({ specialistId: SPEC_ID, amountCents: 5, idempotencyKey: "idem-1" });
     const req = captured[0]!;
     const body = JSON.parse(req.body) as Record<string, unknown>;
     expect(body["specialist_id"]).toBe(SPEC_ID);
     expect(body).not.toHaveProperty("stripe_customer_id");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// §6.2 — gated endpoint bodies match account's route validation EXACTLY.
+// Field names verified against lib/account/src/routes/billing.ts and
+// specialists.ts (missing/renamed fields there return 400 at runtime, which
+// the HMAC layer cannot save us from).
+// ---------------------------------------------------------------------------
+describe("AccountClient — gated bodies match account's validation", () => {
+  function freshClient() {
+    const { fetchImpl, captured } = buildCapturer();
+    const client = new AccountClient({
+      baseUrl: BASE_URL,
+      apiKey: API_KEY,
+      internalSecret: INTERNAL_SECRET,
+      fetchImpl,
+    });
+    return { client, captured };
+  }
+  function bodyOf(captured: CapturedRequest[]): Record<string, unknown> {
+    return JSON.parse(captured[0]!.body) as Record<string, unknown>;
+  }
+
+  it("provisionSpecialist: {label, email, credit_cents?}", async () => {
+    const { client, captured } = freshClient();
+    await client.provisionSpecialist({ label: "polls-user", email: "a@b.com", creditCents: 100 });
+    expect(bodyOf(captured)).toEqual({ label: "polls-user", email: "a@b.com", credit_cents: 100 });
+  });
+
+  it("provisionSpecialist omits credit_cents when not given", async () => {
+    const { client, captured } = freshClient();
+    await client.provisionSpecialist({ label: "polls-user", email: "a@b.com" });
+    expect(bodyOf(captured)).toEqual({ label: "polls-user", email: "a@b.com" });
+  });
+
+  it("createAgentSpecialist: {owner_id, label?, expires_in_seconds?}", async () => {
+    const { client, captured } = freshClient();
+    await client.createAgentSpecialist({ ownerId: SPEC_ID, label: "agent", expiresInSeconds: 3600 });
+    expect(bodyOf(captured)).toEqual({ owner_id: SPEC_ID, label: "agent", expires_in_seconds: 3600 });
+  });
+
+  it("ensureCustomer: {specialist_id, email} — email is REQUIRED by account", async () => {
+    const { client, captured } = freshClient();
+    await client.ensureCustomer({ specialistId: SPEC_ID, email: "a@b.com" });
+    expect(bodyOf(captured)).toEqual({ specialist_id: SPEC_ID, email: "a@b.com" });
+  });
+
+  it("meterBilling: {specialist_id, cost_mills, identifier}", async () => {
+    const { client, captured } = freshClient();
+    await client.meterBilling({ specialistId: SPEC_ID, costMills: 250, identifier: "run-77" });
+    expect(bodyOf(captured)).toEqual({ specialist_id: SPEC_ID, cost_mills: 250, identifier: "run-77" });
+  });
+
+  it("creditBilling: {specialist_id, amount_cents, idempotency_key}", async () => {
+    const { client, captured } = freshClient();
+    await client.creditBilling({ specialistId: SPEC_ID, amountCents: 100, idempotencyKey: "welcome-x" });
+    expect(bodyOf(captured)).toEqual({ specialist_id: SPEC_ID, amount_cents: 100, idempotency_key: "welcome-x" });
+  });
+
+  it("createHold: {specialist_id, cost_mills, identifier, ttl_seconds?}", async () => {
+    const { client, captured } = freshClient();
+    await client.createHold({ specialistId: SPEC_ID, costMills: 500, identifier: "job-9", ttlSeconds: 120 });
+    expect(bodyOf(captured)).toEqual({ specialist_id: SPEC_ID, cost_mills: 500, identifier: "job-9", ttl_seconds: 120 });
+  });
+
+  it("settleHold: {identifier, final_cost_mills?}", async () => {
+    const { client, captured } = freshClient();
+    await client.settleHold("hold-1", { identifier: "job-9", finalCostMills: 400 });
+    expect(captured[0]!.url).toContain("/api/billing/holds/hold-1/settle");
+    expect(bodyOf(captured)).toEqual({ identifier: "job-9", final_cost_mills: 400 });
+  });
+
+  it("disableSpecialist forwards optional reason", async () => {
+    const { client, captured } = freshClient();
+    await client.disableSpecialist(SPEC_ID, { reason: "abuse" });
+    expect(bodyOf(captured)).toEqual({ reason: "abuse" });
   });
 });
