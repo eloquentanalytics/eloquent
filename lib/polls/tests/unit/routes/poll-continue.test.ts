@@ -3,12 +3,20 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // ---------------------------------------------------------------------------
 // Mock auth middleware
 // ---------------------------------------------------------------------------
+// requireAuth now resolves the single `eqAuth` context value (the module's
+// AuthResult); route handlers read it via getAuth(c) (SPEC §1.2). The mock
+// seals nothing — it just sets eqAuth so getAuth(c) resolves the principal.
 vi.mock("../../../src/middleware/auth.js", () => ({
   requireAuth: async (c: any, next: any) => {
     const authHeader = c.req.header("Authorization");
     if (authHeader === "Bearer valid-token") {
-      c.set("userId", "user-1");
-      c.set("user", { userId: "user-1", email: "test@test.com", auth0UserId: "" });
+      c.set("eqAuth", {
+        specialistId: "user-1",
+        email: "test@test.com",
+        isMaster: false,
+        isOwner: true,
+        method: "bearer",
+      });
       await next();
     } else {
       return c.json({ error: "Authentication required" }, 401);

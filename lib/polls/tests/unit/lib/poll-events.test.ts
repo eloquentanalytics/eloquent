@@ -42,14 +42,16 @@ vi.mock("../../../src/lib/dial/evaluate.js", () => ({
   EP_POLL_MACHINE: { machineName: "eloquentpolls" },
 }));
 
-vi.mock("../../../src/lib/account-client.js", () => ({
-  accountEnsureStripeCustomer: vi.fn().mockResolvedValue({ stripe_customer_id: "cus_test_123" }),
-  accountGetBalance: vi.fn().mockResolvedValue({ balance_cents: 10_000, usage_cents: 0 }),
-  accountSendMeterEvent: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock("../../../src/lib/account-reads.js", () => ({
-  getSpecialistById: vi.fn().mockResolvedValue({ email: "test@example.com" }),
+// poll-service now bills through the shared eloquentsurfaces/auth AccountClient
+// (SPEC §2), imported from auth-instances.js. Mock that singleton's billing
+// surface so the test runs without env/network. The meter call is
+// accountClient.meterBilling (sends specialist_id, auth.md §6.2).
+vi.mock("../../../src/lib/auth-instances.js", () => ({
+  accountClient: {
+    ensureCustomer: vi.fn().mockResolvedValue({ stripe_customer_id: "cus_test_123" }),
+    getBalance: vi.fn().mockResolvedValue({ balance_cents: 10_000, usage_cents: 0 }),
+    meterBilling: vi.fn().mockResolvedValue(undefined),
+  },
 }));
 
 vi.mock("../../../src/lib/model-selector.js", () => ({
@@ -78,11 +80,11 @@ vi.mock("../../../src/config.js", () => ({
 
 import { executePoll } from "../../../src/lib/poll-service.js";
 import { runPoll } from "../../../src/lib/dial/evaluate.js";
-import { accountSendMeterEvent } from "../../../src/lib/account-client.js";
+import { accountClient } from "../../../src/lib/auth-instances.js";
 import { log } from "../../../src/lib/logger.js";
 
 const mockRunPoll = vi.mocked(runPoll);
-const mockSendMeterEvent = vi.mocked(accountSendMeterEvent);
+const mockSendMeterEvent = vi.mocked(accountClient.meterBilling);
 
 const SUCCESS_POLL_RESULT = {
   status: "success",

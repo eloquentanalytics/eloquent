@@ -24,6 +24,18 @@ vi.mock("../../../src/lib/model-selector.js", () => ({
   ]),
 }));
 
+// poll-service bills through the shared AccountClient (SPEC §2) via
+// auth-instances.js; these tests run in E2E_TEST_MODE so the billing path is
+// skipped, but the singleton is still imported — provide a no-op stub so the
+// real AccountClient/validator/OIDC are not constructed (which would need env).
+vi.mock("../../../src/lib/auth-instances.js", () => ({
+  accountClient: {
+    ensureCustomer: vi.fn().mockResolvedValue({}),
+    getBalance: vi.fn().mockResolvedValue({ balance_cents: 10_000, usage_cents: 0 }),
+    meterBilling: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
 vi.mock("../../../src/db.js", () => ({
   db: {
     insert: vi.fn(() => ({
@@ -37,6 +49,7 @@ vi.mock("../../../src/db.js", () => ({
       })),
     })),
   },
+  pgClient: {},
   epInputs: {},
   epResults: {},
   users: {},
