@@ -208,6 +208,28 @@ describe("Tail OIDC adoption (SPEC §5.2, §8.2a)", () => {
     expect(res.status).toBe(401);
   });
 
+  it("a verified token with no email claim still seals a session (email empty) — deliberate change vs the old 401", async () => {
+    // SPEC §5.2: the passthrough records `claims.email ?? ""`. The prior
+    // hand-rolled route 401'd on a missing email; the module seals.
+    const fresh = await buildTailAuthDeps();
+    fresh.auth0.setClaims({ email: undefined });
+    const freshApp = createTailApp(fresh.deps).app;
+
+    const state = await startLogin(freshApp);
+    const cb = await completeCallback(freshApp, state);
+    expect(cb.status).toBe(302);
+    const session = cookiePair(cb, SESSION_COOKIE);
+    expect(session).toBeTruthy();
+
+    const me = await fetchApp(freshApp, "/api/auth/me", {
+      headers: { Cookie: session! },
+    });
+    expect(me.status).toBe(200);
+    const body = (await me.json()) as { specialistId: string | null; email: string };
+    expect(body.specialistId).toBeNull();
+    expect(body.email).toBe("");
+  });
+
   it("GET /api/auth/logout clears eq_tail_session and 302s to Auth0 /v2/logout", async () => {
     const res = await fetchApp(app, "/api/auth/logout");
     expect(res.status).toBe(302);
