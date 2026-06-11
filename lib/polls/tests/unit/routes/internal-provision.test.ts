@@ -93,6 +93,26 @@ vi.mock("../../../src/lib/siwe.js", () => ({
   cleanExpiredNonces: vi.fn().mockResolvedValue(0),
 }));
 
+// internal.ts now reaches account through the shared eloquentsurfaces/auth
+// AccountClient (SPEC §2) imported from auth-instances.js. Stub the singleton
+// so importing internal.ts does not construct the real client/validator/OIDC
+// (which would need full auth env). NOTE: this suite predates internal.ts'
+// account-delegation refactor — the provision/topup "new user" cases assert a
+// retired local-DB implementation and remain red (deferred to 0002).
+const mockProvisionSpecialist = vi.fn();
+const mockEnsureCustomer = vi.fn();
+const mockCreditBilling = vi.fn();
+const mockMeterBilling = vi.fn();
+vi.mock("../../../src/lib/auth-instances.js", () => ({
+  accountClient: {
+    provisionSpecialist: (...args: unknown[]) => mockProvisionSpecialist(...args),
+    ensureCustomer: (...args: unknown[]) => mockEnsureCustomer(...args),
+    creditBilling: (...args: unknown[]) => mockCreditBilling(...args),
+    meterBilling: (...args: unknown[]) => mockMeterBilling(...args),
+  },
+  pollsAuth: { oidc: { sealSession: vi.fn().mockResolvedValue("sealed") } },
+}));
+
 // Import after mocks
 import { internal } from "../../../src/routes/internal.js";
 

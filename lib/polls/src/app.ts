@@ -6,7 +6,6 @@ import { fileURLToPath } from "url";
 import { dirname, resolve } from "path";
 import { config, allowedOrigins } from "./config.js";
 import { health } from "./routes/health.js";
-import { auth } from "./routes/auth.js";
 import { poll } from "./routes/poll.js";
 import { results } from "./routes/results.js";
 import { internal } from "./routes/internal.js";
@@ -17,7 +16,7 @@ import { models } from "./routes/models.js";
 import { generateOptions } from "./routes/generate-options.js";
 import { subscriptions } from "./routes/subscriptions.js";
 import { log as logRoute } from "./routes/log.js";
-import { getAuthenticatedUser } from "./lib/auth.js";
+import { oidc } from "./lib/auth-instances.js";
 import { bodyLimit } from "hono/body-limit";
 import { globalRateLimit, authRateLimit, mcpRateLimit } from "./middleware/rate-limit.js";
 import { installHonoLogging } from "eloquentsurfaces/hono";
@@ -123,7 +122,8 @@ mountAllSurfaces(app);
 
 // API Routes
 app.route("/", health);
-app.route("/", auth);
+// OIDC login/callback/logout/me + e2e routes (eloquentsurfaces/auth, SPEC §1.4).
+app.route("/", oidc.routes);
 app.route("/", poll);
 app.route("/", results);
 app.route("/", internal);
@@ -146,8 +146,8 @@ function servePage(filename: string) {
 
 app.get("/", () => servePage("index.html"));
 app.get("/dashboard", async (c) => {
-  const user = await getAuthenticatedUser(c);
-  if (!user) return c.redirect("/api/auth/login");
+  const session = await oidc.getSession(c);
+  if (!session) return c.redirect("/api/auth/login");
   return servePage("dashboard.html");
 });
 

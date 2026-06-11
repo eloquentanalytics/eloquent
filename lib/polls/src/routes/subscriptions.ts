@@ -1,13 +1,14 @@
 import { Hono } from "hono";
 import { eq, and } from "drizzle-orm";
 import { requireAuth } from "../middleware/auth.js";
+import { getAuth } from "eloquentsurfaces/auth";
 import { db, pollSubscriptions } from "../db.js";
 
 const subscriptions = new Hono();
 
 // GET /api/subscriptions/:resultId — check if current user is subscribed
 subscriptions.get("/api/subscriptions/:resultId", requireAuth, async (c) => {
-  const userId = c.get("userId");
+  const userId = getAuth(c)?.specialistId ?? "";
   const resultId = c.req.param("resultId");
 
   const rows = await db
@@ -21,7 +22,7 @@ subscriptions.get("/api/subscriptions/:resultId", requireAuth, async (c) => {
 
 // POST /api/subscriptions/:resultId — subscribe (idempotent)
 subscriptions.post("/api/subscriptions/:resultId", requireAuth, async (c) => {
-  const userId = c.get("userId");
+  const userId = getAuth(c)?.specialistId ?? "";
   const resultId = c.req.param("resultId");
 
   await db
@@ -34,7 +35,7 @@ subscriptions.post("/api/subscriptions/:resultId", requireAuth, async (c) => {
 
 // DELETE /api/subscriptions/:resultId — unsubscribe (idempotent)
 subscriptions.delete("/api/subscriptions/:resultId", requireAuth, async (c) => {
-  const userId = c.get("userId");
+  const userId = getAuth(c)?.specialistId ?? "";
   const resultId = c.req.param("resultId");
 
   await db

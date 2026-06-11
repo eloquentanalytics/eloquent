@@ -49,6 +49,10 @@ export const config = {
   // Account service
   ACCOUNT_BASE_URL: required("ACCOUNT_BASE_URL"),
   ACCOUNT_API_KEY: required("ACCOUNT_API_KEY"),
+  /** HMAC layer for gated account writes (auth.md §6.1). Optional: without it
+   *  the welcome credit / provision / topup / key touches are skipped or fail,
+   *  but bearer auth still works. SPEC §3. */
+  ACCOUNT_INTERNAL_SECRET: optional("ACCOUNT_INTERNAL_SECRET"),
 
   // Stripe
   STRIPE_SECRET_KEY: required("STRIPE_SECRET_KEY"),

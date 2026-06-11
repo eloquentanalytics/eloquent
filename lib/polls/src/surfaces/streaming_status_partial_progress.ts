@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { registerSurface } from "./registry.js";
 import { requireAuth } from "../middleware/auth.js";
+import { getAuth } from "eloquentsurfaces/auth";
 import { executePoll, InsufficientBalanceError } from "../lib/poll-service.js";
 import { parsePollInput } from "../lib/poll-validation.js";
 
@@ -65,8 +66,8 @@ registerSurface({
       }
       const { question, options } = parsed;
 
-      const userId = c.get("userId");
-      const user = c.get("user");
+      const auth = getAuth(c);
+      const userId = auth?.specialistId ?? "";
 
       // Use ReadableStream for SSE
       const stream = new ReadableStream({
@@ -81,7 +82,7 @@ registerSurface({
           try {
             const result = await executePoll({
               userId,
-              email: user.email,
+              email: auth?.email ?? "",
               question,
               options,
               pollType: body.poll_type,

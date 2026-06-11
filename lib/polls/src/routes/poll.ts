@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { nanoid } from "nanoid";
 import { optionalAuth, requireAuth } from "../middleware/auth.js";
+import { getAuth } from "eloquentsurfaces/auth";
 import { pollRateLimit } from "../middleware/rate-limit.js";
 import { log } from "../lib/logger.js";
 import { executePoll, InsufficientBalanceError } from "../lib/poll-service.js";
@@ -23,7 +24,7 @@ const routeLog = log.child({ route: "poll" });
 
 poll.post("/api/poll", optionalAuth, async (c, next) => {
   // Unauthenticated? Delegate to the free handler (has its own rate limiting)
-  const userId = c.get("userId");
+  const userId = getAuth(c)?.specialistId ?? undefined;
   routeLog.info(
     { specialist_id_prefix: userId ? userId.slice(0, 8) : null, authenticated: !!userId },
     "poll_request_received",
@@ -34,7 +35,8 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
   // Apply rate limiting only for authenticated requests
   return pollRateLimit(c, next);
 }, async (c) => {
-  const userId = c.get("userId");
+  const auth = getAuth(c);
+  const userId = auth?.specialistId ?? "";
 
   const body = await c.req.json<{
     question?: string;
@@ -92,12 +94,10 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
       return c.json({ error: parsed.error }, 400);
     }
 
-    const user = c.get("user");
-
     try {
       const result = await executePoll({
         userId,
-        email: user.email,
+        email: auth?.email ?? "",
         question: parsed.question,
         options: parsed.options,
         preset: body.preset,
@@ -154,8 +154,6 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
     return c.json({ error: "max_cost_usd must be a positive number" }, 400);
   }
 
-  const user = c.get("user");
-
   // Determine surface attribution
   const surface = body.surface || "canonical_api_surface";
 
@@ -208,7 +206,7 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
     // Fire poll execution in background — do not await
     executePoll({
       userId,
-      email: user.email,
+      email: auth?.email ?? "",
       question: parsed.question,
       options: parsed.options,
       pollType,
@@ -239,7 +237,7 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
   try {
     const result = await executePoll({
       userId,
-      email: user.email,
+      email: auth?.email ?? "",
       question: parsed.question,
       options: parsed.options,
       pollType,
@@ -283,8 +281,8 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
 // ── Continue poll: add new specialists to a completed poll ──
 
 poll.post("/api/poll/:resultId/continue", requireAuth, pollRateLimit, async (c) => {
-  const userId = c.get("userId");
-  const user = c.get("user");
+  const auth = getAuth(c);
+  const userId = auth?.specialistId ?? "";
   const resultId = c.req.param("resultId");
 
   const body = await c.req.json<{
@@ -305,7 +303,7 @@ poll.post("/api/poll/:resultId/continue", requireAuth, pollRateLimit, async (c) 
     const effectiveModelIds = body.retry_model_ids?.length ? body.retry_model_ids : body.model_ids;
     const result = await continuePoll({
       userId,
-      email: user.email,
+      email: auth?.email ?? "",
       resultId,
       modelIds: effectiveModelIds,
       preset: body.retry_model_ids?.length ? undefined : body.preset,

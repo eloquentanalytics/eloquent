@@ -4,8 +4,8 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { db, epResults, epInputs } from "../db.js";
 import { eq } from "drizzle-orm";
-import { lookupApiKeyFromAccount, getSpecialistById } from "../lib/account-reads.js";
-import { accountGetBalance } from "../lib/account-client.js";
+import { getSpecialistById } from "../lib/account-billing-reads.js";
+import { accountClient, pollsAuth } from "../lib/auth-instances.js";
 import { executePoll, InsufficientBalanceError } from "../lib/poll-service.js";
 import { log } from "../lib/logger.js";
 
@@ -175,7 +175,10 @@ function createMcpServer(): McpServer {
       return { content: [{ type: "text" as const, text: "Authentication required." }], isError: true };
     }
 
-    const { balance_cents, usage_cents } = await accountGetBalance(userId);
+    const { balance_cents, usage_cents } = await accountClient.getBalance(userId) as {
+      balance_cents: number;
+      usage_cents: number;
+    };
     return {
       content: [{
         type: "text" as const,
@@ -193,10 +196,14 @@ function createMcpServer(): McpServer {
 
 // MCP endpoint using streamable HTTP transport
 mcp.post("/api/mcp", async (c) => {
+  // Validate the Bearer key through the shared eloquentsurfaces/auth
+  // KeyValidator (SPEC §1.1) — the eqk- prefix guard + LEFT-JOIN gates +
+  // delegated touchLastUsed all live in the validator now.
   const authHeader = c.req.header("Authorization");
-  const user = await lookupApiKeyFromAccount(authHeader);
+  const token = authHeader?.startsWith("Bearer ") ? authHeader.slice("Bearer ".length) : "";
+  const result = token ? await pollsAuth.validator.validate(token) : null;
 
-  if (!user) {
+  if (!result) {
     return c.json({ error: "Authentication required" }, 401);
   }
 
@@ -207,7 +214,7 @@ mcp.post("/api/mcp", async (c) => {
 
   // Inject auth info into transport
   (transport as unknown as { _authInfo: unknown })._authInfo = {
-    extra: { userId: user.userId },
+    extra: { userId: result.specialistId },
   };
 
   await server.connect(transport);

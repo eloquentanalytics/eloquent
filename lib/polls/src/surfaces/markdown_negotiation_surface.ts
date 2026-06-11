@@ -3,6 +3,7 @@ import { registerSurface } from "./registry.js";
 import { config } from "../config.js";
 import { emitSurfaceEvent, generateRequestId, computeVisitorFingerprint, classifyUserAgent } from "../lib/surface-events.js";
 import { getClientIp } from "../middleware/rate-limit.js";
+import { getAuth } from "eloquentsurfaces/auth";
 
 registerSurface({
   metadata: {
@@ -140,7 +141,7 @@ Eloquent Poll exposes multiple interaction surfaces for different agent types an
         client_type: classified.type,
         client_pattern: classified.matched_pattern,
         user_agent: ua,
-        user_id: c.get("userId") || undefined,
+        user_id: getAuth(c)?.specialistId ?? undefined,
         visitor_fingerprint: computeVisitorFingerprint(ip, ua),
       });
 

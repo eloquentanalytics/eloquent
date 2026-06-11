@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { db, epResults, epInputs } from "../db.js";
 import { eq, desc } from "drizzle-orm";
 import { requireAuth } from "../middleware/auth.js";
-import { getAuthenticatedUser } from "../lib/auth.js";
+import { getAuth } from "eloquentsurfaces/auth";
 
 const results = new Hono();
 
@@ -111,7 +111,7 @@ results.get("/api/results/:resultId", async (c) => {
 results.get("/api/results", requireAuth, async (c) => {
   const limit = Math.min(parseInt(c.req.query("limit") || "20"), 100);
   const offset = parseInt(c.req.query("offset") || "0");
-  const userId = c.get("userId");
+  const userId = getAuth(c)?.specialistId ?? "";
 
   const rows = await db
     .select({
