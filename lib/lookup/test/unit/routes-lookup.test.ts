@@ -6,6 +6,7 @@ import type { Assessor } from "../../src/lib/assess.js";
 import type { KeyStore } from "../../src/lib/store.js";
 import { createMemoryKeyStore } from "../_memory-store.js";
 import { createFakeCompleteClient } from "../_fake-complete.js";
+import { EQ_AUTH_KEY } from "eloquentsurfaces/auth";
 
 const BASE = "http://localhost";
 
@@ -15,15 +16,20 @@ interface BuildOpts {
 }
 
 // The auth middleware is bypassed in these unit tests; we mount a tiny
-// stand-in middleware in front that mirrors what `createAuthMiddleware`
-// sets, so `requireMaster` can be exercised end-to-end.
+// stand-in middleware in front that sets the shared eqAuth context key,
+// so `requireMaster` (which reads getAuth(c)?.isMaster) can be exercised
+// end-to-end without a real DB.
 function buildApp(store: KeyStore, opts: BuildOpts = {}): Hono {
   const isMaster = opts.isMaster ?? true;
   const app = new Hono();
   app.use("/api/*", async (c, next) => {
-    c.set("specialistId", isMaster ? null : "spec-1");
-    c.set("isOwner", true);
-    c.set("isMaster", isMaster);
+    c.set(EQ_AUTH_KEY as "eqAuth", {
+      specialistId: isMaster ? null : "spec-1",
+      email: null,
+      isOwner: true,
+      isMaster,
+      method: isMaster ? "master" : "bearer",
+    });
     await next();
   });
   app.route("/", createLookupRoutes({ store, assessor: opts.assessor }));

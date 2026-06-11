@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { createAdminRoutes } from "../../src/routes/admin.js";
 import type { KeyStore } from "../../src/lib/store.js";
 import { createMemoryKeyStore } from "../_memory-store.js";
+import { EQ_AUTH_KEY } from "eloquentsurfaces/auth";
 
 const BASE = "http://localhost";
 
@@ -10,9 +11,13 @@ function buildApp(store: KeyStore, opts: { isMaster?: boolean } = {}): Hono {
   const isMaster = opts.isMaster ?? true;
   const app = new Hono();
   app.use("/api/*", async (c, next) => {
-    c.set("specialistId", isMaster ? null : "spec-1");
-    c.set("isOwner", true);
-    c.set("isMaster", isMaster);
+    c.set(EQ_AUTH_KEY as "eqAuth", {
+      specialistId: isMaster ? null : "spec-1",
+      email: null,
+      isOwner: true,
+      isMaster,
+      method: isMaster ? "master" : "bearer",
+    });
     await next();
   });
   app.route("/", createAdminRoutes({ store }));

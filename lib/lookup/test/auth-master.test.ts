@@ -15,7 +15,7 @@ import {
   createAuthMiddleware,
   type Sql,
 } from "eloquentsurfaces/auth";
-import { requireMaster } from "../src/middleware/require-master.js";
+import { requireMaster } from "../src/middleware/auth.js";
 import {
   createFakeSql,
   seedStandardKeys,
