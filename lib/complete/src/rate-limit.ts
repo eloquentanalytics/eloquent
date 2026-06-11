@@ -1,4 +1,5 @@
 import type { MiddlewareHandler } from "hono";
+import { getAuth } from "eloquentsurfaces/auth";
 import { errorEnvelope } from "./server.js";
 
 interface RateLimitOptions {
@@ -31,8 +32,9 @@ export function rateLimiter(opts: RateLimitOptions = {}): MiddlewareHandler {
   cleanup.unref();
 
   return async (c, next) => {
-    // Bypass rate limiting for authorized requests (master or issued key)
-    if (c.get("eqAuthorized") === true) {
+    // Bypass rate limiting for authorized requests (master or issued key):
+    // any request the shared auth middleware resolved into eqAuth.
+    if (getAuth(c) != null) {
       return next();
     }
 
