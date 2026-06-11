@@ -489,7 +489,9 @@ unauthenticated). Configuration:
 
 The mounted routes and their behavior (state cookie, token exchange,
 JWKS verification, sealing contract, cookie flags, append semantics)
-are the module's — auth.md §4.2–§4.4. Models adds nothing.
+are the module's — auth.md §4.2–§4.4. Models adds nothing. The OIDC
+fetch (token exchange + JWKS) is injectable so tests can stand in for
+Auth0; production always uses the global `fetch`.
 
 **Identity rule (SELECT-or-redirect).** `onVerifiedIdentity` resolves
 the verified ID-token claims with one read:
@@ -767,6 +769,8 @@ Behavior:
 If the account call fails (`AccountClientError` — including the
 synchronous missing-`ACCOUNT_INTERNAL_SECRET` refusal), respond
 `502 {"error": "account service unavailable"}` and insert nothing.
+The master key passes the owner check but carries no `specialistId`,
+so account rejects the provision — surfaced as the same `502`.
 
 The worker process uses the API key from account to poll complete's
 `POST /v1/jobs/claim`. The models service does not run workers — it stores
@@ -894,7 +898,7 @@ Responses are JSON. Errors are `{"error": "<message>"}`.
 | `403` | Not permitted.                                                                |
 | `404` | Not found (or not permitted to see).                                          |
 | `422` | Semantically rejected (e.g. invalid preset, unknown provider for discovery).  |
-| `502` | Upstream failure (provider API unreachable during discovery).                  |
+| `502` | Upstream failure (account write failed §7.2/§7.5, or provider API unreachable during discovery). |
 
 ### 9.1 `GET /health`
 
@@ -1109,7 +1113,9 @@ HTML, accessible, plain ESM + inline CSS).
 
 ## 14. Implementation status
 
-This spec is the target. No implementation exists yet. Build sequence:
+Implemented and deployed (`models.eloquentanalytics.com`); auth is the
+shared `eloquentsurfaces/auth` module per §4. Discovery and seed import
+remain deferred to v2 (§8). The original build sequence, for the record:
 
 1. Database schema (dimension tables, snapshots, variants, aliases,
    deployments, workers).
