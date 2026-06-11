@@ -2,7 +2,12 @@ import { Hono } from "hono";
 import type postgres from "postgres";
 import { edgeErrorHandler } from "eloquentsurfaces";
 import { installHonoLogging } from "eloquentsurfaces/hono";
-import { createAuthMiddleware } from "./middleware/auth.js";
+import {
+  createKeyValidator,
+  createAuthMiddleware,
+  AccountClient,
+  type Sql,
+} from "./middleware/auth.js";
 import { createHealthRoutes } from "./routes/health.js";
 import { createLookupRoutes } from "./routes/lookup.js";
 import { createAdminRoutes } from "./routes/admin.js";
@@ -15,7 +20,17 @@ import type { KeyStore } from "./lib/store.js";
 
 export interface AppDeps {
   db: postgres.Sql;
-  eloquentApiKey: string;
+  eloquentApiKey?: string;
+  /**
+   * Optional AccountClient injected by tests or constructed from
+   * ACCOUNT_BASE_URL + ACCOUNT_API_KEY when both are set. Provides
+   * touchLastUsed for last_used_at updates (SPEC §7.2).
+   */
+  accountClient?: { touchLastUsed(keyHash: string): void };
+  /** Origin of the account service. Required for touch-last-used (SPEC §7.2). */
+  accountBaseUrl?: string;
+  /** Bearer token for the account service. Required for touch-last-used. */
+  accountApiKey?: string;
   /**
    * Optional store override — used by tests to swap in an in-memory
    * implementation. Production callers leave this undefined and the
@@ -37,7 +52,7 @@ export interface AppDeps {
 }
 
 export function createLookupApp(deps: AppDeps): Hono {
-  const { db, eloquentApiKey } = deps;
+  const { db } = deps;
   const store = deps.store ?? createPostgresKeyStore(db);
   const assessor =
     deps.assessor ??
@@ -52,6 +67,29 @@ export function createLookupApp(deps: AppDeps): Hono {
           log,
         })
       : undefined);
+
+  // Resolve AccountClient for touchLastUsed (SPEC §7.2). Use an injected
+  // client (test seam) when present; otherwise construct one when both
+  // ACCOUNT_BASE_URL and ACCOUNT_API_KEY are provided. Omit entirely when
+  // neither is set — onValidKey is left undefined and last_used_at is not
+  // updated (acceptable until compose follow-up wires the env vars).
+  const touchClient: { touchLastUsed(keyHash: string): void } | undefined =
+    deps.accountClient ??
+    (deps.accountBaseUrl && deps.accountApiKey
+      ? new AccountClient({
+          baseUrl: deps.accountBaseUrl,
+          apiKey: deps.accountApiKey,
+        })
+      : undefined);
+
+  const validator = createKeyValidator({
+    db: db as unknown as Sql,
+    schema: "account",
+    masterKey: deps.eloquentApiKey,
+    onValidKey: touchClient
+      ? (keyHash) => touchClient.touchLastUsed(keyHash)
+      : undefined,
+  });
 
   const app = new Hono();
 
@@ -72,8 +110,7 @@ export function createLookupApp(deps: AppDeps): Hono {
 
   app.route("/", createHealthRoutes(db));
 
-  const authMiddleware = createAuthMiddleware(db, eloquentApiKey);
-  app.use("/api/*", authMiddleware);
+  app.use("/api/*", createAuthMiddleware(validator));
 
   app.route("/", createLookupRoutes({ store, assessor, defaultModel: deps.defaultModel }));
   app.route("/", createAdminRoutes({ store }));

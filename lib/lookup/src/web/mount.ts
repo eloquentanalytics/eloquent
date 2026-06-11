@@ -14,7 +14,8 @@ import {
   mountDistributionAssets,
   type DistributionDirs,
 } from "eloquentsurfaces/static";
-import type { Backend, Principal, SurfacesConfig, TelemetrySink } from "eloquentsurfaces";
+import type { Backend, SurfacesConfig, TelemetrySink } from "eloquentsurfaces";
+import { principalFromAuth } from "eloquentsurfaces/auth";
 import { lookupServiceProfile } from "./profile.js";
 
 export interface LookupWebOptions {
@@ -60,6 +61,6 @@ export function mountLookupWeb(app: Hono, opts: LookupWebOptions): void {
     backend: EMPTY_BACKEND,
     config,
     telemetry: opts.telemetry ?? defaultSink,
-    resolvePrincipal: async (): Promise<Principal> => ({ kind: "anonymous" }),
+    resolvePrincipal: (c) => Promise.resolve(principalFromAuth(c)),
   });
 }
