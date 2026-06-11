@@ -424,3 +424,15 @@ describe("AccountClient — gated bodies match account's validation", () => {
     expect(bodyOf(captured)).toEqual({ reason: "abuse" });
   });
 });
+
+// ---------------------------------------------------------------------------
+// §6.3 — touchLastUsed is unconditionally fire-and-forget
+// ---------------------------------------------------------------------------
+describe("AccountClient — touchLastUsed never throws", () => {
+  it("does not throw and sends nothing when internalSecret is missing", () => {
+    const { fetchImpl, captured } = buildCapturer();
+    const client = new AccountClient({ baseUrl: BASE_URL, apiKey: API_KEY, fetchImpl });
+    expect(() => client.touchLastUsed("ab".repeat(32))).not.toThrow();
+    expect(captured).toHaveLength(0);
+  });
+});
