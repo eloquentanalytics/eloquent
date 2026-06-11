@@ -212,8 +212,8 @@ is the bearer + master-only middleware described in `./SPEC.md` §4.3:
 - `DELETE /v1/jobs/{id}` requires the caller's specialist (or master)
   to own the row (`./SPEC.md` §4.3); the dashboard's master-key
   paste therefore acts as the operator identity.
-- `/v1/admin/*` routes are gated by `masterOnly` (`./SPEC.md` §4.3,
-  §5.11); the dashboard surfaces 401 / 403 from these honestly.
+- `/v1/admin/*` routes are gated by the master-key check (`./SPEC.md`
+  §4.3, §5.11); the dashboard surfaces 401 / 403 from these honestly.
 - There is **no session cookie, no Auth0 callback, no
   `upsertSpecialist` flow** on complete today. v1 of this dashboard
   works with a master-key paste (held in `sessionStorage`,
