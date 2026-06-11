@@ -14,9 +14,9 @@ import { CapturingPool } from "./_pool.js";
  * Pagination: before (rfc3339, created_at < before), limit (1..200,
  * default 50).
  *
- * Auth check looks at c.get("isMaster"). The auth middleware sets that
- * flag; in these tests we stub the middleware directly so the route is
- * exercised in isolation.
+ * Auth check looks at getAuth(c)?.isMaster (the shared eloquentsurfaces
+ * /auth context, SPEC §4). The auth middleware sets eqAuth; in these
+ * tests we stub it directly so the route is exercised in isolation.
  */
 
 const CALLER_ID = randomUUID();
@@ -62,13 +62,23 @@ function createApp(pool: CapturingPool, auth: AuthState) {
   app.use(async (c, next) => {
     const setter = c as unknown as { set(k: string, v: unknown): void };
     if (auth.kind === "master") {
-      setter.set("isMaster", true);
-      setter.set("callerSpecialistId", null);
+      setter.set("eqAuth", {
+        specialistId: null,
+        email: null,
+        isMaster: true,
+        isOwner: true,
+        method: "master",
+      });
     } else if (auth.kind === "issued") {
-      setter.set("isMaster", false);
-      setter.set("callerSpecialistId", auth.callerSpecialistId);
+      setter.set("eqAuth", {
+        specialistId: auth.callerSpecialistId,
+        email: null,
+        isMaster: false,
+        isOwner: false,
+        method: "bearer",
+      });
     }
-    // kind === "none" leaves both unset, emulating an unauthenticated request.
+    // kind === "none" leaves eqAuth unset, emulating an unauthenticated request.
     await next();
   });
   registerAdminInspectorRoute(app, { pool: pool as never });

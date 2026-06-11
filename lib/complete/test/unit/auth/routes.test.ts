@@ -1,63 +1,50 @@
+/**
+ * routes.test.ts — SPEC §5.11 admin key routes on the shared AccountClient.
+ *
+ *   POST   /v1/admin/keys      → AccountClient.createServiceKey (201)
+ *   GET    /v1/admin/keys      → AccountClient.listServiceKeys  (200)
+ *   DELETE /v1/admin/keys/{id} → AccountClient.deleteKey, then validator
+ *                                .clearCache(); 404 from account → 404
+ *
+ * Master-key gate: 503 when ELOQUENT_API_KEY unset, 401 for a non-master
+ * bearer, master passes. Secrets never appear in list responses.
+ */
+
 import { describe, it, expect, beforeEach } from "vitest";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerKeyRoutes } from "../../../src/auth/routes.js";
-import type { KeyStore, KeyMetadata } from "../../../src/auth/store.js";
+import {
+  makeFakeSharedAccountClient,
+  type FakeSharedAccountClient,
+} from "./_auth-setup.js";
 
 const MASTER = "eqk-master-test";
 
-class InMemoryKeyStore implements KeyStore {
-  private keys = new Map<string, KeyMetadata & { hash: string }>();
-  private idToHash = new Map<string, string>();
-
-  async createKey(opts?: { label?: string }) {
-    const { generateKey, hashKey } = await import("../../../src/auth/keys.js");
-    const key = generateKey();
-    const hash = hashKey(key);
-    const id = crypto.randomUUID();
-    const now = Date.now();
-    const metadata: KeyMetadata = {
-      id,
-      specialistId: null,
-      label: opts?.label ?? "",
-      createdAt: now,
-      lastUsedAt: null,
-      revoked: false,
-    };
-    this.keys.set(hash, { ...metadata, hash });
-    this.idToHash.set(id, hash);
-    return { key, metadata };
-  }
-
-  async getByHash(hash: string) {
-    const entry = this.keys.get(hash);
-    if (!entry) return null;
-    const { hash: _h, ...meta } = entry;
-    return meta;
-  }
-
-  async listKeys() {
-    return [...this.keys.values()].map(({ hash: _h, ...meta }) => meta);
-  }
-
-  async revokeById(id: string) {
-    const hash = this.idToHash.get(id);
-    if (!hash) return null;
-    const entry = this.keys.get(hash);
-    if (!entry) return null;
-    entry.revoked = true;
-    return { ...entry, hash: undefined } as KeyMetadata;
-  }
-
-  async touchLastUsed() {}
+interface FakeValidator {
+  clearCacheCalls: number;
+  clearCache(): void;
 }
 
-function createTestApp(
-  deps: { masterKey?: string; keyStore?: KeyStore } = {},
-) {
+function makeFakeValidator(): FakeValidator {
+  const v: FakeValidator = {
+    clearCacheCalls: 0,
+    clearCache() {
+      v.clearCacheCalls++;
+    },
+  };
+  return v;
+}
+
+function createTestApp(deps: {
+  masterKey?: string;
+  accountClient?: FakeSharedAccountClient;
+  validator?: FakeValidator;
+}) {
   const app = new OpenAPIHono();
   registerKeyRoutes(app, {
-    masterKey: deps.masterKey ?? MASTER,
-    keyStore: deps.keyStore,
+    masterKey: deps.masterKey,
+    accountClient: deps.accountClient as never,
+    validator: deps.validator as never,
   });
   return app;
 }
@@ -66,70 +53,97 @@ function authHeaders(token: string) {
   return { Authorization: `Bearer ${token}` };
 }
 
-describe("admin key routes", () => {
-  let store: InMemoryKeyStore;
+describe("admin key routes (SPEC §5.11)", () => {
+  let client: FakeSharedAccountClient;
+  let validator: FakeValidator;
   let app: ReturnType<typeof createTestApp>;
 
   beforeEach(() => {
-    store = new InMemoryKeyStore();
-    app = createTestApp({ keyStore: store });
+    client = makeFakeSharedAccountClient();
+    validator = makeFakeValidator();
+    app = createTestApp({ masterKey: MASTER, accountClient: client, validator });
   });
 
   describe("POST /v1/admin/keys", () => {
-    it("returns plaintext key once with metadata", async () => {
+    it("delegates to AccountClient.createServiceKey and returns the plaintext once", async () => {
+      client.createResult = {
+        id: "00000000-0000-0000-0000-0000000000aa",
+        key: "eqk-issued-secret-token",
+        label: "ci",
+        created_at: "2026-06-11T00:00:00.000Z",
+      };
       const res = await app.request("/v1/admin/keys", {
         method: "POST",
-        headers: {
-          ...authHeaders(MASTER),
-          "Content-Type": "application/json",
-        },
+        headers: { ...authHeaders(MASTER), "Content-Type": "application/json" },
         body: JSON.stringify({ label: "ci" }),
       });
       expect(res.status).toBe(201);
       const json = await res.json();
-      expect(json.key).toMatch(/^eqk-/);
+      expect(json.key).toBe("eqk-issued-secret-token");
+      expect(json.id).toBe("00000000-0000-0000-0000-0000000000aa");
       expect(json.label).toBe("ci");
-      expect(json.id).toBeTypeOf("string");
-      expect(json.createdAt).toBeTypeOf("number");
+      expect(client.createCalls).toHaveLength(1);
+      expect(client.createCalls[0]).toMatchObject({ label: "ci" });
     });
 
-    it("returns 401 without master key", async () => {
+    it("returns 401 without the master key", async () => {
       const res = await app.request("/v1/admin/keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
       expect(res.status).toBe(401);
+      expect(client.createCalls).toHaveLength(0);
     });
 
-    it("returns 503 without Redis store", async () => {
-      const noRedis = createTestApp({ keyStore: undefined });
-      const res = await noRedis.request("/v1/admin/keys", {
+    it("returns 401 for a non-master bearer", async () => {
+      const res = await app.request("/v1/admin/keys", {
         method: "POST",
-        headers: {
-          ...authHeaders(MASTER),
-          "Content-Type": "application/json",
-        },
+        headers: { ...authHeaders("eqk-not-master"), "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      expect(res.status).toBe(401);
+      expect(client.createCalls).toHaveLength(0);
+    });
+
+    it("returns 503 when key management (master key) is unconfigured", async () => {
+      const noMaster = createTestApp({
+        masterKey: undefined,
+        accountClient: client,
+        validator,
+      });
+      const res = await noMaster.request("/v1/admin/keys", {
+        method: "POST",
+        headers: { ...authHeaders(MASTER), "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
       expect(res.status).toBe(503);
-      const json = await res.json();
-      expect(json.error.message).toMatch(/REDIS_URL/i);
+    });
+
+    it("returns 503 when the AccountClient is unavailable", async () => {
+      const noClient = createTestApp({ masterKey: MASTER, validator });
+      const res = await noClient.request("/v1/admin/keys", {
+        method: "POST",
+        headers: { ...authHeaders(MASTER), "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      expect(res.status).toBe(503);
     });
   });
 
   describe("GET /v1/admin/keys", () => {
     it("lists metadata only, never secrets", async () => {
-      const issue = await app.request("/v1/admin/keys", {
-        method: "POST",
-        headers: {
-          ...authHeaders(MASTER),
-          "Content-Type": "application/json",
+      client.listResult = [
+        {
+          id: "00000000-0000-0000-0000-0000000000bb",
+          label: "listed",
+          specialist_id: null,
+          created_at: "2026-06-11T00:00:00.000Z",
+          last_used_at: null,
+          revoked_at: null,
+          expires_at: null,
         },
-        body: JSON.stringify({ label: "listed" }),
-      });
-      const issued = await issue.json();
-
+      ];
       const res = await app.request("/v1/admin/keys", {
         headers: authHeaders(MASTER),
       });
@@ -138,41 +152,49 @@ describe("admin key routes", () => {
       expect(json.keys).toHaveLength(1);
       expect(json.keys[0].label).toBe("listed");
       expect(json.keys[0]).not.toHaveProperty("key");
-      expect(JSON.stringify(json)).not.toContain(issued.key);
+      expect(JSON.stringify(json)).not.toContain("eqk-");
+      expect(client.listCalls).toBe(1);
     });
   });
 
   describe("DELETE /v1/admin/keys/{id}", () => {
-    it("revokes idempotently", async () => {
-      const issue = await app.request("/v1/admin/keys", {
-        method: "POST",
-        headers: {
-          ...authHeaders(MASTER),
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({}),
-      });
-      const { id } = await issue.json();
-
-      const first = await app.request(`/v1/admin/keys/${id}`, {
-        method: "DELETE",
-        headers: authHeaders(MASTER),
-      });
-      expect(first.status).toBe(200);
-
-      const second = await app.request(`/v1/admin/keys/${id}`, {
-        method: "DELETE",
-        headers: authHeaders(MASTER),
-      });
-      expect(second.status).toBe(200);
+    it("delegates to AccountClient.deleteKey and clears the validator cache", async () => {
+      client.deleteResult = {
+        id: "00000000-0000-0000-0000-0000000000cc",
+        revoked_at: "2026-06-11T00:00:01.000Z",
+      };
+      const res = await app.request(
+        "/v1/admin/keys/00000000-0000-0000-0000-0000000000cc",
+        { method: "DELETE", headers: authHeaders(MASTER) },
+      );
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json.revoked).toBe(true);
+      expect(client.deleteCalls).toEqual([
+        "00000000-0000-0000-0000-0000000000cc",
+      ]);
+      expect(validator.clearCacheCalls).toBe(1);
     });
 
-    it("returns 404 for unknown id", async () => {
-      const res = await app.request("/v1/admin/keys/unknown-id", {
+    it("returns 404 when account reports the key was not found", async () => {
+      client.deleteResult = null;
+      const res = await app.request("/v1/admin/keys/missing-id", {
         method: "DELETE",
         headers: authHeaders(MASTER),
       });
       expect(res.status).toBe(404);
+      expect(client.deleteCalls).toEqual(["missing-id"]);
+      // Cache is not cleared on a 404 (nothing was revoked).
+      expect(validator.clearCacheCalls).toBe(0);
+    });
+
+    it("returns 401 for a non-master bearer", async () => {
+      const res = await app.request("/v1/admin/keys/some-id", {
+        method: "DELETE",
+        headers: authHeaders("eqk-not-master"),
+      });
+      expect(res.status).toBe(401);
+      expect(client.deleteCalls).toHaveLength(0);
     });
   });
 });
