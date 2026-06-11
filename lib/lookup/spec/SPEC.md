@@ -22,9 +22,9 @@ meets your confidence threshold. That's the whole read path.
 Under the hood, each key has a history of **assessments** — individual
 attempts by LLMs (or humans, or imports) to determine what the value
 should be. Each assessment records what model made it, what it thought,
-how confident it was, what it cost, and its reasoning. The resolved
-value at any moment is an interpretation of that full history, not just
-the latest write.
+how confident it was, what it cost, and its reasoning. A read walks
+the history newest-first and returns the first non-outlier assessment
+whose decayed confidence still clears the caller's threshold.
 
 The key is usually a hash but can be any string. The value is always
 text (the caller interprets it). The prompt tells the system how to
@@ -34,8 +34,9 @@ below the requested threshold.
 ### 1.1 What it owns
 
 - **Keys and their assessment histories** in Postgres.
-- **A resolution engine** that turns a sequence of noisy observations
-  into a single value with confidence.
+- **A read-time picker** that walks the history newest-first and
+  returns the first non-outlier assessment whose decayed confidence
+  clears the caller's threshold.
 - **A refresh mechanism** that re-assesses keys whose confidence has
   decayed.
 
@@ -88,21 +89,25 @@ The primary interface. Returns the resolved value for a key, or null.
   "key": "abc123",
   "value": "8.86",
   "confidence": 0.82,
-  "resolved_at": "2026-06-01T12:00:00Z",
+  "assessed_at": "2026-06-01T12:00:00Z",
   "assessment_count": 5,
   "cost_usd": 0.003
 }
 ```
 
-Or, if confidence is below the threshold (or no assessments exist and no
-prompt was provided):
+`assessed_at` is the timestamp of the assessment that was picked.
+`confidence` is its raw confidence decayed to read time. `cost_usd` is
+the cumulative cost across all assessments for this key.
+
+Or, if no assessment clears the threshold (or no assessments exist and
+no prompt was provided):
 
 ```json
 {
   "key": "abc123",
   "value": null,
   "confidence": 0.0,
-  "resolved_at": null,
+  "assessed_at": null,
   "assessment_count": 0,
   "cost_usd": 0
 }
@@ -120,13 +125,13 @@ prompt was provided):
 **An assessment is triggered when any of these are true:**
 
 1. The key doesn't exist (and a prompt is available).
-2. Resolved confidence is below the requested `confidence` threshold.
+2. No existing assessment clears the requested `confidence` threshold
+   when decayed to now (i.e. the picker would return null).
 3. The most recent assessment is older than `max_age`.
 
-If none of those are true, the existing resolved value is returned
-immediately — no wasted tokens. If a new prompt was provided it is
-still saved to the prompt history for future use even when no
-assessment is triggered.
+If none of those are true, the picked value is returned immediately —
+no wasted tokens. If a new prompt was provided it is still saved to the
+prompt history for future use even when no assessment is triggered.
 
 **Typical call pattern:**
 
@@ -257,17 +262,18 @@ The service owns the `lookup` schema.
 
 ### 3.1 Table: `keys`
 
+The `keys` table holds per-key metadata and denormalized counters. It
+does NOT hold a "current value" snapshot — the picked value is computed
+at read time from `assessments` (§4). This avoids any
+cache-coherency between writes and the snapshot.
+
 | Column | Type | Constraints |
 |--------|------|-------------|
 | `key` | `text` | PRIMARY KEY |
-| `resolved_value` | `text` | nullable — current best value |
-| `resolved_confidence` | `numeric` | NOT NULL, default `0` |
-| `resolved_at` | `timestamptz` | nullable |
-| `assessment_count` | `integer` | NOT NULL, default `0` |
+| `assessment_count` | `integer` | NOT NULL, default `0` — denormalized count of rows in `assessments` for this key |
 | `total_cost_usd` | `numeric` | NOT NULL, default `0` — cumulative cost of all assessments |
 | `halflife_hours` | `integer` | nullable — confidence decay rate. If set, confidence decays exponentially over time. If null, no decay. |
-| `resolution_strategy` | `text` | NOT NULL, default `'latest_confident'` — how to interpret the assessment history |
-| `last_assessed_at` | `timestamptz` | nullable |
+| `last_assessed_at` | `timestamptz` | nullable — `assessed_at` of the newest assessment |
 | `next_refresh_at` | `timestamptz` | nullable — when to next re-assess |
 | `refresh_interval_hours` | `integer` | nullable — auto-refresh cadence. Null means manual only. |
 | `created_at` | `timestamptz` | NOT NULL, default `<now>` |
@@ -276,6 +282,11 @@ The service owns the `lookup` schema.
 Indexes:
 - `keys_stale` on `(next_refresh_at)` WHERE `next_refresh_at IS NOT NULL`.
 - `keys_prefix` on `(key text_pattern_ops)` — supports prefix queries.
+
+The counters (`assessment_count`, `total_cost_usd`, `last_assessed_at`)
+are maintained in the same transaction as the assessment insert. They
+exist to keep `GET /api/lookup` and admin stats cheap; reads of the
+picked value never depend on them.
 
 ### 3.2 Table: `assessments`
 
@@ -336,11 +347,32 @@ whether an assessment was triggered.
 
 ## 4. Resolution
 
-When a key is read, the service resolves its value from the assessment
-history. Resolution is also triggered whenever a new assessment is
-recorded.
+The picker is the read-time function that turns an assessment history
+into a single value with confidence.
 
-### 4.1 Confidence decay
+### 4.1 The picker
+
+Given the assessment history for a key, the caller's confidence
+threshold, and the key's halflife:
+
+1. Sort assessments by `assessed_at` descending (newest first).
+2. Walk the list. For each assessment:
+   - If `is_outlier = true`, skip.
+   - Compute `decayed = decay(confidence, halflife_hours, hours_since_assessed_at)`.
+   - If `decayed >= threshold`, **return** this assessment's `value`,
+     its decayed confidence, and its `assessed_at`.
+3. If nothing meets the threshold, return null.
+
+That is the entire resolution algorithm. There is no per-key strategy,
+no snapshot, and no aggregation (no weighted average, no majority
+vote). Callers that want aggregation read `GET /api/lookup/:key/history`
+and combine themselves.
+
+This avoids cache-coherency between writes and a stored "resolved"
+snapshot: the picker recomputes from `assessments` on every read.
+Indexes on `(key, assessed_at DESC)` keep this cheap (§3.2).
+
+### 4.2 Confidence decay
 
 If a key has `halflife_hours` set, each assessment's confidence decays
 over time:
@@ -356,53 +388,16 @@ decayed = raw_confidence * 0.5^(hours_since_assessment / halflife_hours)
 | 720h (1mo) | 98% | 86% | 50% |
 | null | 100% | 100% | 100% |
 
-### 4.2 Resolution strategies
-
-Each key has a `resolution_strategy` that determines how assessments
-are combined:
-
-**`latest_confident`** (default) — Return the most recent assessment
-whose decayed confidence meets the caller's threshold. Simple, works for
-most cases.
-
-**`weighted_average`** — For numeric values. Compute the weighted
-average of all non-outlier assessments, weighted by decayed confidence.
-Confidence of the result is the max individual decayed confidence.
-
-**`majority_vote`** — Group assessments by value. The group with the
-highest total decayed confidence wins. Good for categorical or boolean
-values where multiple models should agree.
-
-**`highest_confidence`** — Return whichever assessment (at any point in
-time) has the highest decayed confidence right now. Ignores recency
-except through decay.
-
-**`manual_override`** — Only consider manual assessments. LLM
-assessments are ignored entirely. For values where human judgment is
-authoritative.
+If `halflife_hours` is null, no decay is applied — the raw confidence
+of the most recent non-outlier assessment is returned as-is.
 
 ### 4.3 Outlier filtering
 
-Before applying any strategy, assessments flagged `is_outlier = true`
-are excluded. An assessment is auto-flagged as an outlier if it is a
-numeric value more than 3 standard deviations from the running mean of
-prior assessments for that key. Operators can also flag manually via
+Outliers are skipped during the walk. An assessment is auto-flagged as
+an outlier at insert time if it is a numeric value more than 3 standard
+deviations from the running mean of prior non-outlier assessments for
+that key. Operators can also flag manually via
 `PATCH /api/lookup/:key/assessments/:id`.
-
-### 4.4 Resolution triggers
-
-Resolution recomputes when:
-
-1. A new assessment is recorded (synchronous).
-2. `POST /api/lookup/:key/resolve` is called explicitly (useful after
-   changing strategy or flagging outliers).
-3. A batch resolve is requested via `POST /api/admin/resolve`.
-
-Resolution does NOT recompute on a timer just because confidence has
-decayed. The stored `resolved_confidence` is a snapshot. The decay is
-recomputed at read time — when a caller does `GET /api/lookup/:key`,
-the service checks whether the *current* decayed confidence still meets
-the requested threshold. This avoids continuous background recomputation.
 
 ---
 
@@ -486,13 +481,11 @@ caller is asking for a value, not directly manipulating the store.
 | `POST` | `/api/lookup/:key/assess` | write | Trigger an LLM assessment. |
 | `GET` | `/api/lookup/:key/prompts` | read | Prompt history for a key. |
 | `GET` | `/api/lookup/:key/history` | read | Assessment history. |
-| `POST` | `/api/lookup/:key/resolve` | write | Force re-resolution from history. |
-| `PATCH` | `/api/lookup/:key` | write | Update key metadata (halflife, strategy, refresh interval). |
+| `PATCH` | `/api/lookup/:key` | write | Update key metadata (halflife, refresh interval). |
 | `PATCH` | `/api/lookup/:key/assessments/:id` | write | Flag/unflag outlier. |
 | `DELETE` | `/api/lookup/:key` | write | Delete key, all assessments, and all prompts. |
 | `GET` | `/api/lookup` | read | List keys with prefix filter. |
 | `POST` | `/api/admin/import` | admin | Bulk import keys and assessments. |
-| `POST` | `/api/admin/resolve` | admin | Batch re-resolve. |
 | `GET` | `/api/admin/stats` | admin | Aggregate stats (keys, assessments, cost). |
 
 ---
