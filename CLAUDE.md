@@ -57,6 +57,78 @@ Experiment tag vocabulary: `experiment`, `epic`, `infra`, `meta`, `agent-readabl
 
 Web UI A/B experiments live under `project:eloquent +experiment` (tasks 22–49). They depend on task **23** (surfaces variant host + complete eval harness). See `dev/DESIGNING_WEB_PAGES_FOR_AGENTS.md` and `dev/DESIGNING_WEB_PAGES_FOR_HUMANS.md`.
 
+## Local development against a local Postgres
+
+**There is a real Postgres server running on this machine at
+`localhost:5432`.** Before proposing remote / production / mock paths for
+any service smoke test, check whether you can bring the service up
+locally against this Postgres first. Most of the time you can.
+
+### What's there
+
+- **Postgres 16** (Homebrew `postgresql@16`) on `127.0.0.1:5432`.
+- The `psql`, `pg_isready` binaries live at
+  `/opt/homebrew/opt/postgresql@16/bin/` — they're not on the default
+  `PATH`. Prefix commands with
+  `PATH="/opt/homebrew/opt/postgresql@16/bin:$PATH"` or use the
+  absolute path.
+- Connection string used by all services' `.env.local` files:
+  `postgresql://smsbot:smsbot@localhost:5432/dial`.
+- The macOS user (`philipodonnell`) is the Postgres superuser via peer
+  auth; superuser-needed steps (the bootstrap below, role / schema
+  creation) run as that user without a password.
+
+### Bootstrap the schemas once
+
+The monorepo uses one Postgres database (`dial` locally; managed PG in
+prod) with one schema per service (`account`, `complete`, `polls`,
+`agents`, `models`, `tail`, `lookup`, `list`). Provisioning is
+[`db/bootstrap.sql`](db/bootstrap.sql) — run once as superuser, idempotent
+on reruns:
+
+```bash
+PATH="/opt/homebrew/opt/postgresql@16/bin:$PATH" \
+psql -U philipodonnell dial \
+  -v polls_pw="'smsbot'" -v complete_pw="'smsbot'" -v account_pw="'smsbot'" \
+  -v agents_pw="'smsbot'" -v models_pw="'smsbot'" -v tail_pw="'smsbot'" \
+  -v lookup_pw="'smsbot'" -v list_pw="'smsbot'" \
+  -f db/bootstrap.sql
+```
+
+After that every per-service role exists with password `smsbot` and
+its own schema, and the documented cross-schema reads
+(complete→account, polls→account, etc.) are granted. Verify with
+`psql -U philipodonnell dial -c "\dn"` — you should see all eight
+schemas.
+
+### Per-service local dev
+
+Each service's `.env.local` already points at the local Postgres for
+its own role. Patterns:
+
+- **`lib/account`** — `npm run dev --prefix lib/account` starts the
+  account server on `:3000` against `account.*` tables in `dial`.
+- **`lib/complete`** — `cd lib/complete && npm install && npm start`
+  brings up complete on `:3000`. Needs `ELOQUENT_API_KEY` (master) and
+  `MASTER_CALLER_SPECIALIST_ID` in env. For pure-master-key smoke
+  flows complete does not require the account container — the master
+  key path bypasses `account.api_keys`. See
+  `lib/complete/scripts/smoke-job-board.mjs` for the canonical
+  end-to-end smoke shape.
+- **Other services** — same pattern: `.env.local` should set
+  `DATABASE_URL=postgresql://<service>:smsbot@localhost:5432/dial`.
+
+### When to prefer local over remote
+
+- **Default to local** for any iteration that touches schema, server
+  code, or wire-level behavior. Faster, no production blast radius.
+- **Use production complete (`complete.eloquentanalytics.com`)** only
+  when you specifically want to validate against the live deployed
+  service. The droplet's `.env` holds the master keys; grab them via
+  SSH (see `push-to-production` skill).
+- **Mocks** are a last resort. The real Postgres + real service is
+  almost always reachable in a few minutes of setup.
+
 ## OAuth smoke testing against the real Auth0 tenant
 
 The account service's web shells (`/` and `/app/`) gate behind Auth0 OAuth. You can verify the **full real OAuth round-trip** — including Google sign-in — against either local dev or production using Playwright's `storageState` pattern. The owner only has to sign in once interactively; subsequent runs replay the saved cookies silently.

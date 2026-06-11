@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Eloquent Pool Runtime</string>
+    <key>CFBundleExecutable</key>
+    <string>EloquentPoolRuntimeService</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.eloquentanalytics.pool.runtime</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Eloquent Pool Runtime</string>
+    <key>CFBundlePackageType</key>
+    <string>XPC!</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>XPCService</key>
+    <dict>
+        <!--
+            ServiceType "Application" — launched by, scoped to, and
+            cleaned up alongside the parent app. Compare to "User"
+            or "System" which have broader lifetimes; "Application"
+            is what we want for a per-launch inference runtime.
+        -->
+        <key>ServiceType</key>
+        <string>Application</string>
+        <!--
+            RunLoopType "dispatch_main" — standard for NSXPCListener.
+        -->
+        <key>RunLoopType</key>
+        <string>dispatch_main</string>
+    </dict>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Eloquent Analytics. MIT licensed.</string>
+</dict>
+</plist>

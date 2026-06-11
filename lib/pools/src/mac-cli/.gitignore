@@ -1,0 +1,21 @@
+## Build artifacts
+bin/
+dist/
+*.test
+
+## Test / coverage
+coverage.out
+*.cover
+
+## Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+## macOS noise
+.DS_Store
+
+## Local config (developer overrides, never committed)
+.envrc
+.env.local
