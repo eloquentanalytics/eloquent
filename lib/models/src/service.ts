@@ -9,9 +9,10 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import type { Hono } from "hono";
 import postgres from "postgres";
+import { AccountClient } from "eloquentsurfaces/auth";
+import { createLogger } from "eloquentsurfaces/logger";
 import { createModelsApp } from "./app.js";
 import { ensureSchema } from "./schema.js";
-import { createAccountClient } from "./lib/account-client.js";
 
 export interface ServiceModule {
   name: "models";
@@ -50,19 +51,27 @@ const service: ServiceModule = {
     const nodeEnv = env.NODE_ENV ?? "development";
     const secureCookies = nodeEnv === "production";
 
+    // Optional HMAC layer for gated account writes (SPEC §1.2, §3).
+    // Without it, worker provision/decommission 502 and key touches are
+    // skipped; bearer auth is unaffected.
+    const accountInternalSecret = env.ACCOUNT_INTERNAL_SECRET;
+
     const sql = postgres(databaseUrl);
 
     await ensureSchema(sql);
 
-    const accountClient = createAccountClient({
+    const logger = createLogger({ service: "models" });
+
+    const accountClient = new AccountClient({
       baseUrl: accountBaseUrl,
       apiKey: accountApiKey,
+      ...(accountInternalSecret ? { internalSecret: accountInternalSecret } : {}),
+      logger,
     });
 
     const app = createModelsApp({
       db: sql,
       accountClient,
-      accountApiKey,
       accountBaseUrl,
       appBaseUrl,
       nodeEnv,
@@ -72,6 +81,7 @@ const service: ServiceModule = {
       auth0ClientSecret,
       auth0Secret,
       secureCookies,
+      logger,
     });
 
     // Mount web surfaces if built distributions exist
