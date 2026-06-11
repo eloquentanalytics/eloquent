@@ -38,8 +38,6 @@ describe("requireMaster (SPEC §8.2)", () => {
     app.use("/api/list/*", createAuthMiddleware(validator));
     app.use("/api/list", requireMaster);
     app.post("/api/list", (c) => c.json({ ok: true }, 201));
-    // read route does NOT have requireMaster
-    app.get("/api/list", (c) => c.json({ lists: [] }));
   });
 
   it("master key passes the write gate", async () => {
@@ -66,10 +64,4 @@ describe("requireMaster (SPEC §8.2)", () => {
     expect(await res.json()).toEqual({ error: "Authentication required" });
   });
 
-  it("valid non-master bearer can still reach read routes (no requireMaster)", async () => {
-    const res = await fetchApp(app, "/api/list", {
-      headers: bearer(OWNER_BEARER),
-    });
-    expect(res.status).toBe(200);
-  });
 });

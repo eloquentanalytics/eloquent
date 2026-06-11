@@ -6,46 +6,38 @@ import { createMemoryListStore } from "../_memory-store.js";
 
 const BASE = "http://localhost";
 const MASTER_KEY = "test-master-key";
-const NON_MASTER_KEY = "test-specialist-key";
+// Must be eqk- prefixed: the shared createKeyValidator has a prefix guard
+// that rejects non-eqk- tokens without a DB query (auth.md §3.2 step 1).
+const NON_MASTER_KEY = "eqk-specialist-key";
 
 /**
  * Fake postgres.Sql sufficient for the list service's auth + health
- * paths:
+ * paths.
  *
- *   - createAuthMiddleware runs the api_keys SELECT for any token that
- *     is NOT the master key. We always return one row with a non-null
- *     specialist_id and clean revoked/expired/disabled timestamps, so
- *     any non-master bearer token passes auth as a specialist (and is
- *     blocked by requireMaster on write routes).
- *   - The middleware also fires an UPDATE last_used_at; the fake
- *     swallows it (the route doesn't depend on its outcome).
- *   - createHealthRoutes runs `SELECT 1`. The fake returns an empty
- *     array — the route only cares whether the call throws.
+ * createKeyValidator runs the api_keys LEFT JOIN SELECT for any token
+ * that is NOT the master key. We return one row with a non-null
+ * specialist_id and clean revoked/expired/disabled timestamps, so any
+ * non-master eqk- bearer token passes auth as a specialist (and is
+ * blocked by requireMaster on write routes).
+ *
+ * Row shape must match the LEFT JOIN columns in auth.md §3.2.
  *
  * Hono routes themselves never touch `db` directly; all reads/writes go
  * through the injected ListStore.
  */
 function makeFakeDb(): postgres.Sql {
   const fn = ((..._args: unknown[]) => {
-    // Return an awaitable thenable with a `.catch` for the "fire and
-    // forget" UPDATE in the auth middleware.
-    return {
-      then(resolve: (rows: unknown[]) => unknown) {
-        return resolve([
-          {
-            specialist_id: "spec-1",
-            revoked_at: null,
-            expires_at: null,
-            owner_id: null,
-            specialist_disabled_at: null,
-            owner_disabled_at: null,
-          },
-        ]);
+    return Promise.resolve([
+      {
+        specialist_id: "spec-1",
+        revoked_at: null,
+        expires_at: null,
+        email: "spec@example.com",
+        specialist_disabled_at: null,
+        owner_id: null,
+        owner_disabled_at: null,
       },
-      catch() {
-        return Promise.resolve();
-      },
-    };
+    ]);
   }) as unknown as postgres.Sql;
   return fn;
 }
