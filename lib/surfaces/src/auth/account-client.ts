@@ -262,9 +262,15 @@ export class AccountClient {
     if (now - last < this.touchDebounceMs) return;
     this.lastTouch.set(keyHash, now);
 
-    // Fire-and-forget — failures log at debug and never propagate.
-    void this.gated("POST", "/api/keys/touch", { key_hash: keyHash })
-      .catch((err) => this.log.debug({ err: errShape(err) }, "account_touch_failed"));
+    // Fire-and-forget — NOTHING propagates, including gated()'s synchronous
+    // missing-secret throw (an unconfigured adopter must degrade to stale
+    // last_used_at, never to failed auth).
+    try {
+      void this.gated("POST", "/api/keys/touch", { key_hash: keyHash })
+        .catch((err) => this.log.debug({ err: errShape(err) }, "account_touch_failed"));
+    } catch (err) {
+      this.log.debug({ err: errShape(err) }, "account_touch_skipped");
+    }
   }
 
   // ---- transport ----------------------------------------------------------
