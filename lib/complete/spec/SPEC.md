@@ -590,14 +590,14 @@ often.
 
 ### 5.6 `POST /v1/jobs/{id}/result` — deliver
 
-Auth: `kind='worker'`. Body: `{ "response": <OpenAI-shaped
+Auth: `kind='worker'`. Body: `{ "result": <OpenAI-shaped
 chat.completion> }` for success, or `{ "error": <OpenAI-shaped error
 envelope> }` for failure. The operating specialist is taken from the
 request context.
 
 Behavior:
 
-1. Validate the response body against the OpenAI Chat Completions
+1. Validate the body's `result` field against the OpenAI Chat Completions
    response schema. Reject `400` on shape mismatch. (Workers that
    return a non-OpenAI shape are buggy; the service does not normalize.)
 2. `UPDATE jobs SET status = 'delivered', result_json = $3, updated_at
@@ -778,7 +778,7 @@ Transitions:
 | `pending`     | `in_progress`| `POST /v1/jobs/next` (§5.4)                      |
 | `pending`     | `cancelled`  | `DELETE /v1/jobs/{id}` (§5.10)                   |
 | `pending`     | `expired`    | `deadline_at < now()` at sweep (§7.5)            |
-| `in_progress` | `delivered`  | `POST /v1/jobs/{id}/result` with response (§5.6) |
+| `in_progress` | `delivered`  | `POST /v1/jobs/{id}/result` with result (§5.6)   |
 | `in_progress` | `failed`     | `POST /v1/jobs/{id}/result` with error (§5.6)    |
 | `in_progress` | `pending`    | `POST /v1/jobs/{id}/release` (§5.7)              |
 | `in_progress` | `pending`    | `claim_expires_at < now()` at sweep (§7.5)       |
