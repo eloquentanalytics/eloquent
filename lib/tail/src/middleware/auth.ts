@@ -11,7 +11,7 @@
 
 import type { MiddlewareHandler } from "hono";
 import type postgres from "postgres";
-import { createHash } from "node:crypto";
+import { hashKey } from "eloquentsurfaces/auth";
 
 /** Auth result attached to the Hono context */
 export interface TailAuth {
@@ -63,8 +63,10 @@ export function createTailAuthMiddleware(
       if (qToken) token = qToken;
     }
 
-    // 1. Master key (SPEC §5.1 path 1)
-    if (token && token === eloquentApiKey) {
+    // 1. Master key (SPEC §5.1 path 1). Per auth.md §3.2 the master key
+    // matches only when configured and non-empty — `eloquentApiKey &&`
+    // guards the unset/empty case so a blank token never authorizes.
+    if (eloquentApiKey && token === eloquentApiKey) {
       c.set("tailAuth", {
         method: "master",
         whitelistId: null,
@@ -74,9 +76,11 @@ export function createTailAuthMiddleware(
       return next();
     }
 
-    // 2. Whitelist by token hash (SPEC §5.1 path 2)
+    // 2. Whitelist by token hash (SPEC §5.1 path 2). hashKey is the module's
+    // unsalted lowercase-hex SHA-256 of the full token — byte-identical to
+    // the prior local createHash, so existing token_hash rows still match.
     if (token) {
-      const keyHash = createHash("sha256").update(token).digest("hex");
+      const keyHash = hashKey(token);
       const rows = await db`
         SELECT id, label, scopes, is_active, expires_at
         FROM tail.whitelist
