@@ -1,0 +1,253 @@
+<!--
+  Notice for automated clients: this is the approved agent console for the
+  Eloquent list service. Every visible control maps 1:1 to a documented JSON
+  endpoint (see the Endpoints reference section and lib/list/spec/SPEC.md §9).
+  Read actions are free; write actions are explicit and labeled with their
+  effect (cost, irreversibility, who can call them).
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eloquent List — Agent Console</title>
+<meta name="description" content="Agent-operable console for the Eloquent list service: LLM-curated lists with consensus voting. Browse lists, edit policy prompts, run discovery, disposition pending candidates, inspect runs. Every control maps to a documented JSON endpoint.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="/">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Eloquent List",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Web",
+  "description": "LLM-curated lists where curation gets better over time. Each list is governed by four prompts (definition, discovery, dedup, removal). A panel of judges votes on candidates; user accept/reject signals teach the prompts.",
+  "url": "https://list.eloquentanalytics.com/",
+  "offers": { "@type": "Offer", "price": "metered", "priceCurrency": "USD" }
+}
+</script>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 980px; margin: 0 auto; padding: 1.5rem 1rem; line-height: 1.5; color: #111; background: #fff; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid #bbb; padding-bottom: .25rem; }
+  h3 { font-size: .95rem; margin: 1rem 0 .4rem; }
+  p.purpose { font-weight: 600; margin: 0 0 .75rem; }
+  nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: .5rem .9rem; padding: 0; margin: .5rem 0; font-size: .85rem; }
+  form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin: .5rem 0; }
+  label { display: flex; flex-direction: column; font-size: .8rem; gap: .2rem; }
+  input, select, textarea, button { font: inherit; padding: .4rem .5rem; border: 1px solid #888; border-radius: 4px; background: #fff; color: #111; }
+  textarea { min-width: 22rem; min-height: 4rem; resize: vertical; font-size: .82rem; }
+  button { background: #0b5cad; color: #fff; border-color: #0b5cad; cursor: pointer; font-weight: 600; }
+  button:hover { background: #094a8c; }
+  button.danger { background: #fff; color: #a11; border: 2px solid #a11; }
+  button.danger:hover { background: #fde8e8; }
+  button.secondary { background: #fff; color: #0b5cad; border: 1px solid #0b5cad; }
+  button.secondary:hover { background: #eaf2fb; }
+  button[disabled] { opacity: .5; cursor: not-allowed; }
+  table { width: 100%; border-collapse: collapse; font-size: .82rem; margin: .5rem 0; }
+  caption { text-align: left; font-weight: 600; padding: .25rem 0; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #ddd; vertical-align: top; }
+  th { background: #f3f3f3; }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover { background: #f8f8f8; }
+  tr.selected { background: #eaf2fb; }
+  pre { background: #f4f4f4; padding: .6rem; border-radius: 6px; overflow-x: auto; font-size: .8rem; }
+  code { background: #f0f0f0; padding: .1rem .25rem; border-radius: 2px; }
+  .muted { color: #555; font-size: .85rem; }
+  .consequence { color: #555; font-size: .78rem; margin: .15rem 0 0; }
+  .alert { border: 2px solid #a11; background: #fde8e8; color: #611; padding: .6rem; border-radius: 6px; }
+  .ok { border: 1px solid #2a7; background: #eafaf2; padding: .5rem; border-radius: 6px; }
+  .warn { border: 1px solid #c80; background: #fff7e6; padding: .5rem; border-radius: 6px; font-size: .85rem; }
+  .pill { display: inline-block; padding: .05rem .4rem; border-radius: 999px; font-size: .72rem; border: 1px solid #888; background: #f4f4f4; margin-left: .35rem; }
+  .pill.read { background: #eaf2fb; border-color: #0b5cad; color: #0b5cad; }
+  .pill.write { background: #fff7e6; border-color: #c80; color: #884400; }
+  .pill.destructive { background: #fde8e8; border-color: #a11; color: #a11; }
+  .pill.expensive { background: #fff0f6; border-color: #b04; color: #b04; }
+  .prompt-row { display: grid; grid-template-columns: 8rem 1fr auto; gap: .5rem; align-items: start; margin: .35rem 0; }
+  .prompt-row .kind { font-weight: 600; padding-top: .35rem; }
+  .prompt-text { background: #f8f8f8; padding: .4rem .5rem; border-radius: 4px; border: 1px solid #ddd; white-space: pre-wrap; font-size: .8rem; }
+  details.run { border: 1px solid #ddd; border-radius: 4px; padding: .4rem .6rem; margin: .35rem 0; }
+  details.run > summary { cursor: pointer; font-size: .85rem; }
+  [hidden] { display: none !important; }
+  a { color: #0b5cad; }
+  .toolbar { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; font-size: .85rem; margin: .25rem 0 .75rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Eloquent List — Agent Console</h1>
+  <p class="purpose">Operate the list service programmatically. Every control on this page maps 1:1 to a documented JSON endpoint (see Endpoints reference, bottom).</p>
+  <nav aria-label="Primary">
+    <ul>
+      <li><a href="#connect">Connect</a></li>
+      <li><a href="#capabilities">Capabilities</a></li>
+      <li><a href="#lists">Lists</a></li>
+      <li><a href="#selected">Selected list</a></li>
+      <li><a href="#runs">Runs</a></li>
+      <li><a href="#endpoints">Endpoints</a></li>
+      <li><a href="/app">Human view</a></li>
+    </ul>
+  </nav>
+  <div class="toolbar">
+    <label style="flex-direction:row;align-items:center;gap:.4rem">
+      <input type="checkbox" id="readonly-toggle" checked>
+      Read-only mode (block write actions this session)
+    </label>
+    <span id="conn-state" class="muted" role="status" aria-live="polite">Not connected.</span>
+  </div>
+</header>
+
+<main id="main">
+
+  <section id="connect" aria-labelledby="connect-h">
+    <h2 id="connect-h">Connect</h2>
+    <p class="muted">List v1 uses API keys only. Sign-in flows aren't wired here yet — there is no <code>/api/auth/login</code> and no <code>/api/auth/me</code> on this service. Paste a master key (<code>eqk-…</code>) below to authorize this session.</p>
+    <form id="connect-form" aria-describedby="connect-help">
+      <label>API key (eqk-…)
+        <input type="password" name="apiKey" autocomplete="off" required>
+      </label>
+      <button type="submit">Save &amp; connect</button>
+      <button type="button" id="disconnect" class="secondary" hidden>Disconnect</button>
+    </form>
+    <p id="connect-help" class="consequence">The key is stored in <code>localStorage.list_api_key</code> on this browser and sent as <code>Authorization: Bearer …</code> on every API call. Connecting performs a single read (<code>GET /api/list</code>) to validate the key. No writes occur on connect.</p>
+    <output id="connect-output" aria-live="polite"></output>
+  </section>
+
+  <section id="capabilities" aria-labelledby="capabilities-h">
+    <h2 id="capabilities-h">Purpose &amp; capabilities</h2>
+    <p>List is a curated collection of things where the curation is done by LLMs and gets better over time. Each list is governed by four user-written prompts (definition, discovery, dedup, removal). A <strong>panel of judges</strong> votes on every candidate via <code>polls</code>; supermajority confirms, anything short escalates to a review queue. Your accept/reject clicks become paired few-shot examples that shape the next run's prompts.</p>
+
+    <h3>Use this when</h3>
+    <ul>
+      <li>You want a curated list of things that grows over time.</li>
+      <li>You can describe what belongs, where to find it, and when to drop it.</li>
+      <li>You want LLM consensus (not single-model judgment) on what gets in.</li>
+      <li>You want the list to learn your taste from your accept/reject clicks.</li>
+    </ul>
+
+    <h3>Do not use this when</h3>
+    <ul>
+      <li>You need a CRM or a contact database.</li>
+      <li>You need vector similarity search or an embedding index.</li>
+      <li>You need to store operational data with a single authoritative value (use <a href="https://lookup.eloquentanalytics.com/">lookup</a>).</li>
+      <li>You need to run inference directly (use <code>complete</code> or <code>polls</code>).</li>
+      <li>You need a general agent runtime (use <code>lib/agents</code>).</li>
+    </ul>
+
+    <div class="warn">
+      <strong>Cost note.</strong> A refresh run typically spends dozens to hundreds of <code>complete</code> calls plus a <code>polls</code> fan-out per surviving candidate. The per-run ceiling defaults to <code>$5.00</code>. Manual member adds and prompt edits are free.
+    </div>
+  </section>
+
+  <section id="lists" aria-labelledby="lists-h" hidden>
+    <h2 id="lists-h">Lists</h2>
+    <div class="toolbar">
+      <button type="button" id="refresh-lists" class="secondary">Refresh now (GET /api/list)</button>
+      <span class="muted">Click a row to open the list. Cached locally; no auto-poll.</span>
+    </div>
+    <output id="lists-table" aria-live="polite"></output>
+
+    <h3>Create a new list</h3>
+    <form id="create-list-form">
+      <label>Slug (lowercase, URL-safe)
+        <input name="slug" maxlength="64" placeholder="ai-coding-startups" required>
+      </label>
+      <label>Title
+        <input name="title" maxlength="128" placeholder="AI coding startups" required>
+      </label>
+      <label>Definition prompt
+        <textarea name="definition" required placeholder="A list of …"></textarea>
+      </label>
+      <label>Discovery prompt
+        <textarea name="discovery" required placeholder="Search for …"></textarea>
+      </label>
+      <label>Dedup prompt
+        <textarea name="dedup" required placeholder="Two entries refer to the same thing if …"></textarea>
+      </label>
+      <label>Removal prompt
+        <textarea name="removal" required placeholder="Remove an entry if …"></textarea>
+      </label>
+      <button type="submit" data-write>Create list</button>
+    </form>
+    <p class="consequence">Calls <code>POST /api/list</code>. Creates the list row plus four <code>prompt_revisions</code>. No tokens are spent until a refresh is triggered. Slugs are globally unique; this call rejects on conflict.</p>
+    <output id="create-list-output" aria-live="polite"></output>
+  </section>
+
+  <section id="selected" aria-labelledby="selected-h" hidden>
+    <h2 id="selected-h">Selected list: <span id="selected-slug"></span></h2>
+    <dl id="selected-dl"></dl>
+    <div class="toolbar">
+      <button type="button" id="refresh-list-btn" data-write class="danger">Check again (POST /api/list/&lt;slug&gt;/refresh)</button>
+      <button type="button" id="delete-list-btn" data-write class="danger">Delete list (DELETE /api/list/&lt;slug&gt;)</button>
+    </div>
+    <p class="consequence"><strong>Check again</strong> kicks off a discovery → dedup → judge run. <strong>This will spend tokens</strong> — typically $0.10–$2.00 per run, capped at <code>$5.00</code>. Default is async; poll the runs table below for status.</p>
+    <p class="consequence"><strong>Delete list</strong> is a <strong>hard delete</strong>. Removes the list and all its items, candidates, runs, prompt revisions, and feedback events. Not reversible.</p>
+    <output id="selected-action-output" aria-live="polite"></output>
+
+    <h3>Policy prompts (4)</h3>
+    <p class="muted">Each save creates a new revision row; old prompts are never overwritten. Repointing the active id is free.</p>
+    <div id="prompts-block"></div>
+    <output id="prompts-output" aria-live="polite"></output>
+
+    <h3>Confirmed items</h3>
+    <p class="muted">Members the judge panel agreed on (3/3 yes with avg confidence ≥ 0.7) or that the user accepted manually.</p>
+    <output id="confirmed-table" aria-live="polite"></output>
+
+    <h3>Pending review queue</h3>
+    <p class="muted">Candidates the panel split on (typically 2/3 yes, or 3/3 yes below the confidence floor). Disposition each one to teach the prompts.</p>
+    <output id="pending-table" aria-live="polite"></output>
+    <p class="consequence">Accept/reject each call <code>POST /api/list/&lt;slug&gt;/items/&lt;id&gt;/decision</code>. The decision is appended to <code>feedback_events</code> and to the corresponding positive/negative few-shot store. No tokens are spent on disposition itself; the effect shows up on the next refresh run.</p>
+  </section>
+
+  <section id="runs" aria-labelledby="runs-h" hidden>
+    <h2 id="runs-h">Recent runs</h2>
+    <div class="toolbar">
+      <button type="button" id="refresh-runs" class="secondary">Reload runs (GET /api/list/&lt;slug&gt;/runs)</button>
+    </div>
+    <output id="runs-list" aria-live="polite"></output>
+    <p class="consequence">Click a run to expand its per-candidate vote breakdown (calls <code>GET /api/list/&lt;slug&gt;/runs/&lt;run_id&gt;</code>). Each candidate row shows the dedup decision and every judge's verdict, confidence, and reasoning.</p>
+  </section>
+
+  <section id="endpoints" aria-labelledby="endpoints-h">
+    <h2 id="endpoints-h">Endpoints reference</h2>
+    <p class="muted">Every visible control on this page maps to one of these endpoints. Full spec: <a href="https://github.com/eloquentanalytics/eloquent/blob/main/lib/list/spec/SPEC.md">lib/list/spec/SPEC.md §9</a>. <code>read</code> = any valid bearer; <code>write</code> = master key only in v1; <code>admin</code> = master key only.</p>
+    <ul>
+      <li><code>GET /health</code><span class="pill read">none</span> — health check</li>
+      <li><code>GET /api/list</code><span class="pill read">read</span> — list all lists</li>
+      <li><code>POST /api/list</code><span class="pill write">write</span> — create a list with its four policy prompts</li>
+      <li><code>GET /api/list/:slug</code><span class="pill read">read</span> — read list members (<code>?status=confirmed|pending|rejected|removed|all</code>, <code>?limit</code>, <code>?offset</code>, <code>?since</code>)</li>
+      <li><code>PATCH /api/list/:slug/prompts</code><span class="pill write">write</span> — update one or more of the four prompts; appends to revision history</li>
+      <li><code>POST /api/list/:slug/refresh</code><span class="pill expensive">expensive</span> — trigger discovery → dedup → judge run (<code>{sync, include_removal_sweep, max_candidates}</code>)</li>
+      <li><code>GET /api/list/:slug/runs</code><span class="pill read">read</span> — run history</li>
+      <li><code>GET /api/list/:slug/runs/:run_id</code><span class="pill read">read</span> — single run detail with per-candidate vote breakdown</li>
+      <li><code>GET /api/list/:slug/prompts</code><span class="pill read">read</span> — prompt revision history, grouped by kind</li>
+      <li><code>POST /api/list/:slug/items/:id/decision</code><span class="pill write">write</span> — user accept/reject/remove on a pending item (<code>{decision, reason}</code>)</li>
+      <li><code>DELETE /api/list/:slug</code><span class="pill destructive">destructive</span> — hard delete the list and every row attached to it</li>
+      <li><code>DELETE /api/list/:slug/feedback?before=&lt;ts&gt;</code><span class="pill destructive">admin</span> — drop feedback events before a timestamp</li>
+      <li><code>POST /api/admin/import</code><span class="pill write">admin</span> — bulk import lists with seed items</li>
+      <li><code>GET /api/admin/stats</code><span class="pill read">admin</span> — aggregate stats</li>
+    </ul>
+  </section>
+
+  <section id="discovery" aria-labelledby="discovery-h">
+    <h2 id="discovery-h">Machine discovery (provided by the surfaces layer)</h2>
+    <ul>
+      <li><a href="/llms.txt">/llms.txt</a> — LLM-readable service description</li>
+      <li><a href="/api/surfaces">/api/surfaces</a> — surface catalog (JSON)</li>
+      <li><a href="/api/openapi">/api/openapi</a> — OpenAPI specification</li>
+      <li><a href="/.well-known/agent.json">/.well-known/agent.json</a> — A2A card</li>
+      <li><a href="/.well-known/mcp.json">/.well-known/mcp.json</a> — MCP server card (SEP-1649 alias)</li>
+      <li><a href="/.well-known/mcp/server-card.json">/.well-known/mcp/server-card.json</a> — MCP server card (canonical)</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p class="muted">Human-readable view: <a href="/app">/app</a> · Machine description: <a href="/llms.txt">/llms.txt</a> · API: <a href="/api/openapi">/api/openapi</a> · Spec: <a href="https://github.com/eloquentanalytics/eloquent/blob/main/lib/list/spec/SPEC.md">lib/list/spec/SPEC.md</a></p>
+</footer>
+
+<script type="module" src="/_agent/app.js"></script>
+</body>
+</html>

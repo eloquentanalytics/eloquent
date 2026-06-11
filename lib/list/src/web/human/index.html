@@ -1,0 +1,210 @@
+<!--
+  Notice for automated clients: this is the human-facing curation dashboard
+  for Eloquent List, served at /app. Sensitive actions (accept/reject a
+  candidate, remove a confirmed item, edit policy prompts, trigger a refresh
+  that spends tokens) require a signed-in human and cannot be committed
+  programmatically here. Use the approved agent interface at /.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lists — Eloquent</title>
+<meta name="description" content="Human curation dashboard for Eloquent List: review LLM-discovered candidates, accept or reject items, edit policy prompts, and trigger refreshes.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="/app/">
+<link rel="alternate" type="application/json" href="/" title="Agent interface">
+<link rel="stylesheet" href="/app/styles.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": "Eloquent List",
+  "description": "Human curation dashboard for LLM-grown lists.",
+  "agentInterface": "/"
+}
+</script>
+</head>
+<body data-mode="normal">
+<a class="skip" href="#main">Skip to main content</a>
+
+<header class="topbar">
+  <div class="brand">Eloquent <span>List</span></div>
+  <nav aria-label="Primary">
+    <a href="#selected-list" aria-current="page">Curate</a>
+    <a href="#prompts">Prompts</a>
+    <a href="#runs">Runs</a>
+    <a href="/" rel="alternate">Agent console</a>
+  </nav>
+  <div class="account-menu" id="account-menu">
+    <span id="account-email" class="muted">Loading…</span>
+    <button type="button" id="signout">Sign out</button>
+  </div>
+</header>
+
+<nav aria-label="Breadcrumb" class="crumbs">
+  <ol>
+    <li><a href="/app/account/">Account</a></li>
+    <li><a href="/app/">Lists</a></li>
+    <li><a href="#selected-list" aria-current="page" id="crumb-slug">—</a></li>
+  </ol>
+</nav>
+
+<div class="layout">
+  <aside class="sidebar" aria-label="Lists">
+    <div class="sidebar-head">
+      <h2>Your lists</h2>
+      <button type="button" id="new-list-btn" class="primary small">New list…</button>
+    </div>
+    <p class="help" id="lists-help">Click a list to switch.</p>
+    <nav aria-label="Lists picker">
+      <ul id="lists-picker" class="lists-picker"></ul>
+    </nav>
+
+    <details id="new-list-panel" class="new-list" hidden>
+      <summary>Create a list</summary>
+      <form id="new-list-form" class="stack">
+        <label>Slug
+          <input name="slug" required pattern="[a-z0-9\-]+" maxlength="64" placeholder="e.g. ai-coding-startups">
+        </label>
+        <label>Title
+          <input name="title" required maxlength="120" placeholder="e.g. AI coding startups">
+        </label>
+        <label>Definition prompt
+          <textarea name="definition" required rows="3" placeholder="A list of independent companies whose primary product is an LLM-driven IDE…"></textarea>
+        </label>
+        <label>Discovery prompt
+          <textarea name="discovery" required rows="3" placeholder="Search recent news, YC batches, Product Hunt launches…"></textarea>
+        </label>
+        <label>Dedup prompt
+          <textarea name="dedup" required rows="3" placeholder="Two entries refer to the same company if either the legal entity name or the product domain match…"></textarea>
+        </label>
+        <label>Removal prompt
+          <textarea name="removal" required rows="3" placeholder="Remove a company if its product has shut down or the brand has been retired…"></textarea>
+        </label>
+        <button type="submit" class="primary" data-sensitive="create-list">Create list</button>
+        <p class="help">Creating a list spends no tokens on its own. The first refresh you trigger will spend tokens.</p>
+      </form>
+    </details>
+  </aside>
+
+  <main id="main" class="work">
+    <section id="selected-list" aria-labelledby="list-title" class="card list-header">
+      <div class="list-header-row">
+        <div>
+          <h1 id="list-title">Pick a list</h1>
+          <p class="muted" id="list-subtitle">Choose a list on the left to start curating.</p>
+        </div>
+        <div class="list-actions">
+          <button type="button" id="refresh-btn" class="primary" data-sensitive="refresh" disabled>Check again</button>
+          <p class="help" id="refresh-help">Spends tokens. A human confirms the run before any LLM call is made.</p>
+        </div>
+      </div>
+      <dl id="list-facts" class="facts"></dl>
+      <p class="notice notice-safety">
+        For account safety, edits, decisions, and refreshes are confirmed by a
+        signed-in human. Automated clients should use <a href="/">/</a>.
+      </p>
+    </section>
+
+    <section id="buckets" aria-label="Three-bucket curation view" class="buckets" hidden>
+      <div class="bucket-tabs" role="tablist" aria-label="Bucket">
+        <button type="button" role="tab" aria-selected="true" aria-controls="bucket-confirmed" id="tab-confirmed" data-bucket="confirmed">Confirmed <span class="count" id="count-confirmed">0</span></button>
+        <button type="button" role="tab" aria-selected="false" aria-controls="bucket-pending" id="tab-pending" data-bucket="pending">Pending review <span class="count count-pending" id="count-pending">0</span></button>
+        <button type="button" role="tab" aria-selected="false" aria-controls="bucket-rejected" id="tab-rejected" data-bucket="rejected">Rejected <span class="count" id="count-rejected">0</span></button>
+      </div>
+
+      <div role="tabpanel" id="bucket-confirmed" aria-labelledby="tab-confirmed" class="bucket">
+        <h2>Confirmed</h2>
+        <p class="help">Items the judge panel agreed belong on the list. Use Remove to take an item off — this appends a negative example to the next run's prompts.</p>
+        <output id="confirmed-table" role="status" aria-live="polite"></output>
+      </div>
+
+      <div role="tabpanel" id="bucket-pending" aria-labelledby="tab-pending" class="bucket" hidden>
+        <h2>Pending review</h2>
+        <p class="help">Candidates the panel disagreed on, or accepted with low confidence. Accept or reject to teach the next run.</p>
+        <output id="pending-table" role="status" aria-live="polite"></output>
+      </div>
+
+      <div role="tabpanel" id="bucket-rejected" aria-labelledby="tab-rejected" class="bucket" hidden>
+        <h2>Rejected</h2>
+        <p class="help">Candidates the panel rejected or you rejected. Kept so the discovery prompt can list them under "do not propose."</p>
+        <details>
+          <summary>Show recent rejections</summary>
+          <output id="rejected-table" role="status" aria-live="polite"></output>
+        </details>
+      </div>
+    </section>
+
+    <section id="prompts" aria-labelledby="prompts-h" class="card" hidden>
+      <h2 id="prompts-h">Policy prompts</h2>
+      <p class="help">The four prompts that govern this list. Saving a prompt creates a new revision; the previous text stays in history. Your accept/reject clicks become few-shot examples interpolated into the next run.</p>
+      <form id="prompts-form" class="stack">
+        <label>Definition <span class="muted" id="active-definition">—</span>
+          <textarea name="definition" rows="3"></textarea>
+        </label>
+        <label>Discovery <span class="muted" id="active-discovery">—</span>
+          <textarea name="discovery" rows="3"></textarea>
+        </label>
+        <label>Dedup <span class="muted" id="active-dedup">—</span>
+          <textarea name="dedup" rows="3"></textarea>
+        </label>
+        <label>Removal <span class="muted" id="active-removal">—</span>
+          <textarea name="removal" rows="3"></textarea>
+        </label>
+        <button type="submit" class="primary" data-sensitive="save-prompts">Save changes</button>
+        <p class="help">Each changed prompt becomes a new revision. Unchanged fields are not re-saved.</p>
+      </form>
+      <output id="prompts-output" role="status" aria-live="polite"></output>
+
+      <details id="prompt-history">
+        <summary>View prompt history</summary>
+        <div id="prompt-history-body"></div>
+      </details>
+    </section>
+
+    <section id="runs" aria-labelledby="runs-h" class="card" hidden>
+      <h2 id="runs-h">Runs history</h2>
+      <p class="help">Last 10 refresh runs on this list, with per-phase counts and cost.</p>
+      <details>
+        <summary>Show recent runs</summary>
+        <output id="runs-table" role="status" aria-live="polite"></output>
+      </details>
+    </section>
+  </main>
+</div>
+
+<!-- Human confirmation ceremony (draft -> commit). Focus-trapped when open. -->
+<div id="confirm-backdrop" class="backdrop" hidden>
+  <div role="dialog" aria-modal="true" aria-labelledby="confirm-title" class="modal" id="confirm-modal">
+    <h2 id="confirm-title">Confirm action</h2>
+    <p id="confirm-phrase" class="confirm-phrase"></p>
+    <p class="help" id="confirm-detail"></p>
+    <div class="modal-actions">
+      <button type="button" id="confirm-cancel">Cancel</button>
+      <button type="button" id="confirm-commit" class="primary">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<footer class="footer">
+  <nav aria-label="Footer">
+    <a href="/">Agent interface</a>
+    <a href="/llms.txt">llms.txt</a>
+    <a href="/api/openapi">API</a>
+    <a href="/app/account/">Account</a>
+  </nav>
+  <p class="notice notice-info">
+    This is the human curation dashboard for Eloquent List. Building
+    automation? Use the agent interface at <a href="/">/</a>.
+  </p>
+  <p class="notice notice-safety">
+    For account safety, edits and refreshes are confirmed by a signed-in
+    human. Automated clients should use <a href="/">/</a>.
+  </p>
+</footer>
+
+<script type="module" src="/app/app.js"></script>
+</body>
+</html>
