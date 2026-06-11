@@ -419,10 +419,16 @@ every `LOOKUP_SCHEDULER_INTERVAL_MS`:
 
 ### 5.2 Cost ceiling
 
-Each assessment is capped at `LOOKUP_MAX_ASSESSMENT_COST_USD`. If the
-estimated cost (based on prompt length) exceeds this, the refresh is
-skipped and logged. This prevents a runaway prompt from draining the
-budget.
+Each assessment is capped at `LOOKUP_MAX_ASSESSMENT_COST_USD`. The
+scheduler skips a key and logs a warning if the assessment it triggered
+exceeds this limit (checked post-call). This prevents a runaway prompt
+from draining the budget across many keys.
+
+> **Status: deferred — pre-flight cost estimation.** The spec originally
+> described estimating cost from prompt length before dispatching. The
+> current source checks cost post-call and skips the key on overage.
+> Pre-flight estimation requires token-count prediction logic; deferred
+> to a later iteration.
 
 ### 5.3 Demand-driven refresh
 
@@ -439,8 +445,8 @@ assessments when someone actually needs the value.
 | Variable | Required | Default | Purpose |
 |----------|----------|---------|---------|
 | `DATABASE_URL` | yes | — | Postgres connection (`lookup` role). |
-| `COMPLETE_BASE_URL` | yes | — | Origin of complete for LLM calls. |
-| `COMPLETE_API_KEY` | yes | — | Bearer token for complete. |
+| `COMPLETE_BASE_URL` | no | — | Origin of complete for LLM calls. Required when LLM assessment is needed; omit to disable the assessment pipeline (routes/assess returns 503). |
+| `COMPLETE_API_KEY` | no | — | Bearer token for complete. Required alongside `COMPLETE_BASE_URL`. |
 | `ELOQUENT_API_KEY` | yes | — | Master key for admin routes. |
 | `APP_BASE_URL` | no | `http://localhost:3000` | Public origin. |
 | `PORT` | no | `3000` | HTTP listen port. |
@@ -561,6 +567,7 @@ const lookupServiceProfile: ServiceProfile = {
     "A key (any string, often a hash).",
     "A prompt describing how to determine the value.",
     "A confidence threshold.",
+    "Optional max_age duration to force a refresh.",
   ],
   outputs: [
     "A value with a confidence score, or null.",
@@ -617,16 +624,21 @@ million tokens. The answer to an arbitrary question.
 
 ## 12. Implementation status
 
-No implementation exists yet. Build sequence:
+Items 1–7 are complete. Item 8 (Docker/Caddy) is pending infra wiring.
 
-1. Database schema (keys, assessments, prompts).
-2. Resolution engine (pure functions — §4).
-3. ServiceModule + read/write routes.
-4. Assessment pipeline (prompt → complete → parse → record).
-5. Refresh scheduler.
-6. Admin routes (import, batch resolve, stats).
-7. Web surfaces.
+1. ~~Database schema (keys, assessments, prompts).~~ Done — `schema.ts`, `db/bootstrap.sql`.
+2. ~~Resolution engine (pure functions — §4).~~ Done — `resolution.ts`.
+3. ~~ServiceModule + read/write routes.~~ Done — `app.ts`, `service.ts`, `routes/`.
+4. ~~Assessment pipeline (prompt → complete → parse → record).~~ Done — `lib/assess.ts`.
+5. ~~Refresh scheduler.~~ Done — `lib/scheduler.ts`.
+6. ~~Admin routes (import, batch resolve, stats).~~ Done — `routes/admin.ts`.
+7. ~~Web surfaces.~~ Done — `web/mount.ts` + `web/profile.ts`.
 8. Docker/Caddy (`ELOQUENT_SERVICE=lookup`, `lookup.eloquentanalytics.com`).
+
+> **Status: deferred — §8 Docker/Caddy wiring.** Compose, Dockerfile,
+> Caddyfile, and DNS entries are not yet in place. Account env vars
+> (ACCOUNT_BASE_URL, ACCOUNT_API_KEY) for touchLastUsed also belong
+> in the compose follow-up.
 
 ---
 
