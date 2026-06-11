@@ -54,7 +54,11 @@ describe("e2e sessions are iron-sealed; test-session-user-id retired (SPEC §1.6
     const res = await fetchApp(app, "/api/auth/test-login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: "spec-e2e-1", email: "e2e@test" }),
+      body: JSON.stringify({
+        specialistId: "spec-e2e-1",
+        user_id: "auth0|e2e-1",
+        email: "e2e@test",
+      }),
     });
     expect(res.status).toBe(200);
 
@@ -75,7 +79,11 @@ describe("e2e sessions are iron-sealed; test-session-user-id retired (SPEC §1.6
     const login = await fetchApp(app, "/api/auth/test-login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: "spec-e2e-2", email: "e2e2@test" }),
+      body: JSON.stringify({
+        specialistId: "spec-e2e-2",
+        user_id: "auth0|e2e-2",
+        email: "e2e2@test",
+      }),
     });
     const pair = cookieValue(login, "ep_session")!;
     const res = await fetchApp(app, "/api/whoami", {
