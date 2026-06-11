@@ -2,7 +2,12 @@ import { Hono } from "hono";
 import type postgres from "postgres";
 import { edgeErrorHandler } from "eloquentsurfaces";
 import { installHonoLogging } from "eloquentsurfaces/hono";
-import { createAuthMiddleware } from "./middleware/auth.js";
+import {
+  createKeyValidator,
+  createAuthMiddleware,
+  type AccountClient,
+  type Sql,
+} from "eloquentsurfaces/auth";
 import { createHealthRoutes } from "./routes/health.js";
 import { createListRoutes } from "./routes/list.js";
 import { createAdminRoutes } from "./routes/admin.js";
@@ -21,6 +26,13 @@ import type { Runner } from "./lib/run.js";
 export interface AppDeps {
   db: postgres.Sql;
   eloquentApiKey: string;
+  /**
+   * Optional AccountClient (eloquentsurfaces/auth §6). When present,
+   * `touchLastUsed` is wired into the key validator so `last_used_at`
+   * is updated on each successful auth. Omit (no ACCOUNT_BASE_URL /
+   * ACCOUNT_API_KEY) and touches are skipped — auth is unaffected.
+   */
+  accountClient?: AccountClient;
   /**
    * Optional store override — tests swap in an in-memory implementation.
    * Production callers leave this undefined and the postgres store is
@@ -78,7 +90,7 @@ export interface AppDeps {
  * the same optional-pipeline shape lookup uses for its `assessor`.
  */
 export function createListApp(deps: AppDeps): Hono {
-  const { db, eloquentApiKey } = deps;
+  const { db, eloquentApiKey, accountClient } = deps;
   const store = deps.store ?? createPostgresListStore(db);
 
   const positiveLimit = deps.positiveLimit ?? 8;
@@ -183,8 +195,17 @@ export function createListApp(deps: AppDeps): Hono {
 
   app.route("/", createHealthRoutes(db));
 
-  const authMiddleware = createAuthMiddleware(db, eloquentApiKey);
-  app.use("/api/*", authMiddleware);
+  // Shared key validator (SPEC §8.1) — one instance shared by the API
+  // middleware. last_used_at is delegated via touchLastUsed when the
+  // AccountClient is configured (ACCOUNT_BASE_URL + ACCOUNT_API_KEY present).
+  const validator = createKeyValidator({
+    db: db as unknown as Sql,
+    schema: "account",
+    masterKey: eloquentApiKey || undefined,
+    ...(accountClient ? { onValidKey: (keyHash) => accountClient.touchLastUsed(keyHash) } : {}),
+  });
+
+  app.use("/api/*", createAuthMiddleware(validator));
 
   app.route("/", createListRoutes({ store, runner }));
   app.route("/", createAdminRoutes({ store }));

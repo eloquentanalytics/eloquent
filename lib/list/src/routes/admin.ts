@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { requireMaster } from "../middleware/auth.js";
+import { requireMaster } from "../middleware/require-master.js";
 import type { ListStore } from "../lib/store.js";
 import type { ItemStatus, PromptKind } from "../types.js";
 
