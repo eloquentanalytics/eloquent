@@ -3,15 +3,11 @@ import { config } from "../config.js";
 import { db, epResults, users } from "../db.js";
 import { eq, isNull, and, gt, sql } from "drizzle-orm";
 import { cleanExpiredNonces } from "../lib/siwe.js";
-import { sealSession, setSessionCookie } from "../lib/auth.js";
+import { setSessionCookie } from "eloquentsurfaces/auth";
+import { accountClient, pollsAuth } from "../lib/auth-instances.js";
+import { SESSION_COOKIE_NAME } from "../lib/auth-module.js";
 import { log } from "../lib/logger.js";
-import {
-  accountProvisionSpecialist,
-  accountEnsureStripeCustomer,
-  accountCreateCreditGrant,
-  accountSendMeterEvent,
-} from "../lib/account-client.js";
-import { getSpecialistById } from "../lib/account-reads.js";
+import { getSpecialistById } from "../lib/account-billing-reads.js";
 
 const internal = new Hono();
 const internalLog = log.child({ route: "internal" });
@@ -64,7 +60,8 @@ internal.post("/api/internal/reconcile-meter-events", async (c) => {
     const identifier = `ep-${result.resultId}`;
 
     try {
-      await accountSendMeterEvent(specialist.stripeCustomerId, costMills, identifier, { requestId: c.get("requestId") });
+      // §6.2 / §9 change 6 — meter sends specialist_id, not stripe_customer_id.
+      await accountClient.meterBilling({ specialistId: result.userId, costMills, identifier }, { requestId: c.get("requestId") });
       await db
         .update(epResults)
         .set({ meterEventIdentifier: identifier })
@@ -106,8 +103,16 @@ internal.post("/api/internal/provision", async (c) => {
     return c.json({ error: "credit_cents must be a non-negative number" }, 400);
   }
 
-  // Delegate to account service
-  const result = await accountProvisionSpecialist(label, email, credit_cents, { requestId: c.get("requestId") });
+  // Delegate to account service (gated — provisionSpecialist, auth.md §6).
+  const result = await accountClient.provisionSpecialist(
+    { label, email, creditCents: credit_cents },
+    { requestId: c.get("requestId") },
+  ) as {
+    specialist: { id: string };
+    api_key: string;
+    is_new: boolean;
+    credit_granted_cents: number;
+  };
 
   return c.json({
     user_id: result.specialist.id,
@@ -162,9 +167,13 @@ internal.post("/api/internal/topup", async (c) => {
   }
 
   const reqCtx = { requestId: c.get("requestId") };
-  const { stripe_customer_id } = await accountEnsureStripeCustomer(specialist.id, specialist.email, reqCtx);
+  await accountClient.ensureCustomer({ specialistId: specialist.id, email: specialist.email }, reqCtx);
   const idempotencyKey = `topup-${specialist.id}-${Date.now()}`;
-  await accountCreateCreditGrant(stripe_customer_id, credit_cents, idempotencyKey, "paid", reqCtx);
+  // §6.2 / §9 change 6 — credit sends specialist_id, not stripe_customer_id.
+  await accountClient.creditBilling(
+    { specialistId: specialist.id, amountCents: credit_cents, idempotencyKey, category: "paid" },
+    reqCtx,
+  );
 
   return c.json({
     user_id: specialist.id,
@@ -195,13 +204,13 @@ internal.post("/api/internal/impersonate", async (c) => {
     return c.json({ error: "User not found" }, 404);
   }
 
-  const sealed = await sealSession({
-    userId: user.id,
+  const sealed = await pollsAuth.oidc.sealSession({
+    specialistId: user.id,
     auth0UserId: user.auth0UserId,
     email: user.email,
   });
 
-  setSessionCookie(c, sealed);
+  setSessionCookie(c, SESSION_COOKIE_NAME, sealed, { secure: config.NODE_ENV !== "development" });
   return c.json({ ok: true, user_id: user.id, email: user.email });
 });
 
@@ -227,13 +236,13 @@ internal.get("/api/internal/impersonate", async (c) => {
     return c.json({ error: "User not found" }, 404);
   }
 
-  const sealed = await sealSession({
-    userId: user.id,
+  const sealed = await pollsAuth.oidc.sealSession({
+    specialistId: user.id,
     auth0UserId: user.auth0UserId,
     email: user.email,
   });
 
-  setSessionCookie(c, sealed);
+  setSessionCookie(c, SESSION_COOKIE_NAME, sealed, { secure: config.NODE_ENV !== "development" });
   return c.redirect("/dashboard");
 });
 

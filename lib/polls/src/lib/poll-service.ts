@@ -3,12 +3,7 @@ import { db, epInputs, epResults } from "../db.js";
 import { eq } from "drizzle-orm";
 import { runPoll } from "./dial/evaluate.js";
 import { config } from "../config.js";
-import {
-  accountEnsureStripeCustomer,
-  accountSendMeterEvent,
-  accountGetBalance,
-} from "./account-client.js";
-import { getSpecialistById } from "./account-reads.js";
+import { accountClient } from "./auth-instances.js";
 import { getTheme } from "./dial/themes.js";
 import { resolvePollPreset, type PresetProposer } from "./dial/presets.js";
 import { selectModelsForPoll, selectModelsForPreset } from "./model-selector.js";
@@ -131,17 +126,21 @@ export async function executePoll(input: PollServiceInput): Promise<PollServiceR
   }
 
   try {
-    // Skip billing for free themes and test mode
-    let stripeCustomerId: string | null = null;
+    // Skip billing for free themes and test mode. When metered, bill against
+    // specialist_id (auth.md §6.2 / §9 change 6 — never stripe_customer_id).
+    let billable = false;
     const reqCtx = requestId ? { requestId } : undefined;
     if (!isFree && !config.E2E_TEST_MODE) {
-      const { stripe_customer_id } = await accountEnsureStripeCustomer(userId, email, reqCtx);
-      stripeCustomerId = stripe_customer_id;
-      const { balance_cents, usage_cents } = await accountGetBalance(userId, reqCtx);
-      const effectiveBalance = balance_cents - usage_cents;
+      await accountClient.ensureCustomer({ specialistId: userId, email }, reqCtx);
+      const balance = await accountClient.getBalance(userId, reqCtx) as {
+        balance_cents: number;
+        usage_cents: number;
+      };
+      const effectiveBalance = balance.balance_cents - balance.usage_cents;
       if (effectiveBalance <= 0) {
         throw new InsufficientBalanceError();
       }
+      billable = true;
     }
 
     // NEW: Intelligent model selection
@@ -292,11 +291,11 @@ export async function executePoll(input: PollServiceInput): Promise<PollServiceR
     }
 
     // Send Stripe Meter Event (fire-and-forget; reconciliation cron retries on failure)
-    if (stripeCustomerId) {
+    if (billable) {
       const costMills = Math.ceil(pollResult.costs.total_estimated_cost * 10000);
       const meterIdentifier = `ep-${resultId}`;
       try {
-        await accountSendMeterEvent(stripeCustomerId, costMills, meterIdentifier, reqCtx);
+        await accountClient.meterBilling({ specialistId: userId, costMills, identifier: meterIdentifier }, reqCtx);
         await db
           .update(epResults)
           .set({ meterEventIdentifier: meterIdentifier })

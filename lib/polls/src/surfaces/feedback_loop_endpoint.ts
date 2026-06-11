@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { registerSurface } from "./registry.js";
 import { requireAuth } from "../middleware/auth.js";
+import { getAuth } from "eloquentsurfaces/auth";
 import { db, pollFeedback, epResults } from "../db.js";
 import { eq } from "drizzle-orm";
 
@@ -82,7 +83,7 @@ registerSurface({
         return c.json({ error: "Poll not found" }, 404);
       }
 
-      const userId = c.get("userId");
+      const userId = getAuth(c)?.specialistId ?? "";
 
       const [feedback] = await db.insert(pollFeedback).values({
         pollId: body.poll_id,

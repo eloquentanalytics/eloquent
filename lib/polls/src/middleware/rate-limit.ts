@@ -1,4 +1,5 @@
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
+import { getAuth } from "eloquentsurfaces/auth";
 import { log } from "../lib/logger.js";
 
 // WARNING: In-memory rate limiting is per-process only.
@@ -32,13 +33,13 @@ export function createRateLimiter(
   name: string,
   windowMs: number,
   maxRequests: number,
-  keyFn: (c: { req: { header: (name: string) => string | undefined }; get: (key: string) => string | undefined }) => string,
+  keyFn: (c: Context) => string,
 ): MiddlewareHandler {
   const store = new Map<string, RateLimitEntry>();
   stores.set(name, store);
 
   return async (c, next) => {
-    const key = keyFn(c as never);
+    const key = keyFn(c);
     if (!key) {
       await next();
       return;
@@ -69,7 +70,7 @@ export const globalRateLimit = createRateLimiter("global", 60_000, 120, (c) => g
 export const authRateLimit = createRateLimiter("auth", 60_000, 10, (c) => getClientIp(c));
 
 // Poll: 5 req/min per user
-export const pollRateLimit = createRateLimiter("poll", 60_000, 5, (c) => c.get("userId") || getClientIp(c));
+export const pollRateLimit = createRateLimiter("poll", 60_000, 5, (c) => getAuth(c)?.specialistId || getClientIp(c));
 
 // Webhook: 100 req/min per IP
 export const webhookRateLimit = createRateLimiter("webhook", 60_000, 100, (c) => getClientIp(c));
@@ -84,4 +85,4 @@ export const walletRateLimit = createRateLimiter("wallet", 60_000, 10, (c) => ge
 export const depositRateLimit = createRateLimiter("deposit", 60_000, 5, (c) => getClientIp(c));
 
 // API Keys CRUD: 20 req/min per user
-export const keysRateLimit = createRateLimiter("keys", 60_000, 20, (c) => c.get("userId") || getClientIp(c));
+export const keysRateLimit = createRateLimiter("keys", 60_000, 20, (c) => getAuth(c)?.specialistId || getClientIp(c));

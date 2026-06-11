@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { MiddlewareHandler } from "hono";
+import { getAuth } from "eloquentsurfaces/auth";
 import type { SurfaceMetadata } from "../surfaces/registry.js";
 import { getClientIp } from "../middleware/rate-limit.js";
 import { log } from "./logger.js";
@@ -132,7 +133,7 @@ export function createSurfaceActivationMiddleware(meta: SurfaceMetadata): Middle
       client_type: classified.type,
       client_pattern: classified.matched_pattern,
       user_agent: ua,
-      user_id: c.get("userId") || undefined,
+      user_id: getAuth(c)?.specialistId ?? undefined,
       visitor_fingerprint: computeVisitorFingerprint(ip, ua),
     });
   };
