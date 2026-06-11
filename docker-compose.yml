@@ -71,6 +71,9 @@ services:
       # so writes are delegated over HTTP to the sibling container.
       ACCOUNT_BASE_URL: http://account:3000
       ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__COMPLETE}
+      # HMAC layer for gated account writes + last_used_at touches
+      # (eloquentsurfaces/auth §6; optional — degrades to stale touches).
+      ACCOUNT_INTERNAL_SECRET: ${ACCOUNT_INTERNAL_SECRET}
     depends_on:
       - redis
       - account
@@ -96,6 +99,7 @@ services:
       # Account service for user/key/billing writes
       ACCOUNT_BASE_URL: http://account:3000
       ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__POLLS}
+      ACCOUNT_INTERNAL_SECRET: ${ACCOUNT_INTERNAL_SECRET}
       # polls uses two pg clients: postgres.js (sslmode=require -> no verify) and
       # node-postgres via dialai (verifies the chain). Trusting DO's CA at the Node
       # level satisfies dialai without disabling verification for outbound HTTPS.
@@ -154,6 +158,7 @@ services:
       ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__AGENTS}
       ACCOUNT_BASE_URL: http://account:3000
       ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__AGENTS}
+      ACCOUNT_INTERNAL_SECRET: ${ACCOUNT_INTERNAL_SECRET}
       # Auth0: agents has its own Auth0 application (callback on agents.*),
       # distinct from account's and polls's apps. AUTH0_DOMAIN and AUTH0_SECRET
       # are shared (same tenant, per-service cookie sealing).
@@ -182,6 +187,7 @@ services:
       ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__MODELS}
       ACCOUNT_BASE_URL: http://account:3000
       ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__MODELS}
+      ACCOUNT_INTERNAL_SECRET: ${ACCOUNT_INTERNAL_SECRET}
       AUTH0_DOMAIN: ${AUTH0_DOMAIN}
       AUTH0_CLIENT_ID: ${MODELS_AUTH0_CLIENT_ID}
       AUTH0_CLIENT_SECRET: ${MODELS_AUTH0_CLIENT_SECRET}
@@ -240,6 +246,11 @@ services:
       APP_BASE_URL: https://lookup.eloquentanalytics.com
       DATABASE_URL: ${LOOKUP_DATABASE_URL}
       ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__LOOKUP}
+      # Account integration (eloquentsurfaces/auth): enables last_used_at
+      # touches; all three optional — bearer auth works without them.
+      ACCOUNT_BASE_URL: http://account:3000
+      ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__LOOKUP}
+      ACCOUNT_INTERNAL_SECRET: ${ACCOUNT_INTERNAL_SECRET}
       # Lookup → complete is a local docker-network call. Complete's master
       # key bypasses account.api_keys (same pattern polls uses), so reusing
       # ELOQUENT_API_KEY__COMPLETE here keeps the wiring simple — no extra
@@ -273,6 +284,9 @@ services:
       APP_BASE_URL: https://list.eloquentanalytics.com
       DATABASE_URL: ${LIST_DATABASE_URL}
       ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__LIST}
+      ACCOUNT_BASE_URL: http://account:3000
+      ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__LIST}
+      ACCOUNT_INTERNAL_SECRET: ${ACCOUNT_INTERNAL_SECRET}
       COMPLETE_BASE_URL: http://complete:3000
       COMPLETE_API_KEY: ${ELOQUENT_API_KEY__COMPLETE}
       COMPLETE_SPECIALIST_ID: ${MASTER_CALLER_SPECIALIST_ID}
