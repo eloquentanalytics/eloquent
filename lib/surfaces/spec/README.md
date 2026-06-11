@@ -2,7 +2,7 @@
 
 One spec file per `pattern_id`. Reference as `surface:<pattern_id>` → `spec/<pattern_id>.md`.
 
-Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `moderation.md` (gate — not a surface).
+Cross-cutting docs: `SPEC.md` (library protocol), `website.md` (site wiring), `moderation.md` (gate — not a surface), `auth.md` (platform auth module — bearer keys, OIDC sessions, web gate, account write client).
 
 | pattern_id | status | tier | task | spec |
 | --- | --- | --- | --- | --- |
