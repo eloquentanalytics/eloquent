@@ -3,8 +3,8 @@
  *
  * All routes require master key auth. The previous `POST /api/whitelist/auto`
  * cross-service hook has been removed — tail now self-hosts Auth0 and the
- * owner auto-whitelist write happens in-process inside the OAuth callback
- * (see `src/routes/auth.ts` and SPEC §5).
+ * owner auto-whitelist write happens in-process inside the OIDC
+ * `onSessionCreated` hook (see `src/app.ts` and SPEC §5.2).
  */
 
 import { Hono } from "hono";
@@ -22,7 +22,8 @@ interface WhitelistDeps {
 export function createWhitelistRoutes(deps: WhitelistDeps): Hono {
   const { db, connections } = deps;
   // ownerSubject is retained on WhitelistDeps for backward compatibility but
-  // is no longer used here (the auto-whitelist now lives in routes/auth.ts).
+  // is no longer used here (the auto-whitelist now lives in the OIDC
+  // onSessionCreated hook in src/app.ts).
   void deps.ownerSubject;
   const app = new Hono();
 
