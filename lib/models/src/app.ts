@@ -30,7 +30,8 @@ import {
   type Sql,
   type SessionBase,
 } from "eloquentsurfaces/auth";
-import { autoWhitelistOwner } from "eloquentsurfaces";
+import { autoWhitelistOwner, createLogger } from "eloquentsurfaces";
+import { installHonoLogging } from "eloquentsurfaces/hono";
 import type { Logger } from "eloquentsurfaces/logger";
 import { createHealthRoutes } from "./routes/health.js";
 import { createModelRoutes } from "./routes/models.js";
@@ -76,11 +77,18 @@ export function createModelsApp(deps: AppDeps): Hono {
   } = deps;
 
   const app = new Hono();
+  const log = logger ?? createLogger({ service: "models" });
+
+  // Surfaces plumbing: pino → stdout → journald, plus per-request
+  // http_request log lines and X-Request-Id propagation. Mount before
+  // any routes so every request is observed.
+  installHonoLogging(app, log);
 
   // (1) onError
   app.onError((err, c) => {
+    const requestId = (c as unknown as { get(k: string): unknown }).get("requestId");
     if (logger) {
-      logger.error({ err: { name: err.name, message: err.message } }, "unhandled_error");
+      logger.error({ err: { name: err.name, message: err.message }, request_id: requestId }, "unhandled_error");
     } else {
       console.error(JSON.stringify({
         timestamp: new Date().toISOString(),
@@ -88,6 +96,7 @@ export function createModelsApp(deps: AppDeps): Hono {
         service: "models",
         error: err.message,
         stack: err.stack,
+        request_id: requestId,
       }));
     }
     return c.json({ error: "Internal server error" }, 500);
