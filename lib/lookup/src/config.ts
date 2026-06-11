@@ -35,4 +35,11 @@ export const config = {
   LOOKUP_SCHEDULER_BATCH_SIZE: parseInt(optional("LOOKUP_SCHEDULER_BATCH_SIZE", "10"), 10),
   LOOKUP_MAX_ASSESSMENT_COST_USD: parseFloat(optional("LOOKUP_MAX_ASSESSMENT_COST_USD", "0.50")),
   LOOKUP_DEFAULT_MODEL: optional("LOOKUP_DEFAULT_MODEL", "claude-sonnet-4"),
+
+  // Optional account service integration (SPEC §7.2 touchLastUsed).
+  // Both BASE_URL and API_KEY must be set to enable the touch path.
+  ACCOUNT_BASE_URL: optional("ACCOUNT_BASE_URL"),
+  ACCOUNT_API_KEY: optional("ACCOUNT_API_KEY"),
+  // Reserved for future gated endpoints (auth.md §6.1 HMAC layer).
+  ACCOUNT_INTERNAL_SECRET: optional("ACCOUNT_INTERNAL_SECRET"),
 };

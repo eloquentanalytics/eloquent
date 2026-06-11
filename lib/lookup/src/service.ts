@@ -49,6 +49,8 @@ const service: ServiceModule = {
     const app = createLookupApp({
       db: sql,
       eloquentApiKey,
+      accountBaseUrl: env.ACCOUNT_BASE_URL || undefined,
+      accountApiKey: env.ACCOUNT_API_KEY || undefined,
       store,
       assessor,
       defaultModel,
