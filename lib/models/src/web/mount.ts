@@ -24,7 +24,8 @@ import {
   mountDistributionAssets,
   type DistributionDirs,
 } from "eloquentsurfaces/static";
-import type { Backend, Principal, SurfacesConfig, TelemetrySink } from "eloquentsurfaces";
+import type { Backend, SurfacesConfig, TelemetrySink } from "eloquentsurfaces";
+import { principalFromAuth } from "eloquentsurfaces/auth";
 import { modelsServiceProfile } from "./profile.js";
 
 export interface ModelsWebOptions {
@@ -72,6 +73,8 @@ export function mountModelsWeb(app: Hono, opts: ModelsWebOptions): void {
     backend: EMPTY_BACKEND,
     config,
     telemetry: opts.telemetry ?? defaultSink,
-    resolvePrincipal: async (): Promise<Principal> => ({ kind: "anonymous" }),
+    // Principal bridging (SPEC §11): the gate/middleware's eqAuth context
+    // resolves to a real Principal — the anonymous stub is retired.
+    resolvePrincipal: async (ctx) => principalFromAuth(ctx),
   });
 }

@@ -45,6 +45,8 @@ export const config = {
   DATABASE_URL: required("DATABASE_URL"),
   ACCOUNT_BASE_URL: required("ACCOUNT_BASE_URL"),
   ACCOUNT_API_KEY: required("ACCOUNT_API_KEY"),
+  /** Optional HMAC layer for gated account writes (SPEC §3, auth.md §6.1). */
+  ACCOUNT_INTERNAL_SECRET: optional("ACCOUNT_INTERNAL_SECRET"),
   ELOQUENT_API_KEY: required("ELOQUENT_API_KEY"),
 
   AUTH0_DOMAIN: required("AUTH0_DOMAIN"),

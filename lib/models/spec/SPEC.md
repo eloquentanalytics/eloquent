@@ -54,14 +54,23 @@ or the actual provider API calls.
 
 **In-process reads (SELECT on account tables):** Bearer-token resolution
 reads `account.api_keys` and `account.specialists` directly via the
-hot-path SELECT grant (same pattern as `complete` and `agents`).
+hot-path SELECT grant, through the shared `eloquentsurfaces/auth`
+validator (§4.1). The OIDC identity rule (§4.4) reads
+`account.specialists` the same way. No account table is ever written
+in-process — the role's grant is SELECT-only.
 
-**HTTP writes (delegated to ACCOUNT_BASE_URL):**
+**HTTP writes (delegated to ACCOUNT_BASE_URL via the shared
+`AccountClient`, `lib/surfaces/spec/auth.md` §6):**
 
-| Operation              | Account endpoint                      | When called                              |
-|------------------------|---------------------------------------|------------------------------------------|
-| Provision worker       | `POST /api/specialists/agent`         | Worker creation (§7.2)                   |
-| Disable worker         | `POST /api/specialists/:id/disable`   | Worker decommission (§7.5)               |
+| Operation              | Account endpoint                      | Layers          | When called                |
+|------------------------|---------------------------------------|-----------------|----------------------------|
+| Provision worker       | `POST /api/specialists/agent`         | bearer + HMAC   | Worker creation (§7.2)     |
+| Disable worker         | `POST /api/specialists/:id/disable`   | bearer + HMAC   | Worker decommission (§7.5) |
+| Touch key usage        | `POST /api/keys/touch`                | bearer + HMAC   | Every key validation, debounced (§4.5) |
+
+Gated (HMAC) calls require `ACCOUNT_INTERNAL_SECRET` (§3). Without it,
+worker provision/decommission fail with `502` and key touches are
+silently skipped; bearer validation itself is unaffected.
 
 ### 1.3 What this service does NOT own
 
@@ -365,15 +374,23 @@ all matching active workers.
 
 ## 3. Environment configuration
 
-| Variable              | Required | Default                 | Purpose                                                                  |
-|-----------------------|----------|-------------------------|--------------------------------------------------------------------------|
-| `DATABASE_URL`        | yes      | —                       | Postgres connection (`models` role).                                     |
-| `ACCOUNT_BASE_URL`    | yes      | —                       | Origin of the account service for delegated writes (§1.2).               |
-| `ACCOUNT_API_KEY`     | yes      | —                       | Bearer token for account service-to-service calls.                       |
-| `ELOQUENT_API_KEY`    | yes      | —                       | Master key for admin routes and service-to-service callers.              |
-| `APP_BASE_URL`        | no       | `http://localhost:3000` | Public origin (used in surfaces config and CORS).                        |
-| `PORT`                | no       | `3000`                  | HTTP listen port.                                                        |
-| `NODE_ENV`            | no       | `development`           | Production mode gates logging format.                                    |
+| Variable                  | Required | Default                 | Purpose                                                                  |
+|---------------------------|----------|-------------------------|--------------------------------------------------------------------------|
+| `DATABASE_URL`            | yes      | —                       | Postgres connection (`models` role).                                     |
+| `ACCOUNT_BASE_URL`        | yes      | —                       | Origin of the account service for delegated writes (§1.2) and the unknown-user login redirect (§4.4). |
+| `ACCOUNT_API_KEY`         | yes      | —                       | Bearer layer for account service-to-service calls (auth.md §6).          |
+| `ACCOUNT_INTERNAL_SECRET` | no       | —                       | HMAC layer for gated account writes (auth.md §6.1). Without it, gated writes fail (§1.2) and key touches are skipped; bearer auth still works. |
+| `ELOQUENT_API_KEY`        | yes      | —                       | Master key for admin routes and service-to-service callers.              |
+| `AUTH0_DOMAIN`            | yes      | —                       | Auth0 tenant domain for OIDC login (§4.4).                               |
+| `AUTH0_CLIENT_ID`         | yes      | —                       | Auth0 application client id (§4.4).                                      |
+| `AUTH0_CLIENT_SECRET`     | yes      | —                       | Auth0 application client secret (§4.4).                                  |
+| `AUTH0_SECRET`            | yes      | —                       | iron-webcrypto seal secret for session cookies (§4.4).                   |
+| `APP_BASE_URL`            | no       | `http://localhost:3000` | Public origin (used in surfaces config, OIDC redirect URIs, and CORS).   |
+| `PORT`                    | no       | `3000`                  | HTTP listen port.                                                        |
+| `NODE_ENV`                | no       | `development`           | Production mode gates logging format and `Secure` cookie flags (§4.4).   |
+
+Env var names are frozen — the shared auth module takes them as inputs
+(auth.md §8); renaming deploy `.env` keys is out of scope.
 
 **Hardcoded constants (not env vars in v1):**
 
@@ -388,30 +405,157 @@ all matching active workers.
 
 ## 4. Authentication
 
-Same pattern as agents (§4 of `lib/agents/spec/SPEC.md`).
+Auth is provided by the shared platform module **`eloquentsurfaces/auth`**
+per `lib/surfaces/spec/auth.md`. Models hosts no auth implementation of
+its own — no hand-rolled bearer middleware, no Auth0/OIDC routes, no
+session sealing, no web-gate SQL, no bespoke account HTTP client. This
+section specifies only the models-specific *configuration* of the module
+and the models-specific contracts layered on it.
 
-### 4.1 Bearer token resolution
+### 4.1 Bearer-key validation
 
-Read the `Authorization: Bearer <token>` header. If `token` equals
-`ELOQUENT_API_KEY`, the request is authed as master. Otherwise, hash the
-token (SHA-256 hex), look up in `account.api_keys`, check key gates
-(`revoked_at`, `expires_at`) and specialist gates (`disabled_at`), and
-attach `specialistId` to context.
+One `KeyValidator` instance (auth.md §3.1–§3.2) is shared by the API
+middleware (§4.2) and the web gate (§4.6). Configuration:
 
-### 4.2 Authorization
+| Option                     | Value                                            |
+|----------------------------|--------------------------------------------------|
+| `db`                       | the service's Postgres client                    |
+| `schema`                   | `"account"` (cross-schema SELECT grant, §1.2)    |
+| `masterKey`                | `ELOQUENT_API_KEY`                               |
+| `masterCallerSpecialistId` | unset — master resolves with `specialistId: null`|
+| `cacheTtlMs`               | unset (no cache)                                 |
+| `onValidKey`               | `accountClient.touchLastUsed(keyHash)` (§4.5)    |
+
+Validation semantics are the module's (auth.md §3.2): `eqk-` prefix
+guard rejects non-platform tokens **without any DB query**; one
+LEFT-JOIN lookup means **service keys (`specialist_id IS NULL`)
+validate**; every failure gate (no row, revoked, expired, specialist
+disabled, owner disabled) collapses to a single null with no reason
+leakage; the master key short-circuits via exact string equality before
+the DB (unset/empty master key means no bypass exists).
+
+### 4.2 API middleware and auth context
+
+`createAuthMiddleware(validator)` in required mode guards `/api/*`. On
+success it sets the single `eqAuth` context value (auth.md §3.3); route
+handlers read it ONLY through `getAuth(c)`, which yields the module's
+`AuthResult` (`specialistId`, `email`, `isMaster`, `isOwner`, `method`).
+The legacy per-request context keys `specialistId` / `isOwner` /
+`isMaster` are retired — no models code sets or reads them.
+
+Auth failures return exactly two 401 bodies:
+
+| Condition                                            | Status | Body                                       |
+|------------------------------------------------------|--------|--------------------------------------------|
+| Missing or malformed `Authorization` header          | 401    | `{"error": "Authentication required"}`     |
+| Presented token invalid/revoked/expired/disabled     | 401    | `{"error": "Invalid or revoked API key"}`  |
+
+### 4.3 Authorization
 
 - **Read** (`GET /api/models`, `GET /api/presets`, etc.): requires any
-  valid bearer token. Model metadata is not per-owner — all authenticated
-  callers see the same catalog.
-- **Write** (`POST /api/models`, `PATCH /api/models/:id`, admin endpoints):
-  requires master key.
-- **Worker management** (`POST /api/workers`, etc.): requires owner.
-  Ownership is resolved by joining `account.specialists` on the worker's
-  `specialist_id` to read `owner_id`. The caller's `specialistId` (from
-  auth context) must match that `owner_id`. Only owner-level specialists
-  (`owner_id IS NULL`) can create workers; they own the resulting
-  worker specialist because `account.create_agent` sets the new
-  specialist's `owner_id` to the caller.
+  valid bearer token — service keys included. Model metadata is not
+  per-owner; all authenticated callers see the same catalog.
+- **Write** (`POST /api/models`, `PATCH /api/models/:id`, admin
+  endpoints — all deferred to v2, §8): `requireMaster`, a models-local
+  middleware built on `getAuth(c)?.isMaster`. Non-master callers get
+  `403 {"error": "Master key required"}`.
+- **Worker management** (`POST /api/workers`, etc.): requires owner —
+  `getAuth(c)?.isOwner`. The master AuthResult carries `isOwner: true`,
+  so the master key passes owner checks. The caller's identity for
+  ownership writes is `getAuth(c)?.specialistId`. Only owner-level
+  specialists (`owner_id IS NULL`) can create workers; they own the
+  resulting worker specialist because account's agent provisioning sets
+  the new specialist's `owner_id` to the caller.
+
+### 4.4 OIDC login and sealed sessions
+
+`createOidcAuth` (auth.md §4) mounted publicly (login must be reachable
+unauthenticated). Configuration:
+
+| Option              | Value                                                  |
+|---------------------|--------------------------------------------------------|
+| `cookieName`        | `"eq_models_session"`                                  |
+| `auth0Domain`       | `AUTH0_DOMAIN`                                         |
+| `auth0ClientId`     | `AUTH0_CLIENT_ID`                                      |
+| `auth0ClientSecret` | `AUTH0_CLIENT_SECRET`                                  |
+| `sealSecret`        | `AUTH0_SECRET`                                         |
+| `appBaseUrl`        | `APP_BASE_URL`                                         |
+| `defaultRedirect`   | `"/app/"`                                              |
+| `secureCookies`     | `NODE_ENV === "production"`                            |
+| `e2eTestMode`       | never enabled in models                                |
+| `logger`            | the service logger (structured JSON, never `console.*`)|
+| `onVerifiedIdentity`| the SELECT-or-redirect rule below                      |
+| `onSessionCreated`  | `autoWhitelistOwner` (surfaces hook, fire-and-forget)  |
+
+The mounted routes and their behavior (state cookie, token exchange,
+JWKS verification, sealing contract, cookie flags, append semantics)
+are the module's — auth.md §4.2–§4.4. Models adds nothing. The OIDC
+fetch (token exchange + JWKS) is injectable so tests can stand in for
+Auth0; production always uses the global `fetch`.
+
+**Identity rule (SELECT-or-redirect).** `onVerifiedIdentity` resolves
+the verified ID-token claims with one read:
+
+```sql
+SELECT id, email FROM account.specialists
+WHERE auth0_user_id = <claims.sub>
+  AND owner_id IS NULL
+  AND disabled_at IS NULL
+LIMIT 1
+```
+
+- **Hit** → session `{ specialistId: <row.id>, auth0UserId: <claims.sub>,
+  email: <claims.email ?? row.email>, name?, picture? }` (sealed into
+  `eq_models_session`).
+- **Miss** (no row, agent-level row, or disabled) →
+  `{ redirect: ACCOUNT_BASE_URL + "/api/auth/login" }` — the callback
+  302s there **without setting a session cookie**. Models never
+  provisions specialists at login; account owns sign-up.
+
+### 4.5 last_used_at delegation
+
+Models never writes `account.api_keys` (the SELECT-only grant rejects
+it; the pre-adoption middleware's inline `UPDATE` was dead code). The
+validator's `onValidKey` hook calls `AccountClient.touchLastUsed`
+(auth.md §6.3): debounced per key hash (60 s default), fire-and-forget
+gated `POST /api/keys/touch`. A failed or unconfigured touch never
+fails a request — without `ACCOUNT_INTERNAL_SECRET` the touch is
+silently skipped.
+
+### 4.6 Web gate
+
+`createWebGate` (auth.md §5) guards the HTML shells, sharing the §4.1
+validator instance:
+
+| Option          | Value                              |
+|-----------------|------------------------------------|
+| `validator`     | the §4.1 instance (shared)         |
+| `sessionSecret` | `AUTH0_SECRET`                     |
+| `cookieName`    | `"eq_models_session"`              |
+| `gatedPaths`    | `["/", "/app", "/app/"]` (default) |
+| `loginPath`     | `"/api/auth/login"` (default)      |
+
+Order per the module: non-gated paths pass through; valid Bearer
+(including the master key and service keys — gate parity with §4.1);
+valid sealed session cookie; otherwise
+`302 /api/auth/login?returnTo=<encodeURIComponent(path)>`.
+
+### 4.7 Adoption-time behavior changes
+
+These auth.md §9 changes apply to models (everything else is
+bug-for-bug compatible with the pre-adoption code):
+
+1. Service keys (`specialist_id IS NULL`) now validate (LEFT JOIN
+   replaced the INNER JOIN).
+2. Auth failures no longer leak the reason — all collapse to the two
+   §4.2 bodies.
+3. Non-`eqk-` bearer tokens are rejected without a DB query.
+4. `last_used_at` becomes accurate (within the debounce window) via the
+   delegated touch (§4.5); the dead direct `UPDATE` is gone.
+5. The web gate accepts the master key (and service keys) wherever the
+   API middleware does.
+6. Auth paths log structured JSON via the injected logger instead of
+   `console.error`.
 
 ---
 
@@ -615,9 +759,18 @@ directory: which worker specialist can serve which models.
 Behavior:
 
 1. Validate inputs.
-2. Call `account.create_agent` over HTTP with `{ owner_id: <caller>, label: <name> }`.
-3. Insert a `workers` row with the returned `specialist_id`.
+2. Call `AccountClient.createAgentSpecialist({ ownerId: <caller
+   specialistId>, label: <name> })` — the gated (bearer + HMAC)
+   `POST /api/specialists/agent` per auth.md §6. The new worker's
+   `specialist_id` is `specialist.id` from account's response.
+3. Insert a `workers` row with that `specialist_id`.
 4. Return `201` with `{ id, specialist_id, name, provider, model_patterns }`.
+
+If the account call fails (`AccountClientError` — including the
+synchronous missing-`ACCOUNT_INTERNAL_SECRET` refusal), respond
+`502 {"error": "account service unavailable"}` and insert nothing.
+The master key passes the owner check but carries no `specialistId`,
+so account rejects the provision — surfaced as the same `502`.
 
 The worker process uses the API key from account to poll complete's
 `POST /v1/jobs/claim`. The models service does not run workers — it stores
@@ -652,9 +805,14 @@ will be specified when implemented.
 `DELETE /api/workers/:id` — auth: owner.
 
 1. Set `status = 'disabled'`.
-2. Call `account.disable_specialist` over HTTP for the worker's
-   `specialist_id`.
+2. Call `AccountClient.disableSpecialist(<worker specialist_id>)` — the
+   gated (bearer + HMAC) `POST /api/specialists/:id/disable` per
+   auth.md §6.
 3. Return `204`.
+
+If the account call fails (`AccountClientError`), respond
+`502 {"error": "account service unavailable"}`. The worker row may
+already be marked disabled; the operation is idempotent and retry-safe.
 
 ---
 
@@ -740,7 +898,7 @@ Responses are JSON. Errors are `{"error": "<message>"}`.
 | `403` | Not permitted.                                                                |
 | `404` | Not found (or not permitted to see).                                          |
 | `422` | Semantically rejected (e.g. invalid preset, unknown provider for discovery).  |
-| `502` | Upstream failure (provider API unreachable during discovery).                  |
+| `502` | Upstream failure (account write failed §7.2/§7.5, or provider API unreachable during discovery). |
 
 ### 9.1 `GET /health`
 
@@ -884,9 +1042,15 @@ Mirror of `lib/agents/spec/SPEC.md` §9. The service registers
 | API   | `GET /api/*`        | Hono route handlers (§9)                             |
 | human | `GET /app`, `/app/*`| `@hono/node-server/serve-static`                     |
 
-Web auth gate is identical to `lib/account/spec/SPEC.md` §13.5: OAuth for
-browsers, Bearer bypass for automation. Discovery endpoints and static
-assets are public.
+Web auth gate is the shared `eloquentsurfaces/auth` web gate configured
+per §4.6: OAuth for browsers, Bearer bypass for automation (master and
+service keys included). Discovery endpoints and static assets are public.
+
+**Principal bridging.** The surfaces mount passes
+`principalFromAuth` (auth.md §7) as `resolvePrincipal` — the anonymous
+stub is retired. `surface_activation` events carry the caller's
+specialist id (or `"master"` for the master key); unauthenticated
+surface hits resolve as `anonymous`.
 
 ---
 
@@ -949,7 +1113,9 @@ HTML, accessible, plain ESM + inline CSS).
 
 ## 14. Implementation status
 
-This spec is the target. No implementation exists yet. Build sequence:
+Implemented and deployed (`models.eloquentanalytics.com`); auth is the
+shared `eloquentsurfaces/auth` module per §4. Discovery and seed import
+remain deferred to v2 (§8). The original build sequence, for the record:
 
 1. Database schema (dimension tables, snapshots, variants, aliases,
    deployments, workers).
@@ -966,6 +1132,8 @@ This spec is the target. No implementation exists yet. Build sequence:
 
 ## 15. References
 
+- `lib/surfaces/spec/auth.md` — the platform auth module models adopts
+  (§4 here is configuration of it).
 - `lib/account/spec/SPEC.md` — identity, API keys, billing, specialist
   hierarchy.
 - `lib/complete/spec/SPEC.md` — worker pull protocol (§5.4-§5.7), bearer

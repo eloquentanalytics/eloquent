@@ -6,38 +6,39 @@
  * GET    /api/workers/:id      — detail
  * PATCH  /api/workers/:id      — update
  * DELETE /api/workers/:id      — decommission
+ *
+ * Auth context comes from eloquentsurfaces/auth via getAuth(c) (SPEC §4.2);
+ * account writes go through the shared AccountClient (SPEC §7.2/§7.5).
  */
 
 import { Hono } from "hono";
 import type postgres from "postgres";
-import type { AccountClient } from "../lib/account-client.js";
+import { getAuth, type AccountClient } from "eloquentsurfaces/auth";
 
 export interface WorkerRouteDeps {
   db: postgres.Sql;
   accountClient: AccountClient;
-  accountApiKey: string;
 }
 
 export function createWorkerRoutes(deps: WorkerRouteDeps): Hono {
-  const { db, accountClient, accountApiKey } = deps;
+  const { db, accountClient } = deps;
   const app = new Hono();
 
   // GET /api/workers (SPEC §9.7)
   app.get("/api/workers", async (c) => {
-    const isOwner = c.get("isOwner");
-    if (!isOwner) {
+    const auth = getAuth(c);
+    if (!auth?.isOwner) {
       return c.json({ error: "Only owners can list workers" }, 403);
     }
 
-    const specialistId = c.get("specialistId");
     let workers;
-    if (specialistId) {
+    if (auth.specialistId) {
       // List workers owned by the caller
       workers = await db`
         SELECT w.*
         FROM workers w
         JOIN account.specialists s ON s.id = w.specialist_id
-        WHERE s.owner_id = ${specialistId}
+        WHERE s.owner_id = ${auth.specialistId}
           AND w.status != 'disabled'
       `;
     } else {
@@ -50,10 +51,10 @@ export function createWorkerRoutes(deps: WorkerRouteDeps): Hono {
     return c.json({ workers });
   });
 
-  // POST /api/workers (SPEC §9.8)
+  // POST /api/workers (SPEC §9.8, §7.2)
   app.post("/api/workers", async (c) => {
-    const isOwner = c.get("isOwner");
-    if (!isOwner) {
+    const auth = getAuth(c);
+    if (!auth?.isOwner) {
       return c.json({ error: "Only owners can create workers" }, 403);
     }
 
@@ -70,21 +71,27 @@ export function createWorkerRoutes(deps: WorkerRouteDeps): Hono {
       return c.json({ error: "model_patterns must be a non-empty array" }, 400);
     }
 
-    const callerSpecialistId = c.get("specialistId") as string;
-    const result = await accountClient.createAgent({
-      ownerId: callerSpecialistId,
-      label: name,
-      bearer: accountApiKey,
-    });
+    // Gated account write (bearer + HMAC). AccountClientError — including
+    // the synchronous missing-internal-secret refusal — maps to 502.
+    let result: Record<string, unknown>;
+    try {
+      result = await accountClient.createAgentSpecialist({
+        ownerId: auth.specialistId as string,
+        label: name,
+      });
+    } catch {
+      return c.json({ error: "account service unavailable" }, 502);
+    }
 
-    if ("error" in result) {
-      return c.json({ error: result.error }, 500);
+    const specialist = (result as { specialist?: { id?: string } }).specialist;
+    if (!specialist?.id) {
+      return c.json({ error: "account service unavailable" }, 502);
     }
 
     const [worker] = await db`
       INSERT INTO workers (specialist_id, name, provider, model_patterns, capacity, config)
       VALUES (
-        ${result.specialist.id},
+        ${specialist.id},
         ${name},
         ${provider},
         ${JSON.stringify(model_patterns)},
@@ -105,8 +112,8 @@ export function createWorkerRoutes(deps: WorkerRouteDeps): Hono {
 
   // GET /api/workers/:id (SPEC §9.9)
   app.get("/api/workers/:id", async (c) => {
-    const isOwner = c.get("isOwner");
-    if (!isOwner) {
+    const auth = getAuth(c);
+    if (!auth?.isOwner) {
       return c.json({ error: "Only owners can view workers" }, 403);
     }
 
@@ -122,8 +129,8 @@ export function createWorkerRoutes(deps: WorkerRouteDeps): Hono {
 
   // PATCH /api/workers/:id (SPEC §9.10)
   app.patch("/api/workers/:id", async (c) => {
-    const isOwner = c.get("isOwner");
-    if (!isOwner) {
+    const auth = getAuth(c);
+    if (!auth?.isOwner) {
       return c.json({ error: "Only owners can update workers" }, 403);
     }
 
@@ -151,10 +158,10 @@ export function createWorkerRoutes(deps: WorkerRouteDeps): Hono {
     return c.json(updated);
   });
 
-  // DELETE /api/workers/:id (SPEC §9.11)
+  // DELETE /api/workers/:id (SPEC §9.11, §7.5)
   app.delete("/api/workers/:id", async (c) => {
-    const isOwner = c.get("isOwner");
-    if (!isOwner) {
+    const auth = getAuth(c);
+    if (!auth?.isOwner) {
       return c.json({ error: "Only owners can delete workers" }, 403);
     }
 
@@ -165,15 +172,19 @@ export function createWorkerRoutes(deps: WorkerRouteDeps): Hono {
       return c.json({ error: "Worker not found" }, 404);
     }
 
-    await accountClient.disableSpecialist({
-      specialistId: rows[0].specialist_id as string,
-      bearer: accountApiKey,
-    });
-
+    // §7.5 order: mark the row disabled, then delegate the specialist
+    // disable. A failed account call surfaces as 502; the row staying
+    // disabled is fine — the operation is idempotent and retry-safe.
     await db`
       UPDATE workers SET status = 'disabled', updated_at = now()
       WHERE id = ${id}
     `;
+
+    try {
+      await accountClient.disableSpecialist(rows[0].specialist_id as string);
+    } catch {
+      return c.json({ error: "account service unavailable" }, 502);
+    }
 
     return c.body(null, 204);
   });
