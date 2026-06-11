@@ -2,9 +2,10 @@
 --
 -- Model: one schema per service. A service has full read+write access to its
 -- own schema, and SELECT-only access to every other schema. Cross-schema
--- WRITES are forbidden and not granted here. Cross-schema READS are intended
--- for explicit documented exceptions only (see "Documented exceptions" below).
--- Enforcement is Postgres roles + grants, not app code.
+-- WRITES are forbidden and not granted here. Cross-schema READS are open:
+-- every service role reads every other schema — no curated exceptions list.
+-- Rule: dev/decisions/0003-blanket-read-grants.md. Enforcement: Postgres
+-- roles + grants, not app code.
 --
 -- Run ONCE as an admin/superuser (on DO managed PG that is `doadmin`) against
 -- the `eloquent` database, passing each role's password as a psql variable:
@@ -83,103 +84,39 @@ ALTER ROLE tail     SET search_path = tail, public;
 ALTER ROLE lookup   SET search_path = lookup, public;
 ALTER ROLE list     SET search_path = list, public;
 
--- 4. Documented exceptions (cross-schema reads).
+-- 4. Blanket cross-schema reads (full matrix).
 --
--- The rule is: a service reads only its own schema. Any cross-schema read
--- granted below is an explicit exception that must be documented in
--- dev/DATA_MODEL.md under "Cross-schema read exceptions" with a justification.
--- Adding a new GRANT here without a corresponding documentation entry should
--- fail review. Cross-schema WRITES are never granted; services delegate
--- mutations through the owning service's HTTP API.
+-- Rule: every service role may READ every other service's schema; writes stay
+-- own-schema-only. No exceptions or curated pairs — the matrix is uniform.
+-- Rule recorded in dev/decisions/0003-blanket-read-grants.md.
 --
--- Current exceptions:
---   (a) `complete` reads `account.api_keys` + `account.specialists` on the
---       hot auth path (every authenticated request). HTTP delegation would
---       add a network hop to every call. See
---       lib/complete/src/auth/account-store.ts.
---   (b) `polls` reads `account.api_keys` + `account.specialists` on the
---       same hot auth path. See lib/polls/src/lib/account-reads.ts.
---   (c) `account` reads `polls` and `complete` for migration / cross-reference
---       reporting. Not a hot path.
---   (d) `agents` reads `account.api_keys` + `account.specialists` on the
---       hot auth path. See lib/agents/src/middleware/auth.ts.
---   (e) `models` reads `account.api_keys` + `account.specialists` on the
---       hot auth path. See lib/models/src/middleware/auth.ts.
---   (f) `tail` reads `account.api_keys` + `account.specialists` to resolve
---       bearer tokens that arrive on the tail streaming connection. Hot path
---       for every websocket / SSE / chunked-HTTP read. See
---       lib/tail/src/middleware/auth.ts.
---   (g) `lookup` reads `account.api_keys` + `account.specialists` on the
---       hot auth path. See lib/lookup/src/middleware/auth.ts.
---   (h) `list` reads `account.api_keys` + `account.specialists` on the
---       hot auth path. See lib/list/src/middleware/auth.ts.
-
--- polls reads complete
-GRANT USAGE ON SCHEMA complete TO polls;
-GRANT SELECT ON ALL TABLES IN SCHEMA complete TO polls;
-ALTER DEFAULT PRIVILEGES FOR ROLE complete IN SCHEMA complete
-  GRANT SELECT ON TABLES TO polls;
-
--- complete reads polls
-GRANT USAGE ON SCHEMA polls TO complete;
-GRANT SELECT ON ALL TABLES IN SCHEMA polls TO complete;
-ALTER DEFAULT PRIVILEGES FOR ROLE polls IN SCHEMA polls
-  GRANT SELECT ON TABLES TO complete;
-
--- polls reads account (hot auth path: API key lookups) -- exception (b)
-GRANT USAGE ON SCHEMA account TO polls;
-GRANT SELECT ON ALL TABLES IN SCHEMA account TO polls;
-ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
-  GRANT SELECT ON TABLES TO polls;
-
--- complete reads account (hot auth path: API key lookups) -- exception (a)
-GRANT USAGE ON SCHEMA account TO complete;
-GRANT SELECT ON ALL TABLES IN SCHEMA account TO complete;
-ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
-  GRANT SELECT ON TABLES TO complete;
-
--- account reads polls (for migration / cross-reference) -- exception (c)
-GRANT USAGE ON SCHEMA polls TO account;
-GRANT SELECT ON ALL TABLES IN SCHEMA polls TO account;
-ALTER DEFAULT PRIVILEGES FOR ROLE polls IN SCHEMA polls
-  GRANT SELECT ON TABLES TO account;
-
--- account reads complete -- exception (c)
-GRANT USAGE ON SCHEMA complete TO account;
-GRANT SELECT ON ALL TABLES IN SCHEMA complete TO account;
-ALTER DEFAULT PRIVILEGES FOR ROLE complete IN SCHEMA complete
-  GRANT SELECT ON TABLES TO account;
-
--- agents reads account (hot auth path: API key lookups) -- exception (d)
-GRANT USAGE ON SCHEMA account TO agents;
-GRANT SELECT ON ALL TABLES IN SCHEMA account TO agents;
-ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
-  GRANT SELECT ON TABLES TO agents;
-
--- models reads account (hot auth path: API key lookups) -- exception (e)
-GRANT USAGE ON SCHEMA account TO models;
-GRANT SELECT ON ALL TABLES IN SCHEMA account TO models;
-ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
-  GRANT SELECT ON TABLES TO models;
-
--- tail reads account (hot auth path: bearer token resolution on streaming
--- connections, whitelist enforcement) -- exception (f)
-GRANT USAGE ON SCHEMA account TO tail;
-GRANT SELECT ON ALL TABLES IN SCHEMA account TO tail;
-ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
-  GRANT SELECT ON TABLES TO tail;
-
--- lookup reads account (hot auth path: API key lookups) -- exception (g)
-GRANT USAGE ON SCHEMA account TO lookup;
-GRANT SELECT ON ALL TABLES IN SCHEMA account TO lookup;
-ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
-  GRANT SELECT ON TABLES TO lookup;
-
--- list reads account (hot auth path: API key lookups) -- exception (h)
-GRANT USAGE ON SCHEMA account TO list;
-GRANT SELECT ON ALL TABLES IN SCHEMA account TO list;
-ALTER DEFAULT PRIVILEGES FOR ROLE account IN SCHEMA account
-  GRANT SELECT ON TABLES TO list;
+-- Implementation: for each (reader, owner) pair where reader ≠ owner, grant
+--   USAGE ON SCHEMA <owner> TO <reader>
+--   SELECT ON ALL TABLES IN SCHEMA <owner> TO <reader>
+--   ALTER DEFAULT PRIVILEGES FOR ROLE <owner> IN SCHEMA <owner>
+--     GRANT SELECT ON TABLES TO <reader>
+-- The DO block below generates all 8×7 = 56 such pairs idempotently.
+-- GRANT/ALTER DEFAULT PRIVILEGES are harmless on rerun (Postgres is
+-- idempotent for privilege grants that already exist).
+DO $$
+DECLARE
+  roles  text[] := ARRAY['polls','complete','account','agents','models','tail','lookup','list'];
+  reader text;
+  owner  text;
+BEGIN
+  FOREACH owner IN ARRAY roles LOOP
+    FOREACH reader IN ARRAY roles LOOP
+      CONTINUE WHEN reader = owner;
+      EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', owner, reader);
+      EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO %I', owner, reader);
+      EXECUTE format(
+        'ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT ON TABLES TO %I',
+        owner, owner, reader
+      );
+    END LOOP;
+  END LOOP;
+END
+$$;
 
 -- Write-own is implicit: each role owns its schema, every other role only ever
 -- receives SELECT, so no role can INSERT/UPDATE/DELETE outside its own schema.
