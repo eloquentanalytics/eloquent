@@ -5,17 +5,21 @@ import {
   createApiKey,
   createServiceKey,
   revokeApiKey,
+  revokeServiceKey,
   listApiKeys,
   listServiceKeys,
+  touchLastUsed,
 } from "../lib/api-keys.js";
 
 export interface KeyRouteDeps {
   db: postgres.Sql;
   requireOwner: MiddlewareHandler;
+  /** Internal-call gate (SPEC §5.4) for the touch delegation route. */
+  internalGate: MiddlewareHandler;
 }
 
 export function createKeyRoutes(deps: KeyRouteDeps): Hono {
-  const { db, requireOwner } = deps;
+  const { db, requireOwner, internalGate } = deps;
   const app = new Hono();
 
   // Issue a key for a specialist (owner only). SPEC §6.3.
@@ -93,6 +97,31 @@ export function createKeyRoutes(deps: KeyRouteDeps): Hono {
   app.get("/api/keys", async (c) => {
     const keys = await listServiceKeys(db);
     return c.json(keys);
+  });
+
+  // Touch a key's last_used_at by hash (authenticated + internal gate).
+  // SPEC §6.3; delegation target for sibling services whose roles hold
+  // SELECT-only on account.api_keys (decision 0001). Registered before
+  // the :id route so "touch" is never captured as a key id.
+  app.post("/api/keys/touch", internalGate, async (c) => {
+    const body = await c.req.json().catch(() => ({} as { key_hash?: unknown }));
+    if (typeof body.key_hash !== "string" || body.key_hash.length === 0) {
+      return c.json({ error: "key_hash is required" }, 400);
+    }
+    // Oblivious by design: unknown hashes still 200 so callers learn
+    // nothing about key existence here.
+    await touchLastUsed(db, body.key_hash);
+    return c.json({ touched: true });
+  });
+
+  // Revoke a service key by id (authenticated). SPEC §6.3.
+  app.delete("/api/keys/:id", async (c) => {
+    const keyId = c.req.param("id");
+    const revoked = await revokeServiceKey(db, keyId);
+    if (!revoked) {
+      return c.json({ error: "Key not found or already revoked" }, 404);
+    }
+    return c.json({ revoked: true });
   });
 
   return app;

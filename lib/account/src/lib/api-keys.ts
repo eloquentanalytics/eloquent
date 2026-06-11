@@ -237,6 +237,42 @@ export async function revokeApiKey(
 }
 
 /**
+ * Revoke a SERVICE key (specialist_id IS NULL) by id. SPEC §6.3.
+ *
+ * Specialist-owned keys are not revocable through this path — a specialist
+ * key id returns false indistinguishably from a missing id. Emits
+ * `key.revoked` with actor + target both null, matching service-key
+ * issuance.
+ */
+export async function revokeServiceKey(
+  sql: SqlOrTx,
+  keyId: string,
+  sourceIp?: string | null,
+): Promise<boolean> {
+  return runInTx(sql, async (tx) => {
+    const rows = await tx`
+      UPDATE api_keys SET revoked_at = now()
+      WHERE id = ${keyId} AND specialist_id IS NULL AND revoked_at IS NULL
+      RETURNING id, key_prefix
+    `;
+    if (rows.length === 0) return false;
+    const row = rows[0];
+
+    await emitAuditEvent(tx, {
+      eventType: "key.revoked",
+      actorSpecialistId: null,
+      targetSpecialistId: null,
+      metadata: {
+        key_id: row.id,
+        key_prefix: row.key_prefix,
+      },
+      sourceIp: sourceIp ?? null,
+    });
+    return true;
+  });
+}
+
+/**
  * Revoke all active keys for a specialist. (Audit emission deferred to the
  * caller — typical use is during specialist deletion, which is out of scope
  * for this service.)

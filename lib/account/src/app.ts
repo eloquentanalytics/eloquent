@@ -233,7 +233,7 @@ export function createAccountApp(deps: AppDeps): Hono {
 
   // (7) API routes (JSON).
   app.route("/", createSpecialistRoutes({ db, internalGate, requireOwner }));
-  app.route("/", createKeyRoutes({ db, requireOwner }));
+  app.route("/", createKeyRoutes({ db, requireOwner, internalGate }));
   app.route("/", createBillingRoutes({ db, stripe, internalGate, requireOwner }));
 
   // (7b) Surface-mounted endpoints (SPEC §13). Always on — the x402 deposit
