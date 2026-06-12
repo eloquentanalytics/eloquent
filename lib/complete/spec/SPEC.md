@@ -478,8 +478,8 @@ plus the Eloquent-specific `specialist_id` extension (§5.3.2). The
 service's role:
 
 1. Authenticate (§4). Require caller `kind`.
-2. Validate body against the OpenAI chat-completions schema, with
-   `specialist_id` as an additional required field. Reject unknown
+2. Validate body against the OpenAI chat-completions schema (§5.2.4),
+   with `specialist_id` as an additional required field. Reject unknown
    top-level keys conservatively (`422`); accept passthrough on nested
    provider-specific fields.
 3. Compute `request_hash` from the canonically-ordered request JSON.
@@ -496,7 +496,7 @@ service's role:
 
 Return `result_json` verbatim with `Content-Type: application/json`.
 The body is OpenAI-shaped (the worker is responsible for delivering an
-OpenAI-shaped body; §5.6.3 validates this on receive).
+OpenAI-shaped body; §5.6.1 validates this on receive).
 
 Headers: `x-eq-job-id: <uuid>`, `x-eq-correlation-id: <id>`,
 `x-eq-cache: <miss|hit>` (`hit` when idempotency replayed a cached row).
@@ -544,6 +544,75 @@ defined. Conformant implementations MUST distinguish the two.
 - `status='cancelled'`: return `410 gone`. (Earlier drafts considered
   `499`, which is non-standard and unsupported by our HTTP stack.)
 
+#### 5.2.4 Request body contract
+
+Step 2 of §5.2 validates the inbound body against the OpenAI
+chat-completions schema before any job is posted. This subsection
+pins what that schema accepts and what it rejects. The same contract
+governs `POST /v1/jobs` (§5.3) — both surfaces post the same job and
+share the validation.
+
+**Accepted shape.** The validated request is an object with:
+
+- `specialist_id` (`uuid`, **required**) — the Eloquent worker-binding
+  extension (§5.3.2). A body without it, or with a non-uuid value, is
+  rejected with `422`.
+- `model` (`string`, **required**) — the model alias. A body without it
+  is rejected with `422`.
+- `messages` (**required**) — a non-empty array of message objects. Each
+  message carries:
+  - `role` — one of the four OpenAI roles `system`, `user`, `assistant`,
+    `tool`. Any other role value is rejected with `422`.
+  - `content` — either a plain `string`, OR an array of content parts
+    each shaped `{ type: string, text: string }` with passthrough on
+    extra part keys (so provider-specific part fields survive). `content`
+    may be omitted on an `assistant` message that carries `tool_calls`,
+    and on a `tool` message the OpenAI contract still requires `content`;
+    the service does not enforce role-conditional content presence beyond
+    requiring that, when present, `content` is one of the two accepted
+    shapes.
+  - `name`, `tool_call_id`, `tool_calls`, `reasoning_content` — optional
+    passthrough fields preserved verbatim.
+  - Unknown message-level keys pass through (nested passthrough; the
+    conservative-rejection rule is **top-level only**).
+- `tools` (optional) — array, passed through verbatim (tool definitions
+  are not interpreted here; §1.1).
+- `tool_choice` (optional) — passed through verbatim.
+- `web_search_options` (optional) — object, passed through verbatim.
+- `reasoning_effort` (optional) — one of `none`, `low`, `medium`, `high`.
+  Any other value is rejected with `422`.
+- `temperature`, `max_tokens` (optional `number`), `stream` (optional
+  `boolean`) — passed through verbatim.
+
+**Top-level unknown-key rejection (`422`).** Unlike the pre-restoration
+schema, the request object does **not** silently accept arbitrary
+top-level keys. A body carrying a top-level key outside the set above
+(e.g. a typo'd `mdoel`, a stray `frequency_penality`, or an unrecognized
+extension) is rejected with `422` and the OpenAI error envelope
+(`type: "invalid_request_error"`). This is the conservative-rejection
+mandate of §5.2 step 2 made enforceable: callers that depend on
+forwarding unknown top-level fields must address them to a worker
+directly, not through this facade. Passthrough remains in force for
+**nested** provider-specific fields (inside `messages[].`, inside
+`tools[]`, inside `web_search_options`) so genuinely
+provider-specific payloads still transit.
+
+**Malformed-body rejection (`422`).** A body that is not a JSON object,
+is missing a required field (`specialist_id`, `model`, `messages`), or
+carries a wrong-typed field (e.g. `messages` not an array, a message
+`role` outside the enum, a content-part missing `text`) is rejected with
+`422` and the OpenAI error envelope. The validation runs before the
+idempotency lookup and the insert, so a malformed request never reaches
+the `jobs` table.
+
+> **Note on the `400`/`422` split.** Validation failures detected by the
+> request schema surface as `422` per the §5 status vocabulary
+> ("schematically valid but semantically rejected" plus the explicit
+> §5.2 step-2 mandate for unknown top-level keys). The framework's own
+> body-parse failures (non-JSON, wrong content-type) may surface as
+> `400`; both classes carry the OpenAI error envelope. Conformant
+> callers treat `400` and `422` alike as "fix the request body."
+
 ### 5.3 `POST /v1/jobs` — async submit
 
 The async-shaped counterpart to §5.2. Same auth, same body validation,
@@ -574,7 +643,13 @@ Both §5.2 and §5.3 require `specialist_id` (`uuid`) in the request
 body. This is the worker specialist the row binds to at INSERT —
 sticky for the row's lifetime per §2.2. This is an Eloquent extension
 to the OpenAI request shape; OpenAI Chat Completions does not have
-this field. The service rejects requests without it with `400`.
+this field. A request missing `specialist_id`, or carrying a non-uuid
+value, fails the §5.2.4 request-body contract and is rejected with
+`422` (the same schematic-rejection status every other §5.2.4 field
+violation produces). The prior draft rejected a missing `specialist_id`
+with `400`; the contract is now uniform — all §5.2.4 schema failures,
+including this required extension field, surface as `422` with the
+OpenAI error envelope.
 
 No resolution policy lives in `complete` itself: callers either know
 their target specialist directly or operate behind an upstream router
@@ -688,6 +763,59 @@ matches and the worker's result lands. No fencing needed.
 
 Audit emit: `job.delivered` or `job.failed` (§10.1) inside the same
 transaction.
+
+#### 5.6.1 Result body schema
+
+Step 1 above validates the `result` field of a success delivery against
+the OpenAI Chat Completions response schema. This subsection pins that
+schema. The gate is **shape-only**: a worker that delivers a structurally
+OpenAI-shaped body passes; a worker that delivers a non-OpenAI shape gets
+`400` and the row is left untouched (no transition, no audit). The service
+does not normalize, repair, or re-key the worker's body — it stores
+`result_json` verbatim once the shape check passes (§5.2.1 returns it
+verbatim to the caller).
+
+**Accepted shape.** The `result` object must carry:
+
+- `choices` (**required**) — a non-empty array. Each choice carries:
+  - `index` (`number`, **required**).
+  - `message` (**required**) — an object with `role` (string, typically
+    `"assistant"`) and `content` (a `string`, or `null` when the message
+    is a pure tool call, or an array of content parts). `tool_calls`,
+    `reasoning_content`, and other provider-specific message fields pass
+    through verbatim.
+  - `finish_reason` (**required**) — one of `stop`, `tool_calls`,
+    `length`, `content_filter`, or `null` (a streamed-but-here-complete
+    chunk may legitimately carry `null`). A choice missing `finish_reason`
+    is rejected.
+  - Provider sidecars on the choice (`grounding_metadata`, etc.) pass
+    through verbatim.
+- `usage` (optional) — when present, an object with `prompt_tokens`,
+  `completion_tokens`, and `total_tokens` (each a `number`). Extra usage
+  keys (`completion_tokens_details.reasoning_tokens`,
+  `prompt_tokens_details`, etc.) pass through verbatim — the o-series
+  reasoning-token sidecar and DeepSeek/Anthropic usage extensions must
+  survive. `usage` may be omitted entirely.
+- `id`, `object`, `created`, `model` — passed through verbatim when
+  present (`object` is conventionally `"chat.completion"`). The gate does
+  not require them; some providers omit `created` or `model`. Top-level
+  provider sidecars (`citations`, etc.) pass through verbatim.
+
+**Rejected (`400`).** A `result` that is not an object, omits `choices`,
+carries an empty `choices` array, carries a choice without `index` /
+`message` / `finish_reason`, carries a non-enum `finish_reason`, or
+carries a `usage` object whose `prompt_tokens` / `completion_tokens` /
+`total_tokens` is non-numeric, is rejected with `400` and the OpenAI
+error envelope (`type: "invalid_request_error"`). The empty-`choices`
+rejection is deliberate: a structurally-valid-JSON body with zero
+choices is semantically useless to the caller (the documented
+overloaded-free-tier failure mode), so the service refuses to store it
+as a "delivered" result.
+
+The **error** variant (`{ "error": … }`) is not subject to this schema:
+a worker reporting a failure supplies an OpenAI-shaped error envelope,
+which lands in `error_json` and drives the `status='failed'` branch. The
+result schema gate applies only to the success (`result`) variant.
 
 ### 5.7 `POST /v1/jobs/{id}/release` — voluntarily abandon
 

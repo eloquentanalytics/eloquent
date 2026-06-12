@@ -134,7 +134,7 @@ describe("POST /v1/jobs (async submit) — specialist_id required (§5.3.2)", ()
     expect(json.status_url).toBe(`/v1/jobs/${inserted.id}`);
   });
 
-  it("returns 400 when specialist_id is missing", async () => {
+  it("returns 422 when specialist_id is missing (§5.2.4/§5.3.2)", async () => {
     const pool = new CapturingPool();
     const app = createApp(pool);
 
@@ -147,10 +147,12 @@ describe("POST /v1/jobs (async submit) — specialist_id required (§5.3.2)", ()
       }),
     });
 
-    expect(res.status).toBe(400);
+    // §5.3.2 reconciled to §5.2.4: a missing required extension field is a
+    // schematic rejection (422), not a 400.
+    expect(res.status).toBe(422);
   });
 
-  it("returns 400 when specialist_id is not a uuid", async () => {
+  it("returns 422 when specialist_id is not a uuid (§5.2.4/§5.3.2)", async () => {
     const pool = new CapturingPool();
     const app = createApp(pool);
 
@@ -164,7 +166,7 @@ describe("POST /v1/jobs (async submit) — specialist_id required (§5.3.2)", ()
       }),
     });
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
   });
 
   it("forwards specialist_id to the INSERT (binding at INSERT, §2.2)", async () => {
