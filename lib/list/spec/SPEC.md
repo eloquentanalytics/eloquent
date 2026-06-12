@@ -381,6 +381,61 @@ Indexes:
   entity, for status resolution.
 - `items_run` on `(discovery_run_id)` — drill from a run to its items.
 
+#### 3.2.1 Query contract: canonical-latest semantics
+
+Every read that answers "what items are on the list with status X?" MUST
+first reduce the `items` table to one row per `canonical_id` (the newest
+row, ordered by `created_at DESC` then `id DESC` as tiebreaker), then
+apply the status filter on that reduced set.
+
+A query of the form `WHERE slug = $1 AND status = $2` without this
+reduction is incorrect: after a `pending → confirmed` transition the old
+`pending` row persists in the table and will falsely appear as a pending
+item for that `canonical_id` even though the entity's current state is
+`confirmed`.
+
+The correct pattern (using `DISTINCT ON`):
+
+```sql
+SELECT * FROM (
+  SELECT DISTINCT ON (canonical_id) *
+    FROM items
+   WHERE slug = $1
+   ORDER BY canonical_id, created_at DESC, id DESC
+) latest
+ WHERE status = $2    -- applied after reduction
+ ORDER BY created_at DESC
+ LIMIT $3 OFFSET $4
+```
+
+When `status = 'all'`, omit the `WHERE status = $2` filter on the outer
+query; the inner `DISTINCT ON` reduction still applies.
+
+The memory store uses `newestPerCanonicalForSlug()` for the same purpose.
+Both stores must produce semantically identical results.
+
+#### 3.2.2 Addressed-row read in the decision handler
+
+`POST /api/list/:slug/items/:id/decision` (§2.5) receives an item `id`
+that the caller obtained from a prior `GET /api/list/:slug` response.
+When the handler reads `store.getItem(slug, id)` it reads the **specific
+addressed row** — not the canonical-latest.
+
+This is correct for the `remove` decision: `wasConfirmed` checks whether
+the row the user is acting on has `status = 'confirmed'`. Because
+`GET /api/list/:slug` returns only canonical-latest rows (§3.2.1), the
+addressed `id` is always the canonical-latest at the time the user made
+their decision. Reading the addressed row is therefore semantically
+equivalent to reading the canonical-latest, and is the right approach
+because:
+
+1. It preserves the caller's intent — they acted on a specific row.
+2. It avoids a TOCTOU window where the canonical-latest might change
+   between the GET and the POST.
+
+Implementations must NOT replace `getItem` with a canonical-latest lookup
+in this handler. The addressed-row read is load-bearing.
+
 ### 3.3 Table: `candidates`
 
 Discovery surfaces candidates here before they are judged. A candidate
