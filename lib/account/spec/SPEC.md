@@ -593,6 +593,17 @@ error"}`; logs are single-line JSON with fields
 Mount order matters because the webhook route must NOT be behind the bearer
 middleware (it authenticates by Stripe signature instead).
 
+### Read tools
+
+The routes in this group observe state and have no side effects. Their
+backing functions are read tools: sibling services may import them and
+call them in-process against the shared Postgres — cross-schema grants
+are SELECT-only, so the database itself enforces read-only access.
+Route numbering and resource-section numbering (6.1–6.6) are preserved
+from the pre-reorganization layout so existing cross-references remain
+valid; read routes pulled out of 6.2–6.4 appear here without their
+resource heading.
+
 ### 6.1 Health
 
 `GET /health` — public, no auth.
@@ -603,6 +614,122 @@ The DB check is a trivial connectivity probe (any operation that round-trips
 to the store without depending on schema state). A failed DB check still
 returns 200 with `db:"error"`; readiness logic is the caller's
 responsibility.
+
+`GET /api/specialists/:id` — owner only.
+
+Response: `200 {"specialist": <Specialist>}` or `404 {"error":"Specialist not
+found"}`.
+
+#### Specialist representation (JSON)
+
+Field names are **camelCase** in JSON responses (a deliberate mapping from the
+snake_case columns).
+
+```
+{
+  "id":                   <uuid>,
+  "ownerId":              <uuid|null>,
+  "auth0UserId":          <text|null>,
+  "email":                <text|null>,
+  "stripeCustomerId":     <text|null>,
+  "stripeSubscriptionId": <text|null>,
+  "walletAddress":        <text|null>,
+  "disabledAt":           <ISO-8601|null>,
+  "createdAt":            <ISO-8601 timestamp>,
+  "updatedAt":            <ISO-8601 timestamp>
+}
+```
+
+For owners, `ownerId` is `null` and the identity fields are populated. For
+agents, `ownerId` references the owning specialist and the identity fields
+are typically `null`. `disabledAt` is non-null iff the row is currently
+suspended.
+
+---
+
+`GET /api/specialists/:id/audit` — owner only.
+
+Read the audit log for events whose `actor_specialist_id` or
+`target_specialist_id` equals `:id`. Newest first.
+
+Query params:
+- `limit` — int, default 50, max 200.
+- `before` — ISO-8601 timestamp cursor; return events with `created_at <
+  before`. Omit on the first page.
+- `event_type` — optional filter, repeatable (`?event_type=key.issued&
+  event_type=key.revoked`).
+
+Response: `200 {"events": [<AuditEvent>, ...], "next_before": <ISO|null>}`.
+`next_before` is the `created_at` of the last returned row when there are
+more pages, else `null`.
+
+`AuditEvent` JSON:
+
+```
+{
+  "id":                   <uuid>,
+  "eventType":            <text>,
+  "actorSpecialistId":    <uuid|null>,
+  "targetSpecialistId":   <uuid|null>,
+  "metadata":             <object|null>,
+  "createdAt":            <ISO-8601>
+}
+```
+
+`source_ip` is intentionally **not** exposed over HTTP — it is stored for
+operator forensics but is not part of the owner-facing surface.
+
+---
+
+`GET /api/specialists/:id/keys` — owner only.
+
+Response: `200 [<ApiKeyRecord>, ...]` (all keys for the specialist, including
+revoked, newest first). The plaintext is NEVER returned here.
+
+---
+
+`GET /api/keys` — authenticated.
+
+Lists all service keys (rows where `specialist_id IS NULL`), newest first.
+
+---
+
+#### ApiKeyRecord representation (JSON)
+
+```
+{
+  "id":           <uuid>,
+  "specialistId": <uuid|null>,
+  "keyPrefix":    <text>,
+  "label":        <text>,
+  "lastUsedAt":   <ISO timestamp|null>,
+  "revokedAt":    <ISO timestamp|null>,
+  "expiresAt":    <ISO timestamp|null>,
+  "createdAt":    <ISO timestamp>
+}
+```
+
+---
+
+`GET /api/billing/balance/:id` — owner only.
+
+Behavior:
+1. Look up the specialist. If missing, `404`.
+2. Compute balance and usage from local tables (§7.2). No Stripe call.
+
+Response: `200 {"balance_cents": <int>, "balance": "$<dollars>.<cc>",
+"usage_cents": <int>, "held_cents": <int>}`.
+
+`balance_cents` is *available* spend (already accounts for active holds).
+`held_cents` is the currently reserved amount across the account's root +
+agents.
+
+### Mutate tools
+
+The routes in this group effect state. They are only legitimately
+reachable through this service's HTTP boundary (auth, audit): anything
+outside the container — including sibling services — must call them
+over HTTP, never by import.
 
 ### 6.2 Specialists
 
@@ -654,38 +781,6 @@ Behavior:
 
 Response: `201 {"specialist", "api_key", "api_key_warning", "is_new",
 "credit_granted_cents"}`.
-
----
-
-`GET /api/specialists/:id` — owner only.
-
-Response: `200 {"specialist": <Specialist>}` or `404 {"error":"Specialist not
-found"}`.
-
-#### Specialist representation (JSON)
-
-Field names are **camelCase** in JSON responses (a deliberate mapping from the
-snake_case columns).
-
-```
-{
-  "id":                   <uuid>,
-  "ownerId":              <uuid|null>,
-  "auth0UserId":          <text|null>,
-  "email":                <text|null>,
-  "stripeCustomerId":     <text|null>,
-  "stripeSubscriptionId": <text|null>,
-  "walletAddress":        <text|null>,
-  "disabledAt":           <ISO-8601|null>,
-  "createdAt":            <ISO-8601 timestamp>,
-  "updatedAt":            <ISO-8601 timestamp>
-}
-```
-
-For owners, `ownerId` is `null` and the identity fields are populated. For
-agents, `ownerId` references the owning specialist and the identity fields
-are typically `null`. `disabledAt` is non-null iff the row is currently
-suspended.
 
 ---
 
@@ -748,40 +843,6 @@ Idempotent if already enabled. Emit `specialist.enabled` audit event.
 
 Response: `200 {"specialist": <Specialist>, "already": <bool>}`.
 
----
-
-`GET /api/specialists/:id/audit` — owner only.
-
-Read the audit log for events whose `actor_specialist_id` or
-`target_specialist_id` equals `:id`. Newest first.
-
-Query params:
-- `limit` — int, default 50, max 200.
-- `before` — ISO-8601 timestamp cursor; return events with `created_at <
-  before`. Omit on the first page.
-- `event_type` — optional filter, repeatable (`?event_type=key.issued&
-  event_type=key.revoked`).
-
-Response: `200 {"events": [<AuditEvent>, ...], "next_before": <ISO|null>}`.
-`next_before` is the `created_at` of the last returned row when there are
-more pages, else `null`.
-
-`AuditEvent` JSON:
-
-```
-{
-  "id":                   <uuid>,
-  "eventType":            <text>,
-  "actorSpecialistId":    <uuid|null>,
-  "targetSpecialistId":   <uuid|null>,
-  "metadata":             <object|null>,
-  "createdAt":            <ISO-8601>
-}
-```
-
-`source_ip` is intentionally **not** exposed over HTTP — it is stored for
-operator forensics but is not part of the owner-facing surface.
-
 ### 6.3 Keys
 
 `POST /api/specialists/:id/keys` — owner only.
@@ -796,13 +857,6 @@ Emits `key.issued` audit event.
 Response: `201 {"id", "key": <plaintext>, "key_prefix", "label",
 "expires_at": <ISO|null>, "created_at", "warning": "Store this key
 securely. It will not be shown again."}`.
-
----
-
-`GET /api/specialists/:id/keys` — owner only.
-
-Response: `200 [<ApiKeyRecord>, ...]` (all keys for the specialist, including
-revoked, newest first). The plaintext is NEVER returned here.
 
 ---
 
@@ -823,12 +877,6 @@ Same shape as the specialist-scoped variant (including `expires_in_seconds`),
 but `specialist_id = NULL` (service key). Response shape identical. Service
 keys also emit `key.issued` with `actor_specialist_id` and
 `target_specialist_id` both null.
-
----
-
-`GET /api/keys` — authenticated.
-
-Lists all service keys (rows where `specialist_id IS NULL`), newest first.
 
 ---
 
@@ -868,21 +916,6 @@ HMAC) bounds the blast radius of the unauthenticated-by-bearer-standards
 write.
 
 Response: `200 {"touched": true}`.
-
-#### ApiKeyRecord representation (JSON)
-
-```
-{
-  "id":           <uuid>,
-  "specialistId": <uuid|null>,
-  "keyPrefix":    <text>,
-  "label":        <text>,
-  "lastUsedAt":   <ISO timestamp|null>,
-  "revokedAt":    <ISO timestamp|null>,
-  "expiresAt":    <ISO timestamp|null>,
-  "createdAt":    <ISO timestamp>
-}
-```
 
 ### 6.4 Billing
 
@@ -944,21 +977,6 @@ Errors:
 - `400` on invalid `amount_cents` (missing, non-integer, below 100, above
   100000) — surfaced as RFC 9457 problem+json by the surface library's
   common error handler when the handler throws.
-
----
-
-`GET /api/billing/balance/:id` — owner only.
-
-Behavior:
-1. Look up the specialist. If missing, `404`.
-2. Compute balance and usage from local tables (§7.2). No Stripe call.
-
-Response: `200 {"balance_cents": <int>, "balance": "$<dollars>.<cc>",
-"usage_cents": <int>, "held_cents": <int>}`.
-
-`balance_cents` is *available* spend (already accounts for active holds).
-`held_cents` is the currently reserved amount across the account's root +
-agents.
 
 ---
 
@@ -1244,6 +1262,7 @@ and is reported to the caller as a successful 200 with the original
 `grant_id`. Net effect: at most one credit grant per on-chain transaction,
 idempotent against retries.
 
+
 ---
 
 ## 7. Billing operations
@@ -1497,11 +1516,30 @@ For sibling services that import this lib rather than calling it over HTTP,
 the library exposes a flat dispatch table keyed by tool name. Each handler
 takes a single object of arguments and returns a value (typed per tool).
 
+### 8.1 Read tools
+
+Read tools observe state and have no side effects. Sibling services may
+import these handlers and call them in-process against the shared
+Postgres — cross-schema grants are SELECT-only, so the database itself
+enforces read-only access.
+
+| Tool                       | Args                                                                                                    | Returns                                                  |
+|----------------------------|---------------------------------------------------------------------------------------------------------|----------------------------------------------------------|
+| `get_specialist`           | `{specialistId}`                                                                                        | `Specialist | null`                                      |
+| `get_balance`              | `{specialistId}` (filled by adapter from `ctx.principal.id` when dispatched by `billing_balance_surface`) | `{balanceCents, usageCents, heldCents}`                  |
+| `list_audit_events`        | `{specialistId, limit?, before?, eventTypes?}`                                                          | `{events: AuditEvent[], nextBefore: string \| null}`     |
+
+### 8.2 Mutate tools
+
+Mutate tools effect state. For anything outside this service's
+container, they are only legitimately reachable through the HTTP
+boundary (auth, audit) — sibling services must call them over HTTP,
+never by import.
+
 | Tool                       | Args                                                                                                    | Returns                                                  |
 |----------------------------|---------------------------------------------------------------------------------------------------------|----------------------------------------------------------|
 | `upsert_specialist`        | `{auth0UserId, email}`                                                                                  | `{specialist, isNew}`                                    |
 | `create_wallet_specialist` | `{address}`                                                                                             | `{specialist, apiKey}`                                   |
-| `get_specialist`           | `{specialistId}`                                                                                        | `Specialist | null`                                      |
 | `create_api_key`           | `{specialistId, label?}`                                                                                | `{plaintextKey, id, keyPrefix, label, createdAt}`        |
 | `revoke_api_key`           | `{keyId, specialistId?}`                                                                                | `boolean` (true iff a row was revoked)                   |
 | `ensure_stripe_customer`   | `{specialistId, email}`                                                                                 | `stripeCustomerId: string`                               |
@@ -1510,7 +1548,6 @@ takes a single object of arguments and returns a value (typed per tool).
 | `wallet_verify`            | `{message: string, signature: string}`                                                                  | `{address, user_id, is_new_user, api_key?}` or 400/401 envelope         |
 | `wallet_revoke_key`        | `{message: string, signature: string, key_id: string}`                                                  | `{revoked: true, key_id}` or 400/401/404 envelope                       |
 | `wallet_rotate_key`        | `{message: string, signature: string}`                                                                  | `{revoked_count, api_key, key_id, key_prefix, warning}` or 400/401/404 envelope |
-| `get_balance`              | `{specialistId}` (filled by adapter from `ctx.principal.id` when dispatched by `billing_balance_surface`) | `{balanceCents, usageCents, heldCents}`                  |
 | `record_usage_event`       | `{specialistId, costMills, identifier, metadata?}`                                                      | `{recorded: boolean, eventId?, reason?, cap?}`           |
 | `create_credit_grant`      | `{specialistId, amountCents, idempotencyKey, category?, source?, expiresAt?}`                           | `{granted: boolean, grantId: string}`                    |
 | `process_x402_deposit`     | `{amount_usd: number, x_payment_header: string \| null}` (specialistId from `ctx.principal`)            | `{status, body, headers}` HTTP envelope (see §6.6)       |
@@ -1521,7 +1558,6 @@ takes a single object of arguments and returns a value (typed per tool).
 | `create_agent`             | `{ownerId, label?, expiresInSeconds?}`                                                                  | `{specialist, apiKey}`                                   |
 | `disable_specialist`       | `{specialistId, reason?}`                                                                               | `{specialist, already: boolean}`                         |
 | `enable_specialist`        | `{specialistId, reason?}`                                                                               | `{specialist, already: boolean}`                         |
-| `list_audit_events`        | `{specialistId, limit?, before?, eventTypes?}`                                                          | `{events: AuditEvent[], nextBefore: string \| null}`     |
 
 These handlers are thin wrappers around the same internal functions the HTTP
 routes call. They MUST share state with the HTTP service (same DB connection,
