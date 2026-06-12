@@ -641,7 +641,13 @@ Both §5.2 and §5.3 require `specialist_id` (`uuid`) in the request
 body. This is the worker specialist the row binds to at INSERT —
 sticky for the row's lifetime per §2.2. This is an Eloquent extension
 to the OpenAI request shape; OpenAI Chat Completions does not have
-this field. The service rejects requests without it with `400`.
+this field. A request missing `specialist_id`, or carrying a non-uuid
+value, fails the §5.2.4 request-body contract and is rejected with
+`422` (the same schematic-rejection status every other §5.2.4 field
+violation produces). The prior draft rejected a missing `specialist_id`
+with `400`; the contract is now uniform — all §5.2.4 schema failures,
+including this required extension field, surface as `422` with the
+OpenAI error envelope.
 
 No resolution policy lives in `complete` itself: callers either know
 their target specialist directly or operate behind an upstream router
