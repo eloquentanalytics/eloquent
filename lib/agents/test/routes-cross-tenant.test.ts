@@ -172,8 +172,10 @@ describe("cross-tenant tenancy check on per-agent routes (SPEC §4.2)", () => {
       });
       expect(res.status).toBe(404);
       expect(h.accountClient.disableCalls).toHaveLength(0);
+      // The soft-delete UPDATE must never run (the lookup SELECT also
+      // mentions deleted_at, so match the SET specifically).
       const deletes = h.sql.calls.filter((c) =>
-        c.text.includes("deleted_at"),
+        c.text.includes("SET") && c.text.includes("deleted_at ="),
       );
       expect(deletes).toHaveLength(0);
     });

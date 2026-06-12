@@ -239,7 +239,9 @@ export function seedDefinitionLookup(
   opts: { def: Record<string, unknown>; ownerId: string },
 ): void {
   const { def, ownerId } = opts;
-  const row = { ...def, _owner_id: ownerId, owner_id: ownerId };
+  // Mirror the columns the read routes select via the account.specialists
+  // join: `s.owner_id AS owner_specialist_id`.
+  const row = { ...def, owner_specialist_id: ownerId };
   sql.onQuery("agent_definitions", (values) => {
     const defId = def["id"];
     if (!values.includes(defId)) return [];
