@@ -2,17 +2,22 @@
  * Helpers for the eloquentsurfaces/auth adoption tests (SPEC §4).
  *
  * These drive the REAL app factory (createApp) with fakes at the process
- * boundary only:
+ * boundary only. Since SPEC §4.5 (this revision) moved key validation onto
+ * an HTTP call to account's POST /api/keys/lookup, the boundary the unit
+ * tests stub is **fetch** to that endpoint — not a Postgres client:
  *
- *   - a postgres.js-style tagged-template fake (callable, like the real
- *     `postgres.Sql`), with value-aware canned rows — this stands in for
- *     the adapter's output, i.e. what createKeyValidator queries;
+ *   - a fake `fetch` that answers POST /api/keys/lookup with a 200 hit
+ *     body or a 404 {valid:false} miss, value-aware on the plaintext key
+ *     in the request body, and records every call (URL, method, headers,
+ *     parsed body) so tests can assert the wire shape (Bearer + HMAC +
+ *     {key}) and count round-trips for the cache;
  *   - a recording fake of the shared `AccountClient`
- *     (eloquentsurfaces/auth §6) — touchLastUsed / createServiceKey /
- *     listServiceKeys / deleteKey.
+ *     (eloquentsurfaces/auth §6) — createServiceKey / listServiceKeys /
+ *     deleteKey (touchLastUsed is retired per §4.6 but kept on the fake as
+ *     a no-op recorder so any stray call is observable).
  *
  * No real Postgres, no real network. The OpenAI envelope (§4.5) is the
- * 401 body the middleware must emit.
+ * 401 body the middleware must emit; 503 is the fail-closed body.
  */
 
 import { hashKey } from "eloquentsurfaces/auth";
@@ -33,124 +38,142 @@ export const TEST_OWNER_ID = "11111111-1111-1111-1111-111111111111";
 export const TEST_AGENT_SPECIALIST_ID = "22222222-2222-2222-2222-222222222222";
 export const OWNER_EMAIL = "owner@eloquentanalytics.com";
 
-// ---------------------------------------------------------------------------
-// Callable fake postgres client (tagged-template) — the adapter's contract
-// ---------------------------------------------------------------------------
-
-export interface SqlCall {
-  text: string;
-  values: unknown[];
-}
-
-export type RowsOrFn = unknown[] | ((values: unknown[]) => unknown[]);
-
-export interface FakeSql {
-  (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]>;
-  onQuery(pattern: string, rows: RowsOrFn): FakeSql;
-  setDefault(rows: unknown[]): FakeSql;
-  calls: SqlCall[];
-  reset(): void;
-}
-
-export function createFakeSql(): FakeSql {
-  const calls: SqlCall[] = [];
-  const handlers: Array<{ pattern: string; rows: RowsOrFn }> = [];
-  let defaultRows: unknown[] = [];
-
-  const sql = function (
-    strings: TemplateStringsArray,
-    ...values: unknown[]
-  ): Promise<unknown[]> {
-    const text = strings.join("?");
-    calls.push({ text, values });
-    for (const h of handlers) {
-      if (text.includes(h.pattern)) {
-        return Promise.resolve(
-          typeof h.rows === "function" ? h.rows(values) : h.rows,
-        );
-      }
-    }
-    return Promise.resolve(defaultRows);
-  } as FakeSql;
-
-  sql.onQuery = (pattern: string, rows: RowsOrFn) => {
-    handlers.push({ pattern, rows });
-    return sql;
-  };
-  sql.setDefault = (rows: unknown[]) => {
-    defaultRows = rows;
-    return sql;
-  };
-  sql.calls = calls;
-  sql.reset = () => {
-    calls.length = 0;
-    handlers.length = 0;
-    defaultRows = [];
-  };
-
-  return sql;
-}
+export const ACCOUNT_BASE_URL = "http://account.test:3000";
+export const ACCOUNT_API_KEY = "eqk-complete-service-bearer";
+export const ACCOUNT_INTERNAL_SECRET = "internal-secret-for-lookup-hmac";
 
 // ---------------------------------------------------------------------------
-// api_keys rows (the validator's LEFT JOIN row shape, auth.md §3.2)
+// account POST /api/keys/lookup hit body (account SPEC §6.3)
 // ---------------------------------------------------------------------------
 
-export interface KeyRow {
-  key_id: string;
-  specialist_id: string | null;
-  revoked_at: Date | null;
-  expires_at: Date | null;
+export interface LookupHit {
+  valid: true;
+  specialistId: string | null;
   email: string | null;
-  specialist_disabled_at: Date | null;
-  owner_id: string | null;
-  owner_disabled_at: Date | null;
+  isOwner: boolean;
+  keyId: string;
+  keyPrefix: string;
 }
 
-export function keyRow(overrides: Partial<KeyRow> = {}): KeyRow {
+export function lookupHit(overrides: Partial<LookupHit> = {}): LookupHit {
   return {
-    key_id: "key-1",
-    specialist_id: TEST_OWNER_ID,
-    revoked_at: null,
-    expires_at: null,
+    valid: true,
+    specialistId: TEST_OWNER_ID,
     email: OWNER_EMAIL,
-    specialist_disabled_at: null,
-    owner_id: null,
-    owner_disabled_at: null,
+    isOwner: true,
+    keyId: "key-1",
+    keyPrefix: "eqk-vali",
     ...overrides,
   };
 }
 
-/** Map plaintext token → the LEFT JOIN row the validator should see. */
-export function seedKeys(sql: FakeSql, byToken: Record<string, KeyRow>): void {
-  const byHash = new Map<string, KeyRow>();
-  for (const [token, row] of Object.entries(byToken)) {
-    byHash.set(hashKey(token), row);
-  }
-  sql.onQuery("api_keys", (values) => {
-    const hash = values[0] as string;
-    const row = byHash.get(hash);
-    return row ? [row] : [];
-  });
+// ---------------------------------------------------------------------------
+// Fake fetch standing in for account POST /api/keys/lookup
+// ---------------------------------------------------------------------------
+
+export interface LookupCall {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: { key?: string } & Record<string, unknown>;
+}
+
+export interface FakeLookupFetch {
+  (input: unknown, init?: RequestInit): Promise<Response>;
+  calls: LookupCall[];
+  /** Map plaintext key -> hit body (404 for anything not present). */
+  setHits(byToken: Record<string, LookupHit>): void;
+  /** Force a transport-level failure (account unreachable). */
+  failWith(err: Error): void;
+  /** Force a specific non-200/404 status (e.g. complete's own bearer rejected). */
+  respondStatus(status: number, body?: unknown): void;
+  reset(): void;
+}
+
+export function createFakeLookupFetch(): FakeLookupFetch {
+  const calls: LookupCall[] = [];
+  let hits = new Map<string, LookupHit>();
+  let transportError: Error | null = null;
+  let forcedStatus: { status: number; body?: unknown } | null = null;
+
+  const fn = (async (input: unknown, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === "string" ? input : String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const headers: Record<string, string> = {};
+    const rawHeaders = init?.headers as Record<string, string> | undefined;
+    if (rawHeaders) for (const [k, v] of Object.entries(rawHeaders)) headers[k] = v;
+    let body: { key?: string } & Record<string, unknown> = {};
+    if (typeof init?.body === "string" && init.body.length > 0) {
+      try {
+        body = JSON.parse(init.body);
+      } catch {
+        body = {};
+      }
+    }
+    calls.push({ url, method, headers, body });
+
+    if (transportError) return Promise.reject(transportError);
+    if (forcedStatus) {
+      return jsonResponse(forcedStatus.status, forcedStatus.body ?? {});
+    }
+
+    const key = body.key;
+    const hit = key != null ? hits.get(key) : undefined;
+    if (hit) return jsonResponse(200, hit);
+    return jsonResponse(404, { valid: false });
+  }) as FakeLookupFetch;
+
+  fn.calls = calls;
+  fn.setHits = (byToken: Record<string, LookupHit>) => {
+    hits = new Map(Object.entries(byToken));
+  };
+  fn.failWith = (err: Error) => {
+    transportError = err;
+  };
+  fn.respondStatus = (status: number, b?: unknown) => {
+    forcedStatus = { status, body: b };
+  };
+  fn.reset = () => {
+    calls.length = 0;
+    hits = new Map();
+    transportError = null;
+    forcedStatus = null;
+  };
+  return fn;
+}
+
+function jsonResponse(status: number, body: unknown): Promise<Response> {
+  return Promise.resolve(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
 }
 
 /** The standard three keys: owner, agent (owned), service (specialist NULL). */
-export function seedStandardKeys(sql: FakeSql): void {
-  seedKeys(sql, {
-    [OWNER_BEARER]: keyRow(),
-    [AGENT_BEARER]: keyRow({
-      key_id: "key-2",
-      specialist_id: TEST_AGENT_SPECIALIST_ID,
+export function standardHits(): Record<string, LookupHit> {
+  return {
+    [OWNER_BEARER]: lookupHit(),
+    [AGENT_BEARER]: lookupHit({
+      keyId: "key-2",
+      specialistId: TEST_AGENT_SPECIALIST_ID,
       email: "agent@eloquentanalytics.com",
-      owner_id: TEST_OWNER_ID,
+      isOwner: false,
+      keyPrefix: "eqk-vali",
     }),
-    [SERVICE_BEARER]: keyRow({
-      key_id: "key-3",
-      specialist_id: null,
+    [SERVICE_BEARER]: lookupHit({
+      keyId: "key-3",
+      specialistId: null,
       email: null,
-      owner_id: null,
+      isOwner: false,
+      keyPrefix: "eqk-serv",
     }),
-  });
+  };
 }
+
+// hashKey re-exported for tests that want to assert touch is NOT called.
+export { hashKey };
 
 // ---------------------------------------------------------------------------
 // Fake shared AccountClient (eloquentsurfaces/auth §6 call surface)
@@ -161,13 +184,9 @@ export interface FakeSharedAccountClient {
   createCalls: Array<Record<string, unknown> | undefined>;
   listCalls: number;
   deleteCalls: string[];
-  /** Throw this from createServiceKey when set. */
   createError: Error | null;
-  /** Result returned from createServiceKey. */
   createResult: Record<string, unknown>;
-  /** Rows returned from listServiceKeys. */
   listResult: unknown[];
-  /** Result returned from deleteKey (null = 404). */
   deleteResult: Record<string, unknown> | null;
 
   touchLastUsed(keyHash: string): void;
@@ -239,7 +258,7 @@ export function makeNoopPool(): FakePool {
 // ---------------------------------------------------------------------------
 
 export interface AuthTestHarness {
-  sql: FakeSql;
+  fetch: FakeLookupFetch;
   accountClient: FakeSharedAccountClient;
   app: ReturnType<typeof createApp>;
 }
@@ -248,10 +267,15 @@ export interface BuildAppOverrides {
   eloquentApiKey?: string | undefined;
   masterCallerSpecialistId?: string | null;
   keyCacheTtlMs?: number;
+  /** Omit the internal secret to model a master-key-only deployment. */
+  internalSecret?: string | undefined;
+  /** Seed the lookup hits (defaults to standardHits()). */
+  hits?: Record<string, LookupHit>;
 }
 
 export function buildAuthApp(overrides: BuildAppOverrides = {}): AuthTestHarness {
-  const sql = createFakeSql();
+  const fetchImpl = createFakeLookupFetch();
+  fetchImpl.setHits(overrides.hits ?? standardHits());
   const accountClient = makeFakeSharedAccountClient();
 
   const deps: HandlerDeps = {
@@ -263,8 +287,16 @@ export function buildAuthApp(overrides: BuildAppOverrides = {}): AuthTestHarness
       "eloquentApiKey" in overrides ? overrides.eloquentApiKey : MASTER_KEY,
   };
 
+  const internalSecret =
+    "internalSecret" in overrides ? overrides.internalSecret : ACCOUNT_INTERNAL_SECRET;
+
   const opts: AppOptions = {
-    db: sql as unknown as AppOptions["db"],
+    keyLookup: {
+      baseUrl: ACCOUNT_BASE_URL,
+      apiKey: ACCOUNT_API_KEY,
+      ...(internalSecret ? { internalSecret } : {}),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    },
     accountClient: accountClient as unknown as AppOptions["accountClient"],
     masterCallerSpecialistId:
       overrides.masterCallerSpecialistId ?? MASTER_CALLER_ID,
@@ -272,7 +304,7 @@ export function buildAuthApp(overrides: BuildAppOverrides = {}): AuthTestHarness
   };
 
   const app = createApp(deps, opts);
-  return { sql, accountClient, app };
+  return { fetch: fetchImpl, accountClient, app };
 }
 
 /** Drive a request through the app's in-process fetch. */
@@ -286,6 +318,11 @@ export async function fetchApp(
 
 export function bearer(token: string): Record<string, string> {
   return { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+}
+
+/** Count lookup round-trips to account's /api/keys/lookup. */
+export function lookupCalls(h: AuthTestHarness): LookupCall[] {
+  return h.fetch.calls.filter((c) => c.url.includes("/api/keys/lookup"));
 }
 
 /** The OpenAI 401 envelope complete returns (§4.5 errorBody). */

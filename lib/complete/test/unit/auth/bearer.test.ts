@@ -1,25 +1,25 @@
 /**
  * bearer.test.ts — SPEC §4.1, §4.5 through the REAL app factory.
  *
- * The /v1/* auth boundary on the shared eloquentsurfaces/auth module:
+ * The /v1/* auth boundary on the shared eloquentsurfaces/auth module, now
+ * backed by the HTTP key-lookup adapter (§4.5) instead of a cross-schema
+ * SELECT:
  *   - the OpenAI 401 envelope on missing / invalid / revoked tokens (§4.5)
  *   - service keys (specialist_id IS NULL) authenticate         [§4.5.1 #1]
- *   - non-eqk- tokens rejected with zero DB queries             [auth.md §9 #3]
- *   - master key short-circuits the DB                          [§4.1 #1]
- *   - revoked / expired / disabled collapse to one 401 body     [§4.1 #3]
- *   - onValidKey → accountClient.touchLastUsed(keyHash)         [§4.5]
+ *   - non-eqk- tokens rejected with zero lookup calls           [auth.md §9 #3]
+ *   - master key short-circuits the lookup                      [§4.1 #1]
+ *   - account 404 (revoked/expired/disabled) collapses to one 401 [§4.1 #3]
+ *   - no separate touchLastUsed call is made                    [§4.6]
  *   - master-key-unset → /v1/* enforcement disabled             [§4.5]
  */
 
 import { describe, it, expect, beforeEach } from "vitest";
-import { hashKey } from "eloquentsurfaces/auth";
 import {
   buildAuthApp,
-  seedStandardKeys,
-  seedKeys,
-  keyRow,
   fetchApp,
   bearer,
+  lookupCalls,
+  lookupHit,
   MASTER_KEY,
   OWNER_BEARER,
   SERVICE_BEARER,
@@ -43,7 +43,6 @@ describe("/v1/* bearer auth (SPEC §4.1, §4.5)", () => {
 
   beforeEach(() => {
     h = buildAuthApp();
-    seedStandardKeys(h.sql);
   });
 
   it("missing Authorization header → 401 OpenAI envelope", async () => {
@@ -56,7 +55,7 @@ describe("/v1/* bearer auth (SPEC §4.1, §4.5)", () => {
     expect(await res.json()).toEqual(UNAUTHORIZED_ENVELOPE);
   });
 
-  it("unknown eqk- token → 401 OpenAI envelope", async () => {
+  it("unknown eqk- token → 401 OpenAI envelope (account 404)", async () => {
     const res = await fetchApp(h.app, ROUTE, {
       method: "POST",
       headers: bearer("eqk-unknown-token"),
@@ -66,7 +65,7 @@ describe("/v1/* bearer auth (SPEC §4.1, §4.5)", () => {
     expect(await res.json()).toEqual(UNAUTHORIZED_ENVELOPE);
   });
 
-  it("non-eqk- bearer is rejected with 401 and zero DB queries", async () => {
+  it("non-eqk- bearer is rejected with 401 and zero lookup calls", async () => {
     const res = await fetchApp(h.app, ROUTE, {
       method: "POST",
       headers: bearer("sk-not-a-platform-key"),
@@ -74,8 +73,7 @@ describe("/v1/* bearer auth (SPEC §4.1, §4.5)", () => {
     });
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual(UNAUTHORIZED_ENVELOPE);
-    const keyLookups = h.sql.calls.filter((c) => c.text.includes("api_keys"));
-    expect(keyLookups).toHaveLength(0);
+    expect(lookupCalls(h)).toHaveLength(0);
   });
 
   it("empty bearer token → 401 OpenAI envelope", async () => {
@@ -89,42 +87,29 @@ describe("/v1/* bearer auth (SPEC §4.1, §4.5)", () => {
   });
 
   it("service key (specialist_id IS NULL) authenticates — not a 401", async () => {
-    // Pre-adoption the row collapsed to revoked; the LEFT JOIN keeps it.
     const res = await fetchApp(h.app, ROUTE, {
       method: "POST",
       headers: bearer(SERVICE_BEARER),
       body: chatBody(),
     });
     expect(res.status).not.toBe(401);
-    const lookups = h.sql.calls.filter((c) => c.text.includes("api_keys"));
-    expect(lookups.length).toBeGreaterThan(0);
+    expect(lookupCalls(h).length).toBeGreaterThan(0);
   });
 
-  it("master key passes auth without touching account.api_keys", async () => {
+  it("master key passes auth without any lookup call to account", async () => {
     const res = await fetchApp(h.app, ROUTE, {
       method: "POST",
       headers: bearer(MASTER_KEY),
       body: chatBody(),
     });
     expect(res.status).not.toBe(401);
-    const lookups = h.sql.calls.filter((c) => c.text.includes("api_keys"));
-    expect(lookups).toHaveLength(0);
+    expect(lookupCalls(h)).toHaveLength(0);
   });
 
   it("revoked, expired, and disabled keys collapse to the same 401 body", async () => {
-    const past = new Date("2020-01-01T00:00:00Z");
-    const fresh = buildAuthApp();
-    seedKeys(fresh.sql, {
-      "eqk-revoked": keyRow({ revoked_at: past }),
-      "eqk-expired": keyRow({ expires_at: past }),
-      "eqk-disabled": keyRow({ specialist_disabled_at: past }),
-      "eqk-owner-dead": keyRow({
-        specialist_id: "44444444-4444-4444-4444-444444444444",
-        owner_id: "55555555-5555-5555-5555-555555555555",
-        owner_disabled_at: past,
-      }),
-    });
-
+    // account collapses all rejection reasons to a single 404 {valid:false};
+    // none of these tokens is seeded as a hit, so all four miss identically.
+    const fresh = buildAuthApp({ hits: {} });
     for (const token of [
       "eqk-revoked",
       "eqk-expired",
@@ -141,31 +126,30 @@ describe("/v1/* bearer auth (SPEC §4.1, §4.5)", () => {
     }
   });
 
-  it("successful validation fires accountClient.touchLastUsed with the key hash", async () => {
+  it("successful validation makes NO separate touchLastUsed call (§4.6)", async () => {
     await fetchApp(h.app, ROUTE, {
       method: "POST",
       headers: bearer(OWNER_BEARER),
       body: chatBody(),
     });
-    expect(h.accountClient.touchCalls).toContain(hashKey(OWNER_BEARER));
-  });
-
-  it("failed validation does not fire touchLastUsed", async () => {
-    await fetchApp(h.app, ROUTE, {
-      method: "POST",
-      headers: bearer("eqk-unknown"),
-      body: chatBody(),
-    });
     expect(h.accountClient.touchCalls).toHaveLength(0);
   });
 
-  it("master key does NOT fire touchLastUsed (never hashed against the store)", async () => {
-    await fetchApp(h.app, ROUTE, {
+  it("a hit resolves the specialist behind the key (caller billing root)", async () => {
+    const fresh = buildAuthApp({
+      hits: {
+        [OWNER_BEARER]: lookupHit({
+          specialistId: "abcabcab-1111-2222-3333-444455556666",
+        }),
+      },
+    });
+    const res = await fetchApp(fresh.app, ROUTE, {
       method: "POST",
-      headers: bearer(MASTER_KEY),
+      headers: bearer(OWNER_BEARER),
       body: chatBody(),
     });
-    expect(h.accountClient.touchCalls).toHaveLength(0);
+    // Not a 401 — the key resolved; the chat handler then runs with the
+    // resolved caller specialist (no caller-specialist 401).
+    expect(res.status).not.toBe(401);
   });
 });
-
