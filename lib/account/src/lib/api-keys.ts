@@ -128,16 +128,34 @@ export interface KeyLookupResult {
 }
 
 /**
- * Look up an API key by Bearer token. SPEC §5.2.
- *
- * Returns null on any of: unrecognized prefix, no row, revoked, expired,
- * specialist disabled, or (for agent rows) the owner is disabled. The single
- * null collapses all rejection reasons by design.
+ * Detailed validation verdict for a key. Superset of `KeyLookupResult` with
+ * the fields a sibling validator derives from its direct SELECT today
+ * (surfaces `AuthResult`: specialistId, email, isOwner) plus the key's
+ * id/prefix for logging + attribution. SPEC §6.3 (POST /api/keys/lookup).
  */
-export async function lookupApiKey(
+export interface KeyValidationResult {
+  specialistId: string | null;
+  email: string | null;
+  /** specialist with no owner is itself an owner; service keys are not. */
+  isOwner: boolean;
+  keyId: string;
+  keyPrefix: string;
+}
+
+/**
+ * Run the §5.2 hot-path lookup against a presented bearer token. Returns the
+ * row + its gates' verdict so both `lookupApiKey` and `validateApiKey` share
+ * exactly one query and one set of gates. Returns null on any rejection
+ * (unrecognized prefix, no row, revoked, expired, disabled specialist/owner)
+ * — the single null collapses all rejection reasons by design.
+ *
+ * On a hit, schedules the best-effort `last_used_at` touch (§5.2 step 7):
+ * fire-and-forget, failures swallowed, never blocks the caller.
+ */
+async function lookupKeyRow(
   sql: SqlOrTx,
   bearerToken: string,
-): Promise<KeyLookupResult | null> {
+): Promise<Record<string, unknown> | null> {
   if (!hasKeyPrefix(bearerToken)) return null;
 
   const keyHash = hashKey(bearerToken);
@@ -146,6 +164,7 @@ export async function lookupApiKey(
     SELECT
       k.id            AS key_id,
       k.specialist_id AS specialist_id,
+      k.key_prefix    AS key_prefix,
       k.revoked_at    AS revoked_at,
       k.expires_at    AS expires_at,
       s.email         AS email,
@@ -175,9 +194,52 @@ export async function lookupApiKey(
   // Fire-and-forget: update last_used_at.
   sql`UPDATE api_keys SET last_used_at = now() WHERE id = ${row.key_id}`.catch(() => {});
 
+  return row;
+}
+
+/**
+ * Look up an API key by Bearer token. SPEC §5.2.
+ *
+ * Returns null on any of: unrecognized prefix, no row, revoked, expired,
+ * specialist disabled, or (for agent rows) the owner is disabled. The single
+ * null collapses all rejection reasons by design.
+ */
+export async function lookupApiKey(
+  sql: SqlOrTx,
+  bearerToken: string,
+): Promise<KeyLookupResult | null> {
+  const row = await lookupKeyRow(sql, bearerToken);
+  if (!row) return null;
   return {
     specialistId: (row.specialist_id as string) ?? null,
     email: (row.email as string) ?? null,
+  };
+}
+
+/**
+ * Validate an API key by Bearer token and return the full verdict. SPEC §6.3
+ * (the POST /api/keys/lookup endpoint backing). Same gates and the same
+ * fire-and-forget `last_used_at` touch as `lookupApiKey`/§5.2, but returns
+ * the richer shape a sibling validator needs (isOwner, keyId, keyPrefix).
+ *
+ * Returns null on any rejection — the single null collapses all rejection
+ * reasons, identical to `lookupApiKey`.
+ */
+export async function validateApiKey(
+  sql: SqlOrTx,
+  bearerToken: string,
+): Promise<KeyValidationResult | null> {
+  const row = await lookupKeyRow(sql, bearerToken);
+  if (!row) return null;
+  const specialistId = (row.specialist_id as string) ?? null;
+  return {
+    specialistId,
+    email: (row.email as string) ?? null,
+    // owner_id null → this specialist has no owner, i.e. it is an owner.
+    // Service keys (specialist_id null) are not owners.
+    isOwner: specialistId != null && row.owner_id == null,
+    keyId: row.key_id as string,
+    keyPrefix: row.key_prefix as string,
   };
 }
 

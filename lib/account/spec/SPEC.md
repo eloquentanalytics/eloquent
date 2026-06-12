@@ -898,7 +898,83 @@ not exist.
 
 ---
 
+`POST /api/keys/lookup` — authenticated **+ internal gate (§5.4)**.
+
+The single service-to-service key-validation endpoint. It makes account
+the sole owner of API-key validation: sibling services present a bearer
+token here and receive the validation verdict, instead of running their
+own cross-schema `SELECT account.api_keys` (decision 0001 hot-path
+exception, now being retired). It is a **mutate tool** — on a hit it
+fires the same fire-and-forget `last_used_at` touch §5.2 step 7 performs,
+which is a state effect — so it lives in the Mutate tools group and is
+HTTP-only for callers outside this container.
+
+Body: `{"key": <plaintext bearer token>}` (required string, else 400).
+
+Why the plaintext key and not its hash: account already receives plaintext
+keys on the mint (§6.3 issue) and own-bearer-auth (§5.1) paths, so plaintext
+over the localhost internal channel is not a new exposure; and validation
+*is* hashing — the prefix guard and SHA-256 (§4, §5.2 steps 1–2) belong to
+account, the validation owner. Accepting a precomputed hash would force every
+caller to re-implement account's prefix/hash conventions and would defeat the
+prefix-reject fast path. (Contrast `POST /api/keys/touch` below, whose caller
+has already validated and only holds the hash.)
+
+Behavior: run the §5.2 hot-path lookup against the presented `key`. This
+performs steps 1–7 of §5.2 verbatim, **including step 7's best-effort
+`last_used_at` touch** — account performs the touch itself, so adopting
+this endpoint lets a sibling drop both its direct SELECT *and* its
+separate touch call. The touch is fire-and-forget: it MUST NOT add latency
+to the response and MUST NOT couple the response's success to the touch's
+success (a failed touch still returns the hit).
+
+- **Hit** (§5.2 returned a result): `200` with the validation result:
+
+  ```
+  {
+    "valid":        true,
+    "specialistId": <uuid|null>,   // null for service keys
+    "email":        <text|null>,   // null for service keys
+    "isOwner":      <bool>,        // specialistId set AND owner_id null
+    "keyId":        <uuid>,
+    "keyPrefix":    <text>
+  }
+  ```
+
+  These are exactly the fields a sibling validator derives from its direct
+  SELECT today (the surfaces `createKeyValidator` `AuthResult`: `specialistId`,
+  `email`, `isOwner`; plus the key's `id`/`prefix` for logging/attribution).
+  `isMaster` and `method` are **not** returned: the master-key bypass is a
+  pure caller-side string-equality short-circuit that never reaches account
+  (§3.2 of eloquentsurfaces/auth), and `method` is the caller's framing of
+  how it authenticated, not a property of the looked-up key.
+
+- **Miss** (§5.2 returned null — unknown prefix, no row, revoked, expired,
+  or disabled specialist/owner): `404 {"valid": false}`. The single 404
+  collapses every rejection reason exactly as §5.2's single null does — the
+  endpoint never discloses *why* a token failed. This 404 is the *looked-up
+  key* being invalid; it is distinguishable from the **calling service's own**
+  auth failing, which surfaces as `401` (bearer middleware) or `403`
+  (internal gate §5.4) *before* the route body runs.
+
+No audit event — a lookup is observation plus the operational
+`last_used_at` telemetry, not an authority change.
+
+The internal gate (IP allowlist + HMAC, §5.4) is required because this
+endpoint confirms key validity and maps keys to specialists — it is the
+same sensitivity class as `POST /api/keys/touch`, and is gated identically.
+
+---
+
 `POST /api/keys/touch` — authenticated **+ internal gate (§5.4)**.
+
+> **Status: deprecated-pending-migration.** This route is the
+> touch-only half of what `POST /api/keys/lookup` now does in one call.
+> Once sibling services adopt `lookup` (their validation hit performs the
+> touch for them), `touch` has no remaining caller and collapses into
+> `lookup`. It is **retained, not removed** — repointing the siblings is a
+> separate follow-up; the standalone touch path keeps working until that
+> lands.
 
 Body: `{"key_hash": <sha256 hex>}` (required, else 400).
 
@@ -1512,9 +1588,15 @@ its own caps.
 
 ## 8. Backend tool handlers (in-process API)
 
-For sibling services that import this lib rather than calling it over HTTP,
-the library exposes a flat dispatch table keyed by tool name. Each handler
+The library exposes a flat dispatch table keyed by tool name. Each handler
 takes a single object of arguments and returns a value (typed per tool).
+The split below mirrors §6: **read tools** (§8.1) observe state and are
+importable by sibling services — they call them in-process against the
+shared Postgres, where SELECT-only cross-schema grants enforce the
+read-only contract. **Mutate tools** (§8.2) effect state and are
+HTTP-only for anything outside this service's container; sibling services
+must reach them over the HTTP boundary (auth, audit), never by import,
+even when the lib is on their import path.
 
 ### 8.1 Read tools
 
