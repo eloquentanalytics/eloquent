@@ -516,41 +516,62 @@ export function createPostgresListStore(sql: postgres.Sql): ListStore {
     // ─── Items ──────────────────────────────────────────────────────────
 
     async listItems(input: ListItemsInput) {
-      // Two filters compose: status (or "all") and since. Branch on
-      // combinations so each query is a single static SQL string with
-      // bound params, no dynamic clause stitching.
+      // SPEC §3.2.1: reduce to newest row per canonical_id first, then
+      // filter by status on the reduced set. A bare WHERE slug=$ AND
+      // status=$ query is incorrect — it exposes stale rows from prior
+      // status transitions for the same canonical_id.
+      //
+      // Pattern mirrors listConfirmedForDedup / listConfirmedForRemovalSweep.
+      // Branch on status=all vs status filter, and since vs no-since, to
+      // keep each variant a single static SQL string with bound params.
       const status = input.status ?? "confirmed";
       const since = input.since ?? null;
 
       let rows: ItemRow[];
       if (status === "all" && since === null) {
         rows = await sql<ItemRow[]>`
-          SELECT * FROM items
-           WHERE slug = ${input.slug}
+          SELECT * FROM (
+            SELECT DISTINCT ON (canonical_id) *
+              FROM items
+             WHERE slug = ${input.slug}
+             ORDER BY canonical_id, created_at DESC, id DESC
+          ) latest
            ORDER BY created_at DESC
            LIMIT ${input.limit} OFFSET ${input.offset}
         `;
       } else if (status === "all") {
         rows = await sql<ItemRow[]>`
-          SELECT * FROM items
-           WHERE slug = ${input.slug}
-             AND created_at > ${since!}
+          SELECT * FROM (
+            SELECT DISTINCT ON (canonical_id) *
+              FROM items
+             WHERE slug = ${input.slug}
+             ORDER BY canonical_id, created_at DESC, id DESC
+          ) latest
+           WHERE created_at > ${since!}
            ORDER BY created_at DESC
            LIMIT ${input.limit} OFFSET ${input.offset}
         `;
       } else if (since === null) {
         rows = await sql<ItemRow[]>`
-          SELECT * FROM items
-           WHERE slug = ${input.slug}
-             AND status = ${status}
+          SELECT * FROM (
+            SELECT DISTINCT ON (canonical_id) *
+              FROM items
+             WHERE slug = ${input.slug}
+             ORDER BY canonical_id, created_at DESC, id DESC
+          ) latest
+           WHERE status = ${status}
            ORDER BY created_at DESC
            LIMIT ${input.limit} OFFSET ${input.offset}
         `;
       } else {
         rows = await sql<ItemRow[]>`
-          SELECT * FROM items
-           WHERE slug = ${input.slug}
-             AND status = ${status}
+          SELECT * FROM (
+            SELECT DISTINCT ON (canonical_id) *
+              FROM items
+             WHERE slug = ${input.slug}
+             ORDER BY canonical_id, created_at DESC, id DESC
+          ) latest
+           WHERE status = ${status}
              AND created_at > ${since}
            ORDER BY created_at DESC
            LIMIT ${input.limit} OFFSET ${input.offset}
