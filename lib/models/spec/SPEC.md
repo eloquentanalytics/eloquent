@@ -900,6 +900,15 @@ Responses are JSON. Errors are `{"error": "<message>"}`.
 | `422` | Semantically rejected (e.g. invalid preset, unknown provider for discovery).  |
 | `502` | Upstream failure (account write failed §7.2/§7.5, or provider API unreachable during discovery). |
 
+### Read tools
+
+The routes in this group observe state and have no side effects. Their
+backing functions are read tools: sibling services may import them and
+call them in-process against the shared Postgres — cross-schema grants
+are SELECT-only, so the database itself enforces read-only access.
+Route numbering is preserved from the pre-reorganization layout so
+existing cross-references remain valid.
+
 ### 9.1 `GET /health`
 
 Unauthenticated. Returns `{ status, service, db, timestamp }`.
@@ -981,13 +990,20 @@ Response:
 
 Auth: owner. Returns workers owned by the caller.
 
-### 9.8 `POST /api/workers` — create worker
-
-Auth: owner. See §7.2.
-
 ### 9.9 `GET /api/workers/:id` — worker detail
 
 Auth: owner of the worker.
+
+### Mutate tools
+
+The routes in this group effect state. They are only legitimately
+reachable through this service's HTTP boundary (auth, audit): anything
+outside the container — including sibling services — must call them
+over HTTP, never by import.
+
+### 9.8 `POST /api/workers` — create worker
+
+Auth: owner. See §7.2.
 
 ### 9.10 `PATCH /api/workers/:id` — update worker
 
@@ -1013,6 +1029,7 @@ Auth: master key. See §8.3.
 
 Auth: master key. See §8.4.
 
+
 ---
 
 ## 10. Backend tool catalog
@@ -1022,11 +1039,27 @@ Auth: master key. See §8.4.
 > integration is deepened.
 
 One tool per API route, same auth and semantics. Tools are auto-registered
-with `lib/surfaces` via the backend's handler map:
+with `lib/surfaces` via the backend's handler map, grouped by access
+pattern:
+
+### 10.1 Read tools
+
+Read tools observe state and have no side effects; sibling services may
+import the backing functions and call them in-process against the shared
+Postgres (cross-schema grants are SELECT-only, so the database enforces
+read-only access).
 
 `list_models`, `get_model`, `list_presets`, `resolve_preset`,
-`list_workers`, `get_worker`, `create_worker`, `update_worker`,
-`delete_worker`, `get_model_workers`.
+`list_workers`, `get_worker`, `get_model_workers`.
+
+### 10.2 Mutate tools
+
+Mutate tools effect state and are only legitimately reachable through
+this service's HTTP boundary (auth, audit); anything outside the
+container — including sibling services — must call them over HTTP, never
+by import.
+
+`create_worker`, `update_worker`, `delete_worker`.
 
 ---
 
