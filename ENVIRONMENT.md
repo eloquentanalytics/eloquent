@@ -190,10 +190,17 @@ skipped (never failed requests).
 Present but consumed by **no current compose service** — pre-monorepo
 leftovers (SMSBot / litellm-proxy era), candidates for pruning on the next
 `.env` hygiene pass: `AXIOM_*` (log shipping retired 2026-06 — logging is
-journald-only), `BRAVE_API_KEY`, `OPENROUTER_API_TOKEN`,
-`LITELLM_MASTER_KEY`, `PROXY_API_KEY`, `R2_*`. Take the timestamped `.env`
-backup before pruning, and remember a stale reference only *warns* at
-compose-interpolation time (see below).
+journald-only), `OPENROUTER_API_TOKEN`, `LITELLM_MASTER_KEY`,
+`PROXY_API_KEY`, `R2_*`. Take the timestamped `.env` backup before pruning,
+and remember a stale reference only *warns* at compose-interpolation time
+(see below).
+
+**`BRAVE_API_KEY` is NOT in that list** — keep it. It belongs to complete's
+synthetic web-search pipeline (spec §5.4/§5.5, `lib/complete/dev/SEARCH.md`),
+whose `src/search/` implementation existed at the monorepo's establishment
+but was dropped in the job-board restructure (`24c7bc4`) while the spec
+still documents it as landed. Restore-or-retire is tracked in Taskwarrior;
+until that's resolved the key stays provisioned.
 
 ### Suffixed env-var naming pattern
 
