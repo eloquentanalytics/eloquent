@@ -101,6 +101,15 @@ through the manual write routes.
 
 ## 2. Interface
 
+### Read tools
+
+The endpoints in this group observe state and have no side effects.
+Their backing functions are read tools: sibling services may import
+them and call them in-process against the shared Postgres —
+cross-schema grants are SELECT-only, so the database itself enforces
+read-only access. Subsection numbering is preserved from the
+pre-reorganization layout so existing cross-references remain valid.
+
 ### 2.1 Read: `GET /api/list/:slug`
 
 The primary interface. Returns the confirmed members of the list.
@@ -145,6 +154,59 @@ The primary interface. Returns the confirmed members of the list.
 ```
 
 If the list does not exist, the response is `404` with `{"error": "list not found"}`.
+
+### 2.6 List runs: `GET /api/list/:slug/runs`
+
+The history of refresh runs. Each row records what discovery surfaced,
+how dedup collapsed it, what the judges voted, and what it cost.
+
+**Query parameters:** `limit` (default 20, max 100), `offset`.
+
+**Response:**
+
+```json
+{
+  "slug": "ai-coding-startups",
+  "runs": [
+    {
+      "id": "...",
+      "trigger": "manual",
+      "started_at": "2026-06-09T14:00:00Z",
+      "completed_at": "2026-06-09T14:02:14Z",
+      "discovered": 18,
+      "deduped": 11,
+      "judged_accepted": 4,
+      "judged_pending": 2,
+      "judged_rejected": 5,
+      "removed": 1,
+      "cost_usd": 0.42
+    }
+  ]
+}
+```
+
+### 2.7 Single run detail: `GET /api/list/:slug/runs/:run_id`
+
+Returns the run summary plus every candidate it touched, with the per-model
+vote breakdown.
+
+### 2.8 Prompt history: `GET /api/list/:slug/prompts`
+
+Returns the prompt revision history (§3.5), newest first, grouped by
+prompt kind (`definition`, `discovery`, `dedup`, `removal`).
+
+### 2.10 List lists: `GET /api/list`
+
+List all lists. Primarily for admin/dashboard use.
+
+**Query parameters:** `limit`, `offset`.
+
+### Mutate tools
+
+The endpoints in this group effect state. They are only legitimately
+reachable through this service's HTTP boundary (auth, audit): anything
+outside the container — including sibling services — must call them
+over HTTP, never by import.
 
 ### 2.2 Create: `POST /api/list`
 
@@ -264,56 +326,11 @@ On `remove`: status becomes `removed`, a `feedback_events` row records
 the removal, and the item is appended to the negative store with a note
 that it was previously confirmed.
 
-### 2.6 List runs: `GET /api/list/:slug/runs`
-
-The history of refresh runs. Each row records what discovery surfaced,
-how dedup collapsed it, what the judges voted, and what it cost.
-
-**Query parameters:** `limit` (default 20, max 100), `offset`.
-
-**Response:**
-
-```json
-{
-  "slug": "ai-coding-startups",
-  "runs": [
-    {
-      "id": "...",
-      "trigger": "manual",
-      "started_at": "2026-06-09T14:00:00Z",
-      "completed_at": "2026-06-09T14:02:14Z",
-      "discovered": 18,
-      "deduped": 11,
-      "judged_accepted": 4,
-      "judged_pending": 2,
-      "judged_rejected": 5,
-      "removed": 1,
-      "cost_usd": 0.42
-    }
-  ]
-}
-```
-
-### 2.7 Single run detail: `GET /api/list/:slug/runs/:run_id`
-
-Returns the run summary plus every candidate it touched, with the per-model
-vote breakdown.
-
-### 2.8 Prompt history: `GET /api/list/:slug/prompts`
-
-Returns the prompt revision history (§3.5), newest first, grouped by
-prompt kind (`definition`, `discovery`, `dedup`, `removal`).
-
 ### 2.9 Delete: `DELETE /api/list/:slug`
 
 Removes a list and all its items, candidates, runs, prompt revisions,
 and feedback. Hard delete.
 
-### 2.10 List lists: `GET /api/list`
-
-List all lists. Primarily for admin/dashboard use.
-
-**Query parameters:** `limit`, `offset`.
 
 ---
 
@@ -909,22 +926,39 @@ reads `getAuth(c)?.isMaster` (not the legacy `c.get("isMaster")`).
 
 ## 9. Full HTTP surface
 
+### 9.1 Read tools
+
+Read tools observe state and have no side effects; sibling services
+may import the backing functions and call them in-process against the
+shared Postgres (cross-schema grants are SELECT-only, so the database
+enforces read-only access).
+
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/health` | none | Health check. |
 | `GET` | `/api/list` | read | List all lists. |
-| `POST` | `/api/list` | write | Create a list with its four policy prompts. |
 | `GET` | `/api/list/:slug` | read | Read list members. Optional `status`, `limit`, `offset`, `since`. |
-| `PATCH` | `/api/list/:slug/prompts` | write | Update one or more of the four prompts; append to revisions. |
-| `POST` | `/api/list/:slug/refresh` | write | Trigger a discovery → dedup → judge run. |
 | `GET` | `/api/list/:slug/runs` | read | Run history. |
 | `GET` | `/api/list/:slug/runs/:run_id` | read | Single run detail with per-candidate vote breakdown. |
 | `GET` | `/api/list/:slug/prompts` | read | Prompt revision history, grouped by kind. |
+| `GET` | `/api/admin/stats` | admin | Aggregate stats (lists, items, votes, cost). |
+
+### 9.2 Mutate tools
+
+Mutate tools effect state and are only legitimately reachable through
+this service's HTTP boundary (auth, audit); anything outside the
+container — including sibling services — must call them over HTTP,
+never by import.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/api/list` | write | Create a list with its four policy prompts. |
+| `PATCH` | `/api/list/:slug/prompts` | write | Update one or more of the four prompts; append to revisions. |
+| `POST` | `/api/list/:slug/refresh` | write | Trigger a discovery → dedup → judge run. |
 | `POST` | `/api/list/:slug/items/:id/decision` | write | User accepts, rejects, or removes an item. |
 | `DELETE` | `/api/list/:slug` | write | Delete the list and all its rows. |
 | `DELETE` | `/api/list/:slug/feedback` | admin | Drop feedback events before a timestamp. |
 | `POST` | `/api/admin/import` | admin | Bulk import lists with seed items. |
-| `GET` | `/api/admin/stats` | admin | Aggregate stats (lists, items, votes, cost). |
 
 ---
 
