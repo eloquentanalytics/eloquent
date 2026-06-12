@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { isPrivateIp, createFetchBridge } from "../src/lib/fetch-bridge.js";
 
 // ---------------------------------------------------------------------------
 // Types for the sandbox executor under test
@@ -171,91 +172,11 @@ class TestSandboxExecutor {
 }
 
 // ---------------------------------------------------------------------------
-// SSRF protection logic — extracted for testability (§5.2)
+// SSRF protection logic is imported from the real module under test
+// (../src/lib/fetch-bridge.ts). The previously-duplicated copies of
+// isPrivateIp / createFetchBridge have been deleted so these tests exercise
+// the production code, not a stand-in (§5.2, §5.2.1).
 // ---------------------------------------------------------------------------
-
-/**
- * Check if a URL targets a private/internal IP address.
- * In production, these are blocked to prevent SSRF attacks.
- */
-function isPrivateIp(hostname: string): boolean {
-  // Loopback
-  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") {
-    return true;
-  }
-  // RFC 1918
-  if (/^10\./.test(hostname)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(hostname)) return true;
-  if (/^192\.168\./.test(hostname)) return true;
-  // Link-local
-  if (/^169\.254\./.test(hostname)) return true;
-  // IPv6 link-local
-  if (/^fe80:/i.test(hostname)) return true;
-  // Private IPv6
-  if (/^fd[0-9a-f]{2}:/i.test(hostname)) return true;
-  // 0.0.0.0
-  if (hostname === "0.0.0.0") return true;
-  return false;
-}
-
-/**
- * Create a fetch bridge with SSRF protection and User-Agent injection (§5.2).
- */
-function createFetchBridge(params: {
-  definitionId: string;
-  timeoutMs: number;
-  nodeEnv: string;
-  hostFetch: (url: string, init?: RequestInit) => Promise<Response>;
-}): (url: string, init?: RequestInit) => Promise<unknown> {
-  return async (url: string, init?: RequestInit) => {
-    const parsed = new URL(url);
-
-    // SSRF protection (§5.2 step 1)
-    if (params.nodeEnv !== "development" && isPrivateIp(parsed.hostname)) {
-      throw new Error(
-        `SSRF protection: requests to private IP ${parsed.hostname} are blocked`,
-      );
-    }
-
-    // Per-request timeout (§5.2 step 2)
-    const requestTimeout = Math.min(10_000, params.timeoutMs);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), requestTimeout);
-
-    try {
-      // User-Agent injection (§5.2 step 3)
-      const headers = new Headers(init?.headers);
-      headers.set(
-        "User-Agent",
-        `EloquentAgent/${params.definitionId}`,
-      );
-      // No cookie forwarding (§5.2 step 5)
-      headers.delete("Cookie");
-
-      const response = await params.hostFetch(url, {
-        ...init,
-        headers,
-        signal: controller.signal,
-      });
-
-      // Return simplified response (§5.2 step 5)
-      const body = await response.text();
-      const responseHeaders: Record<string, string> = {};
-      response.headers.forEach((v, k) => {
-        responseHeaders[k] = v;
-      });
-
-      return {
-        status: response.status,
-        statusText: response.statusText,
-        headers: responseHeaders,
-        body,
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -726,6 +647,13 @@ describe("Fetch bridge (SPEC §5.2)", () => {
 // SSRF protection (SPEC §5.2 step 1)
 // ---------------------------------------------------------------------------
 
+// A dnsLookup stub that resolves every hostname to a single public address.
+// Lets the offline bridge tests run without touching the network while still
+// exercising the real DNS-resolution code path.
+function publicLookup(_host: string): Promise<string[]> {
+  return Promise.resolve(["93.184.216.34"]);
+}
+
 describe("SSRF protection (SPEC §5.2 step 1)", () => {
   it("blocks requests to 127.0.0.1 in production", () => {
     expect(isPrivateIp("127.0.0.1")).toBe(true);
@@ -772,6 +700,37 @@ describe("SSRF protection (SPEC §5.2 step 1)", () => {
 
   it("blocks requests to fd00: (IPv6 private)", () => {
     expect(isPrivateIp("fd00::1")).toBe(true);
+  });
+
+  // --- §5.2.1 closed bypass vectors -------------------------------------
+
+  it("blocks fc00::/7 first half — fc00:: (§5.2.1)", () => {
+    expect(isPrivateIp("fc00::1")).toBe(true);
+    expect(isPrivateIp("fcff::1")).toBe(true);
+  });
+
+  it("blocks IPv4-mapped IPv6 loopback ::ffff:127.0.0.1 (§5.2.1)", () => {
+    expect(isPrivateIp("::ffff:127.0.0.1")).toBe(true);
+  });
+
+  it("blocks IPv4-mapped IPv6 RFC1918 ::ffff:10.0.0.1 (§5.2.1)", () => {
+    expect(isPrivateIp("::ffff:10.0.0.1")).toBe(true);
+  });
+
+  it("blocks decimal-encoded loopback 2130706433 (=127.0.0.1) (§5.2.1)", () => {
+    expect(isPrivateIp("2130706433")).toBe(true);
+  });
+
+  it("blocks hex-encoded loopback 0x7f000001 (=127.0.0.1) (§5.2.1)", () => {
+    expect(isPrivateIp("0x7f000001")).toBe(true);
+  });
+
+  it("blocks octal-encoded loopback 017700000001 (=127.0.0.1) (§5.2.1)", () => {
+    expect(isPrivateIp("017700000001")).toBe(true);
+  });
+
+  it("allows a public IPv4-mapped IPv6 address (§5.2.1)", () => {
+    expect(isPrivateIp("::ffff:8.8.8.8")).toBe(false);
   });
 
   it("blocks requests to 0.0.0.0", () => {
@@ -831,6 +790,7 @@ describe("SSRF protection (SPEC §5.2 step 1)", () => {
       timeoutMs: 10000,
       nodeEnv: "production",
       hostFetch,
+      dnsLookup: publicLookup,
     });
 
     await bridge("https://api.example.com/data");
@@ -852,6 +812,7 @@ describe("SSRF protection (SPEC §5.2 step 1)", () => {
       timeoutMs: 10000,
       nodeEnv: "production",
       hostFetch,
+      dnsLookup: publicLookup,
     });
 
     await bridge("https://api.example.com/data", {
@@ -879,6 +840,7 @@ describe("SSRF protection (SPEC §5.2 step 1)", () => {
       timeoutMs: 10000,
       nodeEnv: "production",
       hostFetch,
+      dnsLookup: publicLookup,
     });
 
     const result = (await bridge("https://api.example.com/data")) as {
@@ -892,6 +854,172 @@ describe("SSRF protection (SPEC §5.2 step 1)", () => {
     expect(result.statusText).toBe("OK");
     expect(result.headers["content-type"]).toBe("application/json");
     expect(result.body).toBe('{"data": true}');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SSRF protection — DNS rebinding & redirect re-validation (SPEC §5.2.1)
+// ---------------------------------------------------------------------------
+
+describe("SSRF protection — DNS resolution & redirects (SPEC §5.2.1)", () => {
+  it("blocks a public hostname that resolves to a private IP (DNS rebinding)", async () => {
+    const hostFetch = vi.fn();
+    const bridge = createFetchBridge({
+      definitionId: "def-1",
+      timeoutMs: 10000,
+      nodeEnv: "production",
+      hostFetch,
+      // Public-looking host, private answer — classic DNS rebinding.
+      dnsLookup: async () => ["10.0.0.5"],
+    });
+
+    await expect(bridge("https://rebind.example.com/")).rejects.toThrow(
+      /SSRF protection/,
+    );
+    expect(hostFetch).not.toHaveBeenCalled();
+  });
+
+  it("blocks when any one of several resolved addresses is private", async () => {
+    const hostFetch = vi.fn();
+    const bridge = createFetchBridge({
+      definitionId: "def-1",
+      timeoutMs: 10000,
+      nodeEnv: "production",
+      hostFetch,
+      dnsLookup: async () => ["93.184.216.34", "127.0.0.1"],
+    });
+
+    await expect(bridge("https://mixed.example.com/")).rejects.toThrow(
+      /SSRF protection/,
+    );
+    expect(hostFetch).not.toHaveBeenCalled();
+  });
+
+  it("allows a public hostname that resolves only to public IPs", async () => {
+    const hostFetch = vi.fn().mockResolvedValue(
+      new Response("ok", { status: 200, statusText: "OK" }),
+    );
+    const bridge = createFetchBridge({
+      definitionId: "def-1",
+      timeoutMs: 10000,
+      nodeEnv: "production",
+      hostFetch,
+      dnsLookup: async () => ["93.184.216.34"],
+    });
+
+    const result = (await bridge("https://api.example.com/")) as {
+      status: number;
+    };
+    expect(hostFetch).toHaveBeenCalled();
+    expect(result.status).toBe(200);
+  });
+
+  it("blocks a redirect from a public host to a private host (§5.2.1)", async () => {
+    const hostFetch = vi
+      .fn()
+      // First hop: public → 302 redirect to a private host.
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { Location: "http://169.254.169.254/latest/meta-data/" },
+        }),
+      );
+    const bridge = createFetchBridge({
+      definitionId: "def-1",
+      timeoutMs: 10000,
+      nodeEnv: "production",
+      hostFetch,
+      // public.example.com resolves public; the redirect target is a literal
+      // private IP, so it must be rejected before the second fetch.
+      dnsLookup: async (host: string) =>
+        host === "169.254.169.254" ? ["169.254.169.254"] : ["93.184.216.34"],
+    });
+
+    await expect(bridge("https://public.example.com/")).rejects.toThrow(
+      /SSRF protection/,
+    );
+    // Only the first hop was fetched; the private redirect target was not.
+    expect(hostFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows a redirect from a public host to another public host (§5.2.1)", async () => {
+    const hostFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 301,
+          headers: { Location: "https://final.example.com/data" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response('{"ok":true}', { status: 200, statusText: "OK" }),
+      );
+    const bridge = createFetchBridge({
+      definitionId: "def-1",
+      timeoutMs: 10000,
+      nodeEnv: "production",
+      hostFetch,
+      dnsLookup: publicLookup,
+    });
+
+    const result = (await bridge("https://start.example.com/")) as {
+      status: number;
+      body: string;
+    };
+
+    expect(hostFetch).toHaveBeenCalledTimes(2);
+    expect(result.status).toBe(200);
+    expect(result.body).toBe('{"ok":true}');
+  });
+
+  it("rejects when redirects exceed the 5-hop limit (§5.2.1)", async () => {
+    // Every hop redirects to another public host — an infinite public loop.
+    const hostFetch = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(null, {
+          status: 302,
+          headers: { Location: "https://loop.example.com/next" },
+        }),
+      ),
+    );
+    const bridge = createFetchBridge({
+      definitionId: "def-1",
+      timeoutMs: 10000,
+      nodeEnv: "production",
+      hostFetch,
+      dnsLookup: publicLookup,
+    });
+
+    await expect(bridge("https://loop.example.com/")).rejects.toThrow(
+      /redirect/i,
+    );
+    // 1 initial + 5 followed hops = 6 fetches before bailing.
+    expect(hostFetch).toHaveBeenCalledTimes(6);
+  });
+
+  it("allows private redirect targets in development mode (§5.2.1)", async () => {
+    const hostFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { Location: "http://127.0.0.1:3000/internal" },
+        }),
+      )
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+    const bridge = createFetchBridge({
+      definitionId: "def-1",
+      timeoutMs: 10000,
+      nodeEnv: "development",
+      hostFetch,
+      dnsLookup: publicLookup,
+    });
+
+    const result = (await bridge("http://localhost:3000/")) as {
+      status: number;
+    };
+    expect(hostFetch).toHaveBeenCalledTimes(2);
+    expect(result.status).toBe(200);
   });
 });
 

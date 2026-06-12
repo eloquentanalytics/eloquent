@@ -452,7 +452,9 @@ The `fetch` injected into the sandbox is not the host's `fetch`. It is a
 controlled bridge that:
 
 1. **SSRF protection.** Rejects requests to private/internal IP ranges
-   (RFC 1918, link-local, loopback) unless `NODE_ENV=development`.
+   (RFC 1918, link-local, loopback) unless `NODE_ENV=development`. The
+   check is applied to **every IP a hostname resolves to**, not just the
+   literal hostname string, and is re-applied to **every redirect hop**.
 2. Enforces a per-request timeout of `min(10_000, remaining_execution_time)` ms.
 3. Adds a `User-Agent: EloquentAgent/<definition-id>` header (not
    overridable by the script).
@@ -462,6 +464,34 @@ controlled bridge that:
 
 The fetch bridge does **not** forward cookies, inject platform credentials,
 or follow redirects beyond 20.
+
+#### 5.2.1 SSRF protection — closed bypass vectors
+
+A literal-hostname regex is insufficient: an attacker controls the URL
+string, the DNS records the hostname resolves to, and any redirect the
+target server issues. The bridge therefore closes all of the following,
+unless `NODE_ENV=development`:
+
+- **Canonical IP normalization.** Before range-matching, an IP literal is
+  normalized to canonical form. This catches non-dotted-decimal IPv4
+  encodings — decimal (`2130706433` = `127.0.0.1`), hex (`0x7f000001`),
+  and octal (`017700000001`) — and IPv4-mapped IPv6 addresses
+  (`::ffff:127.0.0.1`, `::ffff:10.0.0.1`), each of which is unwrapped to
+  its embedded IPv4 form and re-checked.
+- **Full unique-local IPv6 coverage.** The unique-local block is
+  `fc00::/7`, i.e. the first byte is `fc` **or** `fd`. Both halves are
+  rejected (the prior regex matched only `fd00::`–`fdff::`).
+- **DNS rebinding.** Before connecting, the hostname is resolved
+  (`dns.lookup`, all addresses). If **any** resolved address falls in a
+  private/internal range, the request is rejected. A public hostname that
+  resolves to a private address is blocked. This defeats DNS-rebinding
+  attacks where the literal host looks public.
+- **Redirect chains.** The underlying `fetch` is invoked with
+  `redirect: "manual"`. On a 3xx response the `Location` header is parsed
+  as the next URL, and the full SSRF check (including DNS resolution) is
+  run against that target before the bridge follows it. This repeats for
+  each hop, up to **5** redirects; a hop that resolves to a private
+  address is rejected, and exceeding the hop limit is an error.
 
 ### 5.3 Script contract
 
