@@ -615,7 +615,7 @@ describe("POST /v1/jobs response headers (D8 — §5.2.1, §5.3)", () => {
   });
 
   it("stamps x-eq-cache=hit when the submit is an idempotency replay", async () => {
-    const { createHash } = await import("node:crypto");
+    const { hashRequest } = await import("../../../src/jobs.js");
     const requestBody = {
       model: "m",
       specialist_id: SPECIALIST_ID,
@@ -624,9 +624,10 @@ describe("POST /v1/jobs response headers (D8 — §5.2.1, §5.3)", () => {
     const existing = rowAt({
       idempotency_key: "ik-replay-1",
       status: "delivered",
-      request_hash: createHash("sha256")
-        .update(JSON.stringify(requestBody, Object.keys(requestBody).sort()))
-        .digest("hex"),
+      // The real hashRequest is the single source of truth (D4 deep
+      // canonicalization); the hash algorithm itself is pinned by
+      // request-hash.test.ts — this test's subject is the cache header.
+      request_hash: hashRequest(requestBody as never),
     });
     const pool = new CapturingPool(({ text }) =>
       /SELECT \* FROM jobs/i.test(text)
