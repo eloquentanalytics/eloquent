@@ -777,12 +777,27 @@ middleware; the backend carries the tools.
 
 The reference `Backend` is complete with exactly two tools, `mirror` and `llm`.
 They are `ToolHandler`s in the `Backend.handlers` map — backend code, not
-surfaces:
+surfaces — grouped here by access pattern:
+
+#### Read tools
+
+Read tools observe and have no side effects; a host (or sibling service)
+may import and invoke them in-process. (When a read tool touches the
+shared Postgres, cross-schema grants are SELECT-only, so the database
+enforces read-only access.)
 
 - **`mirror`** — echoes back exactly what the caller sent (method, path,
   headers, parsed body, and the `tool_call` it received). No business logic at
   all. It lets you see precisely how a surface normalized an inbound request into
   a `tool_call` with nothing in the way — a deployable request inspector.
+
+#### Mutate tools
+
+Mutate tools effect state (or spend, in the case of an upstream LLM
+call) and are only legitimately reachable through the hosting service's
+HTTP boundary (auth, audit); callers outside the container must use
+HTTP, never an import.
+
 - **`llm`** — takes the normalized `tool_call` arguments and sends them to an
   LLM, returning whatever the model hallucinates. This shows a route does not
   need a hand-written implementation to be live — its tool can bottom out in a
