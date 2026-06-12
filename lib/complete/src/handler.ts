@@ -6,6 +6,7 @@ import {
   postJob,
   waitForTerminal,
   IdempotencyConflictError,
+  JOB_MAX_DEADLINE_MS,
   type JobRow,
 } from "./jobs.js";
 
@@ -23,28 +24,37 @@ export interface HandlerDeps {
 
 export class JobExpiredError extends Error {
   readonly job: JobRow;
-  constructor(job: JobRow) {
+  /** §5.2.1/§5.3 `x-eq-cache` discriminator: true when the post was an idempotency replay. */
+  readonly replayed: boolean;
+  constructor(job: JobRow, replayed = false) {
     super("Job expired without delivery");
     this.name = "JobExpiredError";
     this.job = job;
+    this.replayed = replayed;
   }
 }
 
 export class JobCancelledError extends Error {
   readonly job: JobRow;
-  constructor(job: JobRow) {
+  /** §5.2.1/§5.3 `x-eq-cache` discriminator: true when the post was an idempotency replay. */
+  readonly replayed: boolean;
+  constructor(job: JobRow, replayed = false) {
     super("Job cancelled by requestor");
     this.name = "JobCancelledError";
     this.job = job;
+    this.replayed = replayed;
   }
 }
 
 export class JobFailedError extends Error {
   readonly job: JobRow;
-  constructor(job: JobRow) {
+  /** §5.2.1/§5.3 `x-eq-cache` discriminator: true when the post was an idempotency replay. */
+  readonly replayed: boolean;
+  constructor(job: JobRow, replayed = false) {
     super("Job failed during worker execution");
     this.name = "JobFailedError";
     this.job = job;
+    this.replayed = replayed;
   }
 }
 
@@ -58,10 +68,13 @@ export class JobFailedError extends Error {
  */
 export class JobPendingError extends Error {
   readonly job: JobRow;
-  constructor(job: JobRow) {
+  /** §5.2.1/§5.3 `x-eq-cache` discriminator: true when the post was an idempotency replay. */
+  readonly replayed: boolean;
+  constructor(job: JobRow, replayed = false) {
     super("No worker delivered within the sync facade wait budget");
     this.name = "JobPendingError";
     this.job = job;
+    this.replayed = replayed;
   }
 }
 
@@ -70,6 +83,26 @@ export interface HandleArgs {
   callerSpecialistId: string;
   specialistId: string;
   idempotencyKey: string | null;
+  /**
+   * §5.3 `deadline_ms` body override. When present, the effective
+   * deadline is `min(deadlineMs, JOB_MAX_DEADLINE_MS)`; otherwise the
+   * fallback is `deps.jobDeadlineMs`. The clamp lives here (and in the
+   * §5.3 route) so the source-of-truth for the ceiling is in one place.
+   */
+  deadlineMs?: number;
+}
+
+/**
+ * Successful sync-facade outcome — the worker delivered within the
+ * wait budget. The wrapping shape (vs. a bare body) lets the
+ * server.ts route stamp `x-eq-job-id` / `x-eq-cache` from the same
+ * post-job context the handler already has, without a second DB
+ * lookup.
+ */
+export interface ChatCompletionDelivered {
+  response: ChatCompletionResponse;
+  job: JobRow;
+  replayed: boolean;
 }
 
 /**
@@ -83,7 +116,7 @@ export async function handleChatCompletion(
   args: HandleArgs,
   deps: HandlerDeps,
   ctx?: RequestContext,
-): Promise<ChatCompletionResponse> {
+): Promise<ChatCompletionDelivered> {
   const log = ctx?.logger ?? deps.logger;
   const start = Date.now();
 
@@ -94,12 +127,19 @@ export async function handleChatCompletion(
     hasIdempotencyKey: !!args.idempotencyKey,
   });
 
-  const job = await postJob(deps.pool, {
+  // §5.3 effective deadline: body override clamped to the ceiling.
+  const effectiveDeadlineMs = Math.min(
+    args.deadlineMs ?? deps.jobDeadlineMs,
+    JOB_MAX_DEADLINE_MS,
+  );
+
+  const { row: job, replayed } = await postJob(deps.pool, {
     callerSpecialistId: args.callerSpecialistId,
     specialistId: args.specialistId,
     idempotencyKey: args.idempotencyKey,
     request: args.request,
-    deadlineMs: deps.jobDeadlineMs,
+    deadlineMs: effectiveDeadlineMs,
+    correlationId: ctx?.correlationId ?? null,
   });
 
   log?.info({ event: "complete.wait", jobId: job.id, status: job.status });
@@ -109,7 +149,7 @@ export async function handleChatCompletion(
     pollIntervalMs: deps.pollIntervalMs,
   });
 
-  if (!final) throw new JobPendingError(job);
+  if (!final) throw new JobPendingError(job, replayed);
 
   if (final.status === "delivered" && final.result_json) {
     log?.info({
@@ -117,16 +157,16 @@ export async function handleChatCompletion(
       jobId: final.id,
       latencyMs: Date.now() - start,
     });
-    return final.result_json;
+    return { response: final.result_json, job: final, replayed };
   }
 
-  if (final.status === "expired") throw new JobExpiredError(final);
-  if (final.status === "failed") throw new JobFailedError(final);
-  if (final.status === "cancelled") throw new JobCancelledError(final);
+  if (final.status === "expired") throw new JobExpiredError(final, replayed);
+  if (final.status === "failed") throw new JobFailedError(final, replayed);
+  if (final.status === "cancelled") throw new JobCancelledError(final, replayed);
 
   // Non-terminal past wait budget: pending or in_progress. §5.2.2 says
   // emit 202 + pending envelope, not 504.
-  throw new JobPendingError(final);
+  throw new JobPendingError(final, replayed);
 }
 
 export { IdempotencyConflictError };

@@ -552,10 +552,21 @@ pending envelope; never long-polls. Callers explicitly poll
 `GET /v1/jobs/{id}` for status and `GET /v1/jobs/{id}/result` for the
 finished body.
 
+The response headers required of §5.2 (`x-eq-job-id`,
+`x-eq-correlation-id`, `x-eq-cache`) are also required here. On the
+`202` response the service additionally stamps `Retry-After` (integer
+seconds, equal to `retry_after_ms / 1000`). `x-eq-cache: hit` is
+returned when the submit was an idempotency replay of an existing row;
+`x-eq-cache: miss` is returned when the submit inserted a new row. The
+same `Retry-After` rule applies to §5.2.2's `202` response.
+
 A caller may set `deadline_ms` (an integer) in the request body to
 override `JOB_DEADLINE_MS`. The effective deadline is
 `min(now() + deadline_ms, now() + JOB_MAX_DEADLINE_MS)` where
 `JOB_MAX_DEADLINE_MS` is a service-side ceiling (currently `3_600_000`).
+The `deadline_ms` override applies to both §5.2 and §5.3 — the sync
+facade and the async submit share the same body validation and the
+same effective-deadline rule.
 
 #### 5.3.2 `specialist_id` (required)
 
@@ -651,14 +662,17 @@ often.
 
 Auth: `kind='worker'`. Body: `{ "result": <OpenAI-shaped
 chat.completion> }` for success, or `{ "error": <OpenAI-shaped error
-envelope> }` for failure. The operating specialist is taken from the
-request context.
+envelope> }` for failure. The body MUST contain exactly one of `result`
+or `error` — a body that carries both is rejected with `400`. The
+operating specialist is taken from the request context.
 
 Behavior:
 
 1. Validate the body's `result` field against the OpenAI Chat Completions
    response schema. Reject `400` on shape mismatch. (Workers that
    return a non-OpenAI shape are buggy; the service does not normalize.)
+   A body with both `result` and `error` is also rejected `400`; the
+   service does not silently prefer one branch over the other.
 2. `UPDATE jobs SET status = 'delivered', result_json = $3, updated_at
    = now() WHERE id = $1 AND specialist_id = $2 AND status IN
    ('pending','in_progress') RETURNING *` (or `status='failed'` with
