@@ -69,6 +69,15 @@ directly (manual assessment) at zero LLM cost.
 
 ## 2. Interface
 
+### Read tools
+
+The endpoints in this group observe state. Their backing functions are
+read tools: sibling services may import them and call them in-process
+against the shared Postgres — cross-schema grants are SELECT-only, so
+the database itself enforces read-only access. Subsection numbering is
+preserved from the pre-reorganization layout so existing
+cross-references remain valid.
+
 ### 2.1 Read: `GET /api/lookup/:key`
 
 The primary interface. Returns the resolved value for a key, or null.
@@ -144,42 +153,6 @@ you've checked in the last 24 hours." This is the common case. The
 caller doesn't need to provide a prompt every time — the system
 remembers how to figure it out from the prompt history.
 
-### 2.2 Write: `POST /api/lookup/:key`
-
-Write a value directly. This creates a manual assessment — no LLM
-involved.
-
-**Body:**
-
-```json
-{
-  "value": "8.86",
-  "confidence": 0.95,
-  "reasoning": "From Google Ads benchmark report Q1 2026"
-}
-```
-
-`confidence` defaults to `1.0` for manual writes (the caller knows what
-they're writing). `reasoning` is optional but useful for audit.
-
-### 2.3 Assess: `POST /api/lookup/:key/assess`
-
-Explicitly trigger an LLM assessment without reading the value.
-
-**Body:**
-
-```json
-{
-  "prompt": "What is the current average CPC for Google Ads search in USD?",
-  "model": "claude-sonnet-4"
-}
-```
-
-Both fields are optional. `prompt` follows the same resolution order as
-the read path — if omitted, the most recent prompt from history is used.
-If provided, it's saved to the prompt history. `model` defaults to the
-service's configured default. Returns the assessment that was created.
-
 ### 2.4 Prompts: `GET /api/lookup/:key/prompts`
 
 Returns the prompt history for a key — every prompt that has been
@@ -243,16 +216,60 @@ Returns the raw assessment history for a key.
 }
 ```
 
-### 2.6 Delete: `DELETE /api/lookup/:key`
-
-Removes a key and all its assessments and prompts. Hard delete.
-
 ### 2.7 List: `GET /api/lookup`
 
 List keys. Primarily for admin/debugging.
 
 **Query parameters:** `prefix` (filter keys by prefix), `stale`
 (boolean, filter to keys needing refresh), `limit`, `offset`.
+
+### Mutate tools
+
+The endpoints in this group effect state. They are only legitimately
+reachable through this service's HTTP boundary (auth, audit): anything
+outside the container — including sibling services — must call them
+over HTTP, never by import.
+
+### 2.2 Write: `POST /api/lookup/:key`
+
+Write a value directly. This creates a manual assessment — no LLM
+involved.
+
+**Body:**
+
+```json
+{
+  "value": "8.86",
+  "confidence": 0.95,
+  "reasoning": "From Google Ads benchmark report Q1 2026"
+}
+```
+
+`confidence` defaults to `1.0` for manual writes (the caller knows what
+they're writing). `reasoning` is optional but useful for audit.
+
+### 2.3 Assess: `POST /api/lookup/:key/assess`
+
+Explicitly trigger an LLM assessment without reading the value.
+
+**Body:**
+
+```json
+{
+  "prompt": "What is the current average CPC for Google Ads search in USD?",
+  "model": "claude-sonnet-4"
+}
+```
+
+Both fields are optional. `prompt` follows the same resolution order as
+the read path — if omitted, the most recent prompt from history is used.
+If provided, it's saved to the prompt history. `model` defaults to the
+service's configured default. Returns the assessment that was created.
+
+### 2.6 Delete: `DELETE /api/lookup/:key`
+
+Removes a key and all its assessments and prompts. Hard delete.
+
 
 ---
 
@@ -519,20 +536,37 @@ for a value, not directly manipulating the store.
 
 ## 8. Full HTTP surface
 
+### 8.1 Read tools
+
+Read tools observe state and have no side effects; sibling services
+may import the backing functions and call them in-process against the
+shared Postgres (cross-schema grants are SELECT-only, so the database
+enforces read-only access).
+
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/health` | none | Health check. |
 | `GET` | `/api/lookup/:key` | read | Resolve a key. Optional `confidence`, `prompt`, `sync` params. |
-| `POST` | `/api/lookup/:key` | write | Write a value directly (manual assessment). |
-| `POST` | `/api/lookup/:key/assess` | write | Trigger an LLM assessment. |
 | `GET` | `/api/lookup/:key/prompts` | read | Prompt history for a key. |
 | `GET` | `/api/lookup/:key/history` | read | Assessment history. |
+| `GET` | `/api/lookup` | read | List keys with prefix filter. |
+| `GET` | `/api/admin/stats` | admin | Aggregate stats (keys, assessments, cost). |
+
+### 8.2 Mutate tools
+
+Mutate tools effect state and are only legitimately reachable through
+this service's HTTP boundary (auth, audit); anything outside the
+container — including sibling services — must call them over HTTP,
+never by import.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/api/lookup/:key` | write | Write a value directly (manual assessment). |
+| `POST` | `/api/lookup/:key/assess` | write | Trigger an LLM assessment. |
 | `PATCH` | `/api/lookup/:key` | write | Update key metadata (halflife, refresh interval). |
 | `PATCH` | `/api/lookup/:key/assessments/:id` | write | Flag/unflag outlier. |
 | `DELETE` | `/api/lookup/:key` | write | Delete key, all assessments, and all prompts. |
-| `GET` | `/api/lookup` | read | List keys with prefix filter. |
 | `POST` | `/api/admin/import` | admin | Bulk import keys and assessments. |
-| `GET` | `/api/admin/stats` | admin | Aggregate stats (keys, assessments, cost). |
 
 ---
 
