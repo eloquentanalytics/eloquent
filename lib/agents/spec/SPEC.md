@@ -282,12 +282,50 @@ Deliberate behavior changes from auth.md §9:
 Ownership is resolved from `getAuth(c)`: `auth.isOwner` is `true` when
 `owner_id IS NULL` (specialist) or when using the master key.
 
+`auth.isOwner` is **necessary but not sufficient** for any route that
+targets a specific agent by `:id`. The boolean only proves the caller is
+*an* owner — not the owner of *this* agent. Every per-agent route must
+additionally verify **tenancy**: the agent's `specialist_id` maps to an
+`account.specialists` row whose `owner_id` equals the caller's
+`auth.specialistId`.
+
+**Tenancy check (per-agent routes).** Resolve the agent's owner by joining
+`account.specialists s ON s.id = d.specialist_id` and reading `s.owner_id`.
+The request is authorized only when one of:
+
+1. `auth.isMaster` — the master key bypasses the tenancy check entirely
+   (cross-tenant administration is the master key's purpose).
+2. `auth.isOwner && s.owner_id === auth.specialistId` — the caller owns
+   this agent (an owner specialist has `owner_id IS NULL` itself and owns
+   agents whose `s.owner_id` is its own id).
+3. `auth.specialistId === d.specialist_id` — the caller *is* the agent's
+   own specialist (the read-only self-access path for detail / run views).
+
+Any other principal — including an authenticated owner from a **different**
+account — fails the check. Failures return **`404 Not Found`**, never
+`403`: a cross-tenant caller must not be able to distinguish "agent exists
+but you can't see it" from "agent does not exist". Leaking existence by
+status code is itself the vulnerability.
+
+Implementation note: fold the tenancy join into the definition lookup so a
+non-owning caller and a non-existent `:id` are indistinguishable — both
+yield zero rows and the same `404`. The master path skips the `owner_id`
+predicate.
+
 - **Create** (`POST /api/agents`): requires `isOwner`. Agents cannot create
-  other agents.
-- **Read** (`GET /api/agents/:id`, `GET .../runs`): requires owner or the
-  definition's own `specialist_id`.
-- **Update / delete** (`PATCH`, `DELETE`): requires `isOwner`.
-- **Trigger** (`POST .../trigger`): requires `isOwner`.
+  other agents. No `:id` — no tenancy check (the new agent is bound to the
+  caller as owner).
+- **List** (`GET /api/agents`): requires `isOwner`. Results are scoped to
+  the caller's owned agents by the `s.owner_id = auth.specialistId` join —
+  cross-tenant agents are never returned.
+- **Read** (`GET /api/agents/:id`, `GET .../runs`, `GET .../runs/:runId`):
+  requires the tenancy check above — owner of this agent, the agent's own
+  specialist, or master.
+- **Update / delete** (`PATCH`, `DELETE`): requires `isOwner` **and** the
+  tenancy check (owner of this agent, or master). The agent's own
+  specialist may not update or delete itself.
+- **Trigger** (`POST .../trigger`): requires `isOwner` **and** the tenancy
+  check (owner of this agent, or master).
 - **Admin** (`/api/admin/*`): requires master key (`auth.isMaster`).
 
 ### 4.3 Context key
@@ -613,14 +651,17 @@ Query: `enabled` (bool), `limit` (default 50, max 100), `before` (cursor).
 
 ### 7.4 `GET /api/agents/:id` — detail
 
-Auth: owner or agent's own specialist. Returns the full definition
-including `env` (values masked unless caller is owner) and a computed
-`status` (`"enabled"`, `"running"`, `"disabled"`) plus the most recent
-`last_run` summary.
+Auth: owner of this agent, the agent's own specialist, or master (§4.2
+tenancy check). A cross-tenant owner gets `404`. Returns the full
+definition including `env` (values masked unless caller is owner) and a
+computed `status` (`"enabled"`, `"running"`, `"disabled"`) plus the most
+recent `last_run` summary.
 
 ### 7.5 `PATCH /api/agents/:id` — update
 
-Auth: owner. Body: any subset of mutable fields (`name`, `description`,
+Auth: owner of this agent, or master (§4.2 tenancy check). A cross-tenant
+owner gets `404`; the agent's own specialist may not update itself. Body:
+any subset of mutable fields (`name`, `description`,
 `script`, `cron_expression`, `timezone`, `timeout_ms`, `hold_cost_mills`,
 `env`, `enabled`). Same validation as §7.2.
 
@@ -632,7 +673,8 @@ Returns `200` with the updated definition.
 
 ### 7.6 `DELETE /api/agents/:id` — soft-delete
 
-Auth: owner. If a run is in flight, returns `409`.
+Auth: owner of this agent, or master (§4.2 tenancy check). A cross-tenant
+owner gets `404`. If a run is in flight, returns `409`.
 
 1. Set `deleted_at = <now>` and `enabled_at = NULL`.
 2. Call `account.disable_specialist` over HTTP for the agent's
@@ -641,21 +683,24 @@ Auth: owner. If a run is in flight, returns `409`.
 
 ### 7.7 `POST /api/agents/:id/trigger` — manual run
 
-Auth: owner. If a run is in flight, returns `409`.
+Auth: owner of this agent, or master (§4.2 tenancy check). A cross-tenant
+owner gets `404`. If a run is in flight, returns `409`.
 
 Response: `202` with `{ run_id, status: "running" }`.
 
 ### 7.8 `GET /api/agents/:id/runs` — run history
 
-Auth: owner or agent's specialist.
+Auth: owner of this agent, the agent's own specialist, or master (§4.2
+tenancy check). A cross-tenant owner gets `404`.
 
 Query: `status` (optional), `limit` (default 25, max 100), `before`
 (cursor on `started_at`).
 
 ### 7.9 `GET /api/agents/:id/runs/:runId` — run detail
 
-Auth: owner or agent's specialist. Returns the full run including
-`console_log`, `result_json`, `error_message`, `error_stack`.
+Auth: owner of this agent, the agent's own specialist, or master (§4.2
+tenancy check). A cross-tenant owner gets `404`. Returns the full run
+including `console_log`, `result_json`, `error_message`, `error_stack`.
 
 ---
 
