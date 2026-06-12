@@ -489,12 +489,23 @@ export async function sweepStale(
     );
     type ExpiredRow = { id: string; deadline_at: Date };
     for (const row of expiredRes.rows as ExpiredRow[]) {
+      // SPEC §10.9 — payload is { deadline_at, deadline_overran_by_ms }.
+      // Overrun is clamped to 0 because the sweep predicate is
+      // `deadline_at < now()` and clock skew could otherwise yield a
+      // small negative number.
+      const deadlineOverranByMs = Math.max(
+        0,
+        Math.round(Date.now() - row.deadline_at.getTime()),
+      );
       await emitAudit(tx, {
         event_type: "job.expired",
         job_id: row.id,
         actor_specialist_id: null,
         correlation_id: ctx?.correlationId ?? null,
-        payload: { deadline_at: row.deadline_at },
+        payload: {
+          deadline_at: row.deadline_at,
+          deadline_overran_by_ms: deadlineOverranByMs,
+        },
       });
     }
 
