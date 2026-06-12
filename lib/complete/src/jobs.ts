@@ -53,8 +53,35 @@ export class IdempotencyConflictError extends Error {
   }
 }
 
+/**
+ * Recursively sort the keys of every object so JSON.stringify produces
+ * a byte-stable representation regardless of source key order at any
+ * nesting depth. Arrays preserve element order — array element order is
+ * semantically meaningful (e.g. messages[]).
+ *
+ * The previous implementation passed `Object.keys(request).sort()` as
+ * JSON.stringify's REPLACER (an allowlist of top-level keys), which only
+ * sorted the top level AND silently dropped any nested key that didn't
+ * happen to appear at the top level. The result was both
+ * false-negatives (different nested values producing the same hash —
+ * idempotency-replay drift) and false-positives (the same body hashing
+ * differently across two equivalent client encodings — spurious
+ * idempotency conflicts on retries).
+ */
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[k] = canonicalize((value as Record<string, unknown>)[k]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 export function hashRequest(request: ChatCompletionRequest): string {
-  const canonical = JSON.stringify(request, Object.keys(request).sort());
+  const canonical = JSON.stringify(canonicalize(request));
   return createHash("sha256").update(canonical).digest("hex");
 }
 
