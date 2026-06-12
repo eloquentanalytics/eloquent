@@ -33,6 +33,7 @@ import { autoWhitelistOwner, createLogger } from "eloquentsurfaces";
 import { installHonoLogging } from "eloquentsurfaces/hono";
 import type { Logger } from "eloquentsurfaces/logger";
 import type { SandboxExecutor } from "./lib/sandbox.js";
+import { MutexSet } from "./lib/scheduler.js";
 import { createHealthRoutes } from "./routes/health.js";
 import { createAgentRoutes } from "./routes/agents.js";
 import { createRunRoutes } from "./routes/runs.js";
@@ -45,6 +46,19 @@ export interface AppDeps {
   /** The shared eloquentsurfaces/auth AccountClient (SPEC §4.5). */
   accountClient: AccountClient;
   sandbox: SandboxExecutor;
+  /**
+   * The shared at-most-once mutex (SPEC §6.3 / §6.4). The same instance is
+   * passed to startScheduler so the cron loop and the manual trigger
+   * coordinate on one set of per-definition locks. When omitted, the run
+   * routes create a private mutex (test / library convenience).
+   */
+  mutex?: MutexSet;
+  /**
+   * Test seam (SPEC §6.4): invoked after a manual run's fire-and-forget
+   * background task finishes its terminal transition, settle, and mutex
+   * release. Production leaves this undefined.
+   */
+  onRunSettled?: () => void;
   accountBaseUrl: string;
   appBaseUrl: string;
   nodeEnv: string;
@@ -70,6 +84,8 @@ export function createAgentsApp(deps: AppDeps): Hono {
     db,
     accountClient,
     sandbox,
+    mutex = new MutexSet(),
+    onRunSettled,
     accountBaseUrl,
     appBaseUrl,
     eloquentApiKey = "",
@@ -194,8 +210,18 @@ export function createAgentsApp(deps: AppDeps): Hono {
   // (6) Agent routes
   app.route("/", createAgentRoutes({ db, accountClient }));
 
-  // (7) Run routes
-  app.route("/", createRunRoutes({ db, accountClient, sandbox, nodeEnv: deps.nodeEnv }));
+  // (7) Run routes — share the at-most-once mutex with the scheduler.
+  app.route(
+    "/",
+    createRunRoutes({
+      db,
+      accountClient,
+      sandbox,
+      mutex,
+      nodeEnv: deps.nodeEnv,
+      ...(onRunSettled ? { onRunSettled } : {}),
+    }),
+  );
 
   // (8) Web surfaces are mounted by the service module (service.ts)
 

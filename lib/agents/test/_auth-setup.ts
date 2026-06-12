@@ -18,6 +18,7 @@
 
 import * as jose from "jose";
 import { hashKey } from "eloquentsurfaces/auth";
+import { MutexSet } from "../src/lib/scheduler.js";
 
 // ---------------------------------------------------------------------------
 // Test constants
@@ -480,6 +481,62 @@ export function makeFakeSandbox(): FakeSandbox {
   return sandbox;
 }
 
+/**
+ * A fake sandbox whose `execute` blocks until the test calls `release()`.
+ * Lets a test prove the trigger returns 202 *before* the script settles
+ * (fire-and-forget enqueue, §6.4 / §7.7) and then drive the background task
+ * to completion deterministically.
+ */
+export interface GatedSandbox extends FakeSandbox {
+  /** Resolves once `execute` has been entered (the run is in flight). */
+  started: Promise<void>;
+  /** Unblock the in-flight `execute`, letting the background task settle. */
+  release(): void;
+}
+
+export function makeGatedSandbox(): GatedSandbox {
+  let releaseFn: () => void = () => {};
+  let markStarted: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseFn = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const sandbox = {
+    executeCalls: [] as Array<Record<string, unknown>>,
+    result: { result: { ok: true }, error: null, consoleLog: [], durationMs: 42 },
+    async execute(params: Record<string, unknown>): Promise<FakeSandbox["result"]> {
+      sandbox.executeCalls.push(params);
+      markStarted();
+      await gate;
+      return sandbox.result;
+    },
+    started,
+    release: () => releaseFn(),
+  } as GatedSandbox;
+  return sandbox;
+}
+
+/**
+ * A one-shot barrier the trigger route's background task resolves via the
+ * `onRunSettled` deps seam. `wait()` resolves once the fire-and-forget run
+ * has finished its terminal transition + settle + mutex release, so a test
+ * can assert post-settle state deterministically.
+ */
+export interface SettleBarrier {
+  onRunSettled: () => void;
+  wait(): Promise<void>;
+}
+
+export function makeSettleBarrier(): SettleBarrier {
+  let resolve: () => void = () => {};
+  const done = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { onRunSettled: () => resolve(), wait: () => done };
+}
+
 // ---------------------------------------------------------------------------
 // Deps builder for the real createAgentsApp
 // ---------------------------------------------------------------------------
@@ -489,6 +546,8 @@ export interface AuthTestHarness {
   accountClient: FakeSharedAccountClient;
   sandbox: FakeSandbox;
   auth0: FakeAuth0;
+  /** The shared at-most-once mutex passed to the app (§6.3 / §6.4). */
+  mutex: MutexSet;
   /** Deps object for createAgentsApp (cast at the call site). */
   deps: Record<string, unknown>;
 }
@@ -498,13 +557,16 @@ export async function buildAuthDeps(
 ): Promise<AuthTestHarness> {
   const sql = createFakeSql();
   const accountClient = makeFakeSharedAccountClient();
-  const sandbox = makeFakeSandbox();
+  const sandbox = (overrides.sandbox as FakeSandbox) ?? makeFakeSandbox();
   const auth0 = await createFakeAuth0();
+  const mutex = (overrides.mutex as MutexSet) ?? new MutexSet();
 
   const deps: Record<string, unknown> = {
     db: sql,
     accountClient,
     sandbox,
+    mutex,
+    ...(overrides.onRunSettled ? { onRunSettled: overrides.onRunSettled } : {}),
     accountBaseUrl: TEST_ACCOUNT_BASE,
     appBaseUrl: TEST_APP_BASE,
     nodeEnv: "test",
@@ -519,7 +581,7 @@ export async function buildAuthDeps(
     ...overrides,
   };
 
-  return { sql, accountClient, sandbox, auth0, deps };
+  return { sql, accountClient, sandbox, auth0, mutex, deps };
 }
 
 /** Drive a request through the app's in-process fetch. */

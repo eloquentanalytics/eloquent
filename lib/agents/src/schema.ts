@@ -69,4 +69,14 @@ export async function ensureSchema(sql: postgres.Sql): Promise<void> {
     ON agent_runs (status)
     WHERE status = 'running'
   `;
+
+  // At-most-once unique guard (SPEC §2.2.2 / §6.3): at most one 'running'
+  // row per definition at any instant. A concurrent INSERT of a second
+  // 'running' row raises a unique-violation, which the scheduler and the
+  // manual trigger treat as "a run is already in flight".
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS runs_one_running_per_definition
+    ON agent_runs (definition_id)
+    WHERE status = 'running'
+  `;
 }
