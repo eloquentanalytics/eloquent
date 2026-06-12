@@ -25,30 +25,40 @@ import type { RequestContext } from "./observability/context.js";
 
 // --- Zod Schemas ---
 
-const ChatCompletionRequestSchema = z
+// §5.2.4 — the OpenAI chat-completions request contract. Message content
+// is one of the two accepted shapes (plain string, or a {type,text}[]
+// content-part array with nested passthrough), and is OPTIONAL because an
+// assistant message that carries tool_calls legitimately omits it. Message-
+// level keys pass through (nested passthrough) — the conservative-rejection
+// rule is top-level only.
+const ChatMessageSchema = z
+  .object({
+    role: z.enum(["system", "user", "assistant", "tool"]),
+    content: z
+      .union([
+        z.string(),
+        z.array(z.object({ type: z.string(), text: z.string() }).passthrough()),
+        z.null(),
+      ])
+      .optional(),
+    name: z.string().optional(),
+    tool_call_id: z.string().optional(),
+    tool_calls: z.array(z.any()).optional(),
+    reasoning_content: z.string().optional(),
+  })
+  .passthrough();
+
+// §5.2.4 — STRICT at the top level: unknown top-level keys are rejected
+// (the conservative-rejection mandate of §5.2 step 2). The pre-restoration
+// schema was .passthrough() and silently accepted sloppy top-level keys.
+// Nested passthrough survives inside messages[], tools[], and
+// web_search_options for genuinely provider-specific payloads.
+export const ChatCompletionRequestSchema = z
   .object({
     // §5.3.2 Eloquent extension — required worker specialist binding.
     specialist_id: z.string().uuid(),
     model: z.string(),
-    messages: z.array(
-      z
-        .object({
-          role: z.enum(["system", "user", "assistant", "tool"]),
-          content: z.union([
-            z.string(),
-            z.array(
-              z
-                .object({ type: z.string(), text: z.string() })
-                .passthrough(),
-            ),
-          ]),
-          name: z.string().optional(),
-          tool_call_id: z.string().optional(),
-          tool_calls: z.array(z.any()).optional(),
-          reasoning_content: z.string().optional(),
-        })
-        .passthrough(),
-    ),
+    messages: z.array(ChatMessageSchema).min(1),
     tools: z.array(z.any()).optional(),
     tool_choice: z.any().optional(),
     web_search_options: z.object({}).passthrough().optional(),
@@ -57,7 +67,7 @@ const ChatCompletionRequestSchema = z
     max_tokens: z.number().optional(),
     stream: z.boolean().optional(),
   })
-  .passthrough();
+  .strict();
 
 const PendingEnvelopeSchema = z.object({
   id: z.string(),
@@ -117,6 +127,11 @@ const chatCompletionRoute = createRoute({
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
       description: "Idempotency-Key collision with a different request body",
     },
+    422: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description:
+        "Request body failed the §5.2.4 contract (unknown top-level key, malformed/missing required field)",
+    },
     410: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
       description: "Job cancelled by requestor",
@@ -149,6 +164,28 @@ export interface OpenAIErrorEnvelope {
 
 export function errorEnvelope(message: string, type: string): OpenAIErrorEnvelope {
   return { error: { message, type, param: null, code: null } };
+}
+
+/**
+ * §5.2.4 — request-validation hook for the chat-completions / async-submit
+ * routes. @hono/zod-openapi defaults a body-schema failure to HTTP 400;
+ * the spec (§5 status vocabulary + §5.2 step 2) requires `422` for a body
+ * that is schematically valid JSON but semantically rejected — including
+ * the conservative top-level unknown-key rejection. This hook intercepts a
+ * failed parse on any request part and emits the OpenAI error envelope with
+ * status 422 so callers see the spec'd shape, not Hono's default body.
+ */
+export function requestValidationHook(
+  result: { success: boolean; error?: { message?: string } },
+  c: { json: (body: unknown, status: 422) => Response },
+): Response | undefined {
+  if (!result.success) {
+    const message = result.error?.message
+      ? `Invalid request body: ${result.error.message}`
+      : "Invalid request body";
+    return c.json(errorEnvelope(message, "invalid_request_error"), 422);
+  }
+  return undefined;
 }
 
 export interface AppOptions {
@@ -361,7 +398,9 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
       const msg = err instanceof Error ? err.message : "Internal server error";
       return c.json(errorEnvelope(msg, "server_error"), 500);
     }
-  });
+  },
+  // §5.2.4 — map a failed request-body parse to 422 + the OpenAI envelope.
+  requestValidationHook as never);
 
   return app;
 }

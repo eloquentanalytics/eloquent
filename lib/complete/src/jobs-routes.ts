@@ -12,7 +12,11 @@ import {
   type JobRow,
 } from "./jobs.js";
 import { getAuth } from "eloquentsurfaces/auth";
-import { errorEnvelope } from "./server.js";
+import {
+  errorEnvelope,
+  ChatCompletionRequestSchema,
+  requestValidationHook,
+} from "./server.js";
 
 /**
  * §5.4–§5.7 of lib/complete/spec/SPEC.md — worker-pull HTTP surface
@@ -58,9 +62,56 @@ const HeartbeatResponseSchema = z.object({
   claim_expires_at: z.string(),
 });
 
+// §5.6.1 — the OpenAI Chat Completions response schema the deliver gate
+// validates a success `result` against. Shape-only: a structurally
+// OpenAI-shaped body passes; provider sidecars (tool_calls, reasoning_content,
+// grounding_metadata, citations, reasoning-token usage, anthropic content
+// arrays) pass through via the passthroughs below. A non-conforming body is
+// rejected with 400 + the OpenAI envelope, before any UPDATE.
+const ResultChoiceSchema = z
+  .object({
+    index: z.number(),
+    message: z
+      .object({
+        role: z.string(),
+        // string content, a content-part array, or null (pure tool call).
+        content: z
+          .union([
+            z.string(),
+            z.array(z.record(z.string(), z.unknown())),
+            z.null(),
+          ])
+          .optional(),
+      })
+      .passthrough(),
+    // stop | tool_calls | length | content_filter | null. A complete body
+    // may legitimately carry null; a missing finish_reason is rejected.
+    finish_reason: z
+      .enum(["stop", "tool_calls", "length", "content_filter"])
+      .nullable(),
+  })
+  .passthrough();
+
+const ResultUsageSchema = z
+  .object({
+    prompt_tokens: z.number(),
+    completion_tokens: z.number(),
+    total_tokens: z.number(),
+  })
+  .passthrough();
+
+// §5.6.1 — non-empty choices[], optional usage, id/object/created/model and
+// top-level provider sidecars pass through.
+const OpenAIResponseSchema = z
+  .object({
+    choices: z.array(ResultChoiceSchema).min(1),
+    usage: ResultUsageSchema.optional(),
+  })
+  .passthrough();
+
 const DeliverBodySchema = z.union([
   z.object({
-    result: z.record(z.string(), z.unknown()),
+    result: OpenAIResponseSchema,
   }),
   z.object({
     error: z.record(z.string(), z.unknown()),
@@ -74,6 +125,27 @@ const ReleaseBodySchema = z.object({
 function readSpecialist(c: unknown): string | null {
   const id = getAuth(c as Parameters<typeof getAuth>[0])?.specialistId;
   return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+/**
+ * §5.6.1 — validation hook for POST /v1/jobs/{id}/result. A `result` that
+ * fails the OpenAI response schema (non-object, missing/empty choices, a
+ * choice missing index/message/finish_reason, a non-enum finish_reason, a
+ * usage with non-numeric tokens) is rejected with `400` + the OpenAI error
+ * envelope — before the deliver UPDATE, so the row is untouched. The error
+ * variant of the body bypasses the result schema (the union's second arm).
+ */
+function deliveryValidationHook(
+  result: { success: boolean; error?: { message?: string } },
+  c: { json: (body: unknown, status: 400) => Response },
+): Response | undefined {
+  if (!result.success) {
+    const message = result.error?.message
+      ? `Result body is not OpenAI-shaped: ${result.error.message}`
+      : "Result body is not OpenAI-shaped";
+    return c.json(errorEnvelope(message, "invalid_request_error"), 400);
+  }
+  return undefined;
 }
 
 const fetchRoute = createRoute({
@@ -301,7 +373,9 @@ export function registerWorkerRoutes(
       );
     }
     return c.json({ id: row.id, status: row.status }, 200);
-  });
+  },
+  // §5.6.1 — map a non-OpenAI-shaped result to 400 + the OpenAI envelope.
+  deliveryValidationHook as never);
 
   app.openapi(releaseRoute, async (c) => {
     const { id } = c.req.valid("param");
@@ -347,13 +421,12 @@ export interface ClientJobRouteDeps {
   jobDeadlineMs: number;
 }
 
-// §5.3.2 — POST /v1/jobs requires `specialist_id` (uuid) in the body.
-// Other fields pass through as the OpenAI chat-completions body.
-const SubmitBodySchema = z
-  .object({
-    specialist_id: z.string().uuid(),
-  })
-  .passthrough();
+// §5.2.4 / §5.3.2 — POST /v1/jobs shares the chat-completions request
+// contract: required specialist_id (uuid), the OpenAI message shape, and
+// the conservative top-level unknown-key rejection. Reusing the single
+// schema keeps the two facades' validation identical (§5.2.4 "both surfaces
+// post the same job and share the validation").
+const SubmitBodySchema = ChatCompletionRequestSchema;
 
 const PendingEnvelopeSchema = z.object({
   id: z.string(),
@@ -386,6 +459,11 @@ const submitRoute = createRoute({
     409: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
       description: "Idempotency-Key collision with a different request body",
+    },
+    422: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description:
+        "Request body failed the §5.2.4 contract (unknown top-level key, malformed/missing required field)",
     },
   },
 });
@@ -519,7 +597,9 @@ export function registerClientJobRoutes(
       }
       throw err;
     }
-  });
+  },
+  // §5.2.4 — map a failed request-body parse to 422 + the OpenAI envelope.
+  requestValidationHook as never);
 
   // §5.8 status.
   app.openapi(statusRoute, async (c) => {
