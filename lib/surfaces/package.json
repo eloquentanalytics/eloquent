@@ -31,6 +31,10 @@
     "./auth": {
       "types": "./dist/auth/index.d.ts",
       "import": "./dist/auth/index.js"
+    },
+    "./read-tools": {
+      "types": "./dist/read-tools.d.ts",
+      "import": "./dist/read-tools.js"
     }
   },
   "scripts": {
