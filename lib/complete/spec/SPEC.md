@@ -55,21 +55,39 @@ expires.
   persists, transports, and audits; it does not interpret tools or call
   surfaces. Surface routing is delegated to `lib/surfaces` (§9).
 
-### 1.2 Hot-path read exception
+### 1.2 Key validation is HTTP-delegated to account
 
-`complete` is granted SELECT on `account.api_keys` and `account.specialists`
-for the documented hot-path auth exception. This is the single cross-schema
-read in the system, declared in `db/bootstrap.sql` and listed in
-`dev/DATA_MODEL.md`. No other schema is read from `complete`; no writes
-into other schemas are ever attempted.
+`complete` does **not** validate API keys against `account.api_keys` /
+`account.specialists` directly. Key validation is delegated over HTTP to
+account's `POST /api/keys/lookup` (account `lib/account/spec/SPEC.md`
+§6.3). Account is the **sole owner** of key validation: the lookup runs
+account's canonical §5.2 hot-path resolution (prefix guard, single
+LEFT JOIN, gate-collapse to one outcome) *and* performs the best-effort
+`last_used_at` touch itself. `complete` no longer issues any cross-schema
+SELECT, and no longer makes a separate `last_used_at` touch call — the
+lookup subsumes both (§4.5, §4.6).
+
+The reason validation became HTTP-only (paradigm ruling): account's
+`lookupApiKey` fires a fire-and-forget `last_used_at` UPDATE on every
+hit, which makes key validation a **mutate** operation. Mutate operations
+against another service's schema must go through that service's HTTP
+surface, never a direct cross-schema statement. The old direct SELECT was
+a read-shaped wrapper around what is, end to end, a mutating call.
+
+> **Status: grant retirement deferred.** complete's source no longer
+> performs the `account.api_keys` / `account.specialists` SELECT. The
+> matching `GRANT SELECT` in `db/bootstrap.sql` is now dead and should be
+> revoked, but that is an architect-level follow-up tracked separately
+> (it touches `db/bootstrap.sql`, outside this service's frozen triple).
+> Until it lands the grant is harmless and unused.
 
 All `account` writes that `complete` needs (e.g. creating issued
-caller keys, revoking service keys, touching `last_used_at`) are
-delegated over HTTP through the shared `AccountClient` from
-`eloquentsurfaces/auth` (§6 of `lib/surfaces/spec/auth.md`). This is
-the trinity contract: hot reads are direct for latency; writes always
-go through the owning service. `complete` no longer ships a private
-account HTTP client — it adopts the platform one.
+caller keys, revoking service keys) are delegated over HTTP through the
+shared `AccountClient` from `eloquentsurfaces/auth` (§6 of
+`lib/surfaces/spec/auth.md`). This is the trinity contract: the owning
+service is the single front door for both validation and writes.
+`complete` no longer ships a private account HTTP client — it adopts the
+platform one, plus the key-lookup client described in §4.5.
 
 ### 1.3 Performance constraints
 
@@ -267,8 +285,8 @@ error. Variables marked **optional** have documented defaults.
 | `MASTER_CALLER_SPECIALIST_ID` | yes      | —                  | The specialist UUID billed for requests authed by the master key.                                |
 | `ACCOUNT_BASE_URL`            | yes      | —                  | Origin of the account service for delegated key writes (the shared `AccountClient`, §4.5).       |
 | `ACCOUNT_API_KEY`             | yes      | —                  | Bearer token presented to account when delegating key writes.                                    |
-| `ACCOUNT_INTERNAL_SECRET`     | no       | —                  | HMAC layer for account's internal-gated endpoints (`POST /api/keys/touch`, auth.md §6.1). Unset → `touchLastUsed` degrades to a no-op; auth still works. |
-| `KEY_CACHE_TTL_MS`            | no       | `60000`            | In-memory key-cache TTL (`createKeyValidator` `cacheTtlMs`). Lower = faster revocation propagation, more DB load. |
+| `ACCOUNT_INTERNAL_SECRET`     | conditional | —               | HMAC layer for account's internal-gated `POST /api/keys/lookup` (account §6.3 / auth.md §6.1). **Required** for issued (`eqk-`) key validation: without it the lookup cannot be signed and issued keys cannot be validated. **Optional** for a master-key-only deployment, where the only authenticated principal is the master bypass (§4.1) and no lookup is ever issued. Boot fails fast when `ELOQUENT_API_KEY` is unset is *not* affected; see §4.5 for the exact boot rule. |
+| `KEY_CACHE_TTL_MS`            | no       | `60000`            | In-memory key-cache TTL fronting the HTTP lookup (`createKeyValidator` `cacheTtlMs`). One lookup round-trip per key per TTL window. Lower = faster revocation propagation, more lookup traffic to account. |
 | `JOB_CLAIM_WINDOW_MS`         | no       | `30000`            | Default lease length granted on a successful claim. Workers extend it with heartbeats (§7.3).    |
 | `JOB_DEADLINE_MS`             | no       | `600000`           | Default per-job overall deadline. Caller may override per-request (§5.3).                        |
 | `JOB_SWEEP_INTERVAL_MS`       | no       | `5000`             | Wall-clock cadence of the lease/deadline sweeper (§7.5).                                         |
@@ -307,9 +325,11 @@ the `kind` of the specialist behind the key (§4.2).
 
 Auth is the shared `eloquentsurfaces/auth` module
 (`lib/surfaces/spec/auth.md`), not a private complete implementation.
-One `createKeyValidator` instance (schema `"account"`, master bypass,
-`cacheTtlMs = KEY_CACHE_TTL_MS`, `onValidKey → accountClient.touchLastUsed`)
-backs the middleware. The validator's resolved principal is written to
+One `createKeyValidator` instance (master bypass, prefix guard,
+`cacheTtlMs = KEY_CACHE_TTL_MS`, and an HTTP key-lookup adapter in place
+of the retired cross-schema SELECT — §4.5) backs the middleware. There is
+no `onValidKey` touch hook: account touches `last_used_at` itself while
+serving the lookup (§4.6). The validator's resolved principal is written to
 the single sanctioned context key `eqAuth`, read everywhere through
 `getAuth(c)`. The legacy per-service context keys (`eqAuthorized`,
 `callerSpecialistId`, `isMaster`) are retired at adoption, not aliased:
@@ -330,19 +350,28 @@ the single sanctioned context key `eqAuth`, read everywhere through
    An unset/empty `ELOQUENT_API_KEY` means the master bypass does not
    exist (never an empty-string comparison).
 2. Otherwise, the token must start with `eqk-` or it is rejected without
-   any DB query. A well-formed token is SHA-256-hashed and resolved with
-   ONE `LEFT JOIN` query against `account.api_keys` /
-   `account.specialists`. Service keys (`specialist_id IS NULL`)
-   resolve — the LEFT JOIN does not drop them.
-3. If the key is missing, revoked (`revoked_at IS NOT NULL`), expired
-   (`expires_at <= now()`), the specialist is disabled, or (for keys
-   with a specialist) the owner is disabled, the validator returns a
-   single `null` — every rejection reason collapses to one outcome (no
-   reason leakage). The middleware turns that into `401 unauthorized`.
-4. On success the validator returns `{ specialistId, email, isMaster,
-   isOwner, method }` and fires `onValidKey(keyHash)` once
-   (fire-and-forget `touchLastUsed`, §4.5).
-5. The specialist's `kind` (§4.2) determines whether the principal is a
+   any network call. A well-formed token is resolved by a single
+   **HTTP lookup** against account's `POST /api/keys/lookup` (§4.5), not
+   by a direct cross-schema query. Account runs its canonical §5.2
+   resolution (prefix guard, single LEFT JOIN, gate-collapse) on the
+   presented plaintext key and returns the verdict. Service keys
+   (`specialist_id IS NULL`) resolve — account's LEFT JOIN does not drop
+   them.
+3. If the key is missing, revoked, expired, the specialist is disabled,
+   or (for keys with a specialist) the owner is disabled, account returns
+   `404 {valid:false}` — every rejection reason collapses to one outcome
+   (no reason leakage). The validator turns that into a single `null` and
+   the middleware turns that into `401 unauthorized`.
+4. On a hit, account returns `200 {valid:true, specialistId, email,
+   isOwner, keyId, keyPrefix}`. The validator maps this to
+   `{ specialistId, email, isMaster:false, isOwner, method:"bearer" }`.
+   Account touches `last_used_at` itself as part of serving the lookup
+   (account §6.3) — complete makes **no** separate touch call (§4.6).
+5. If account is unreachable on a cache miss, the validator fails closed:
+   the request gets `503` (§4.5). Verdicts already in the in-memory cache
+   keep being served from within the TTL window even while account is
+   down.
+6. The specialist's `kind` (§4.2) determines whether the principal is a
    caller or a worker.
 
 ### 4.2 Specialist `kind` discriminator
@@ -393,10 +422,27 @@ Throttling authenticated callers is a future account-side concern
 (daily/monthly spend caps in `lib/account/spec/SPEC.md` §7.3), not a
 complete-side concern.
 
-### 4.5 Platform-module adoption
+### 4.5 Platform-module adoption + the HTTP key-lookup client
 
 `complete` adopts `eloquentsurfaces/auth` (`lib/surfaces/spec/auth.md`)
-instead of a private auth stack. The mechanics:
+for the middleware, the master-key bypass, the prefix guard, the TTL
+cache, and the OpenAI error envelope. What changed at this revision is
+the **lookup leg**: the validator's per-key resolution is an HTTP call to
+account's `POST /api/keys/lookup`, not a cross-schema SELECT.
+
+The validator is still a `KeyValidator` (the surfaces interface:
+`validate(token) → AuthResult | null` plus `clearCache()`), built by
+`createKeyValidator` so master bypass, prefix guard, the in-memory TTL
+cache, and `clearCache()` are unchanged. The single substitution is the
+`Sql`-shaped lookup the factory calls on a cache miss: instead of a
+tagged-template Postgres query (the retired `poolToSql` adapter), it
+calls a **complete-local HTTP lookup adapter** that POSTs the plaintext
+token to account and shapes account's response back into the row the
+factory expects. This adapter lives in `complete` (it is not promoted
+into surfaces in this change — doing so for cross-service reuse is a
+later task).
+
+The mechanics:
 
 - **Soft/hard split.** `/v1/*` mounts `createAuthMiddleware(validator,
   { required: false, errorBody })` (resolve-only — a presented token is
@@ -415,13 +461,48 @@ instead of a private auth stack. The mechanics:
   "param":null,"code":null}}` with status 401, rather than the module's
   default `{"error":"..."}` body.
 - **Cache.** `cacheTtlMs = KEY_CACHE_TTL_MS` (default 60 000) fronts the
-  validator's LEFT JOIN with an in-memory TTL map. Revocation through
-  the `AccountClient` calls `validator.clearCache()` so a key revoked on
-  this instance is not served stale.
-- **last_used_at.** `onValidKey` wires `accountClient.touchLastUsed`,
-  which debounces per-hash and POSTs to account's internal-gated
-  `POST /api/keys/touch` (auth.md §6.3). Without `ACCOUNT_INTERNAL_SECRET`
-  the touch degrades to a logged no-op; auth is unaffected.
+  HTTP lookup with an in-memory TTL map, exactly as it fronted the SELECT
+  before. One lookup round-trip per key per TTL window; both hits and
+  misses are cached for the window. Revocation through the `AccountClient`
+  calls `validator.clearCache()` so a key revoked on this instance is not
+  served stale beyond the next lookup.
+- **The lookup call.** On a cache miss for a well-formed `eqk-` token the
+  adapter sends `POST {ACCOUNT_BASE_URL}/api/keys/lookup` with body
+  `{"key": "<plaintext eqk-… token>"}`, signed with the same
+  `X-Account-Internal-Auth` HMAC (`ACCOUNT_INTERNAL_SECRET`) and
+  `Authorization: Bearer {ACCOUNT_API_KEY}` that the shared
+  `AccountClient` uses for other internal-gated calls, plus an
+  `X-Request-Id`. The plaintext key is sent (account is the hashing
+  owner, account §6.3); complete never hashes for the wire.
+  - `200 {valid:true, specialistId, email, isOwner, keyId, keyPrefix}`
+    → the validator resolves `{ specialistId, email, isMaster:false,
+    isOwner, method:"bearer" }`.
+  - `404 {valid:false}` → the validator resolves `null` → 401. The single
+    404 is the looked-up key being invalid (collapsing every rejection
+    reason); it is distinct from complete's *own* bearer to account
+    failing (a 401/403 from account's gate), which is a misconfiguration,
+    not a caller-key rejection, and surfaces as §4.5's 503 below.
+- **Fail-closed on account-unreachable.** If the lookup cannot reach
+  account or account answers with anything other than `200`/`404` (a
+  network error, a 5xx, or a 401/403 indicating complete's own
+  credentials are wrong), the adapter raises a typed
+  account-unreachable error. complete's `/v1/*` error boundary maps that
+  to **`503`** with the OpenAI envelope (`type:"service_unavailable"`).
+  This is the deliberate new failure mode: the pre-HTTP direct SELECT
+  could not have an "account down" state, so fail-closed-503 (rather than
+  401) is chosen so a transient account outage degrades to "try again",
+  never to "your key is invalid". Cached verdicts (§4.5 Cache) keep
+  serving within the TTL window, so an outage shorter than the TTL is
+  invisible to already-seen keys.
+- **`ACCOUNT_INTERNAL_SECRET` requirement.** Because the lookup is
+  internal-gated, `ACCOUNT_INTERNAL_SECRET` is **required to validate
+  issued (`eqk-`) keys**. A deployment that configures it can validate
+  issued keys; one that does not can still run **master-key-only** (the
+  master bypass never reaches account). The boot path wires the lookup
+  adapter only when the secret is present; when it is absent, a
+  presented issued key fails closed at the validator (resolves `null` →
+  401) rather than attempting an unsignable lookup. The master path is
+  unchanged in both cases.
 
 #### 4.5.1 Deliberate behavior changes (auth.md §9)
 
@@ -429,13 +510,31 @@ Everything else is bug-for-bug compatible; these are the intended
 changes at adoption:
 
 1. **Service keys validate.** Keys with `specialist_id IS NULL` resolve
-   (the LEFT JOIN replaces complete's prior gate behavior). Pre-adoption
-   they collapsed to `revoked` in `rowToMetadata`.
-2. **`last_used_at` becomes accurate** (within the debounce window) for
-   complete-only traffic — previously a documented no-op.
+   (account's LEFT JOIN keeps them). Pre-adoption they collapsed to
+   `revoked` in `rowToMetadata`.
+2. **`last_used_at` becomes accurate** for complete-only traffic —
+   account touches it on every lookup hit (account §6.3). Previously a
+   documented no-op, then a separate debounced touch call; now subsumed
+   by the lookup (§4.6).
 3. **Service-key revoke hits a real route.** `DELETE /v1/admin/keys/{id}`
    delegates to account's `DELETE /api/keys/:id`, which now exists
    server-side. Pre-adoption that route 404'd against account.
+4. **Account-unreachable is a 503, not a 401.** New failure mode
+   introduced by moving validation onto HTTP (see §4.5 fail-closed).
+
+### 4.6 Retirement of the separate `last_used_at` touch
+
+Before this revision complete fired a separate fire-and-forget
+`accountClient.touchLastUsed(keyHash)` from the validator's `onValidKey`
+hook, POSTing to account's `POST /api/keys/touch`. That call is **retired**:
+account performs the `last_used_at` touch itself while serving
+`POST /api/keys/lookup` (account §6.3), so a successful lookup already
+records the touch. complete no longer wires `onValidKey`, no longer calls
+`touchLastUsed`, and no longer has a "degraded no-op without the secret"
+branch for the touch — the touch's fate is now entirely account's, behind
+the lookup. account's `POST /api/keys/touch` route remains
+(deprecated-pending-migration on the account side) but complete is no
+longer a caller of it.
 
 ---
 
@@ -457,7 +556,7 @@ applies uniformly across routes; deviations are called out per-route.
 | `404` | The job ID does not exist OR exists but the principal is not permitted to see it. (The two are merged to avoid leaking job existence.) |
 | `409` | An idempotency key was reused with a different request body, OR a state-machine precondition failed (e.g. claiming a job that is no longer pending). |
 | `422` | The request was schematically valid but semantically rejected (e.g. zero `max_tokens`, model alias unknown). |
-| `503` | A downstream dependency is unavailable (DB down, account unreachable for a key write). |
+| `503` | A downstream dependency is unavailable (DB down, account unreachable for a key write, or account unreachable for key validation on a cache miss — §4.5 fail-closed). |
 
 ### Read tools
 
@@ -1503,8 +1602,10 @@ single-bucket-per-commit pre-commit hook enforces ordering.
   account's §11.2.
 - `lib/surfaces/spec/SPEC.md` — the surface registration contract
   (§9).
-- `db/bootstrap.sql` — schema provisioning, role grants, and the
-  documented cross-schema-SELECT exception (§1.2).
+- `db/bootstrap.sql` — schema provisioning and role grants. The
+  `account.api_keys` / `account.specialists` `GRANT SELECT` it still
+  carries is now dead — key validation moved to HTTP (§1.2) — and its
+  revocation is a deferred architect-level follow-up.
 - `scripts/git-hooks/README.md` — the frozen-unit discipline that
   shapes the trinity backlog.
 - Industry references the claim and lifecycle vocabulary borrows from:
