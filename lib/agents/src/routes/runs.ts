@@ -34,12 +34,23 @@ export function createRunRoutes(deps: RunRouteDeps): Hono {
     if (!auth?.isOwner) {
       return c.json({ error: "Only owners can trigger agents" }, 403);
     }
+    const callerIsMaster = auth.isMaster ?? false;
+    const callerSpecialistId = auth.specialistId ?? null;
 
-    // Look up the definition
-    const defRows = await db`
-      SELECT * FROM agent_definitions
-      WHERE id = ${defId} AND deleted_at IS NULL
-    `;
+    // Tenancy check (SPEC §4.2): only the owning account (or master) may
+    // trigger. Constrain the lookup via the account.specialists join; a
+    // cross-tenant owner gets zero rows → 404, before any hold is placed.
+    const defRows = callerIsMaster
+      ? await db`
+          SELECT d.* FROM agent_definitions d
+          WHERE d.id = ${defId} AND d.deleted_at IS NULL
+        `
+      : await db`
+          SELECT d.* FROM agent_definitions d
+          JOIN account.specialists s ON s.id = d.specialist_id
+            AND s.owner_id = ${callerSpecialistId}
+          WHERE d.id = ${defId} AND d.deleted_at IS NULL
+        `;
     if (defRows.length === 0) {
       return c.json({ error: "Not found" }, 404);
     }
@@ -174,18 +185,27 @@ export function createRunRoutes(deps: RunRouteDeps): Hono {
     const auth = getAuth(c);
     const callerSpecialistId = auth?.specialistId ?? null;
     const callerIsOwner = auth?.isOwner ?? false;
+    const callerIsMaster = auth?.isMaster ?? false;
 
-    // Look up the definition
+    // Resolve the definition and its owner via the account.specialists
+    // join (SPEC §4.2 tenancy check).
     const defRows = await db`
-      SELECT * FROM agent_definitions WHERE id = ${defId}
+      SELECT d.*, s.owner_id AS owner_specialist_id
+      FROM agent_definitions d
+      LEFT JOIN account.specialists s ON s.id = d.specialist_id
+      WHERE d.id = ${defId}
     `;
     if (defRows.length === 0) {
       return c.json({ error: "Not found" }, 404);
     }
     const def = defRows[0];
 
-    // Auth: owner or the definition's own specialist
-    if (!callerIsOwner && callerSpecialistId !== def.specialist_id) {
+    // Tenancy check (SPEC §4.2): master bypasses; an owner must own *this*
+    // agent; the agent's own specialist may self-read. Cross-tenant → 404.
+    const ownsThisAgent =
+      callerIsOwner && def.owner_specialist_id === callerSpecialistId;
+    const isOwnSpecialist = callerSpecialistId === def.specialist_id;
+    if (!callerIsMaster && !ownsThisAgent && !isOwnSpecialist) {
       return c.json({ error: "Not found" }, 404);
     }
 
@@ -246,18 +266,27 @@ export function createRunRoutes(deps: RunRouteDeps): Hono {
     const auth = getAuth(c);
     const callerSpecialistId = auth?.specialistId ?? null;
     const callerIsOwner = auth?.isOwner ?? false;
+    const callerIsMaster = auth?.isMaster ?? false;
 
-    // Look up the definition
+    // Resolve the definition and its owner via the account.specialists
+    // join (SPEC §4.2 tenancy check).
     const defRows = await db`
-      SELECT * FROM agent_definitions WHERE id = ${defId}
+      SELECT d.*, s.owner_id AS owner_specialist_id
+      FROM agent_definitions d
+      LEFT JOIN account.specialists s ON s.id = d.specialist_id
+      WHERE d.id = ${defId}
     `;
     if (defRows.length === 0) {
       return c.json({ error: "Not found" }, 404);
     }
     const def = defRows[0];
 
-    // Auth: owner or the definition's own specialist
-    if (!callerIsOwner && callerSpecialistId !== def.specialist_id) {
+    // Tenancy check (SPEC §4.2): master bypasses; an owner must own *this*
+    // agent; the agent's own specialist may self-read. Cross-tenant → 404.
+    const ownsThisAgent =
+      callerIsOwner && def.owner_specialist_id === callerSpecialistId;
+    const isOwnSpecialist = callerSpecialistId === def.specialist_id;
+    if (!callerIsMaster && !ownsThisAgent && !isOwnSpecialist) {
       return c.json({ error: "Not found" }, 404);
     }
 

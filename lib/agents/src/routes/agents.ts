@@ -216,18 +216,28 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
     const auth = getAuth(c);
     const callerSpecialistId = auth?.specialistId ?? null;
     const callerIsOwner = auth?.isOwner ?? false;
+    const callerIsMaster = auth?.isMaster ?? false;
 
+    // Resolve the agent and its owner via the account.specialists join
+    // (SPEC §4.2 tenancy check). owner_id is the specialist that owns the
+    // agent; null when the specialist row is missing.
     const rows = await db`
-      SELECT * FROM agent_definitions
-      WHERE id = ${defId} AND deleted_at IS NULL
+      SELECT d.*, s.owner_id AS owner_specialist_id
+      FROM agent_definitions d
+      LEFT JOIN account.specialists s ON s.id = d.specialist_id
+      WHERE d.id = ${defId} AND d.deleted_at IS NULL
     `;
     if (rows.length === 0) {
       return c.json({ error: "Not found" }, 404);
     }
     const def = rows[0];
 
-    // Auth check: owner, or the agent's own specialist
-    if (!callerIsOwner && callerSpecialistId !== def.specialist_id) {
+    // Tenancy check (SPEC §4.2): master bypasses; an owner must own *this*
+    // agent; the agent's own specialist may self-read. Cross-tenant → 404.
+    const ownsThisAgent =
+      callerIsOwner && def.owner_specialist_id === callerSpecialistId;
+    const isOwnSpecialist = callerSpecialistId === def.specialist_id;
+    if (!callerIsMaster && !ownsThisAgent && !isOwnSpecialist) {
       return c.json({ error: "Not found" }, 404);
     }
 
@@ -255,8 +265,11 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
       status = "running";
     }
 
+    // Drop the join-only column before returning the definition.
+    const { owner_specialist_id: _ownerSpecialistId, ...defOut } = def;
+
     return c.json({
-      definition: { ...def, env },
+      definition: { ...defOut, env },
       status,
     });
   });
@@ -268,11 +281,24 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
     if (!auth?.isOwner) {
       return c.json({ error: "Only owners can update agents" }, 403);
     }
+    const callerIsMaster = auth.isMaster ?? false;
+    const callerSpecialistId = auth.specialistId ?? null;
 
-    const rows = await db`
-      SELECT * FROM agent_definitions
-      WHERE id = ${defId} AND deleted_at IS NULL
-    `;
+    // Tenancy check (SPEC §4.2): constrain the lookup to agents owned by
+    // the caller via the account.specialists join. The master key skips
+    // the owner predicate. A cross-tenant owner gets zero rows → 404,
+    // indistinguishable from a missing agent.
+    const rows = callerIsMaster
+      ? await db`
+          SELECT d.* FROM agent_definitions d
+          WHERE d.id = ${defId} AND d.deleted_at IS NULL
+        `
+      : await db`
+          SELECT d.* FROM agent_definitions d
+          JOIN account.specialists s ON s.id = d.specialist_id
+            AND s.owner_id = ${callerSpecialistId}
+          WHERE d.id = ${defId} AND d.deleted_at IS NULL
+        `;
     if (rows.length === 0) {
       return c.json({ error: "Not found" }, 404);
     }
@@ -380,11 +406,22 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
     if (!auth?.isOwner) {
       return c.json({ error: "Only owners can delete agents" }, 403);
     }
+    const callerIsMaster = auth.isMaster ?? false;
+    const callerSpecialistId = auth.specialistId ?? null;
 
-    const rows = await db`
-      SELECT * FROM agent_definitions
-      WHERE id = ${defId} AND deleted_at IS NULL
-    `;
+    // Tenancy check (SPEC §4.2): only the owning account (or master) may
+    // delete. A cross-tenant owner gets zero rows → 404.
+    const rows = callerIsMaster
+      ? await db`
+          SELECT d.* FROM agent_definitions d
+          WHERE d.id = ${defId} AND d.deleted_at IS NULL
+        `
+      : await db`
+          SELECT d.* FROM agent_definitions d
+          JOIN account.specialists s ON s.id = d.specialist_id
+            AND s.owner_id = ${callerSpecialistId}
+          WHERE d.id = ${defId} AND d.deleted_at IS NULL
+        `;
     if (rows.length === 0) {
       return c.json({ error: "Not found" }, 404);
     }
