@@ -1,9 +1,20 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { getAuth } from "eloquentsurfaces/auth";
 import type { TraceBuffer } from "./buffer.js";
+import { errorEnvelope } from "../server.js";
 
 export interface AdminRouteDeps {
   traceBuffer: TraceBuffer;
 }
+
+const ErrorEnvelopeSchema = z.object({
+  error: z.object({
+    message: z.string(),
+    type: z.string(),
+    param: z.union([z.string(), z.null()]).optional(),
+    code: z.union([z.string(), z.null()]).optional(),
+  }),
+});
 
 const TracesListRoute = createRoute({
   method: "get",
@@ -19,6 +30,10 @@ const TracesListRoute = createRoute({
         },
       },
       description: "List of recent failure traces",
+    },
+    401: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "Master key required (§11.2)",
     },
   },
 });
@@ -40,6 +55,10 @@ const TraceByIdRoute = createRoute({
       },
       description: "Single failure trace",
     },
+    401: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "Master key required (§11.2)",
+    },
     404: {
       content: {
         "application/json": {
@@ -58,11 +77,29 @@ export function registerAdminRoutes(
   deps: AdminRouteDeps,
 ): void {
   app.openapi(TracesListRoute, (c) => {
+    // §11.2 master-only. The shared auth middleware resolves the master
+    // ELOQUENT_API_KEY path to getAuth(c)?.isMaster === true; any issued
+    // eqk- key resolves to false; an unauthenticated request resolves to
+    // null. Treat anything other than a hard `true` as 401 — mirrors the
+    // /v1/admin/jobs gate in jobs-routes.ts.
+    if (getAuth(c)?.isMaster !== true) {
+      return c.json(
+        errorEnvelope("Unauthorized", "authentication_error"),
+        401,
+      );
+    }
     const traces = deps.traceBuffer.getAll();
     return c.json({ traces, count: traces.length }, 200);
   });
 
   app.openapi(TraceByIdRoute, (c) => {
+    // §11.2 master-only (see TracesListRoute).
+    if (getAuth(c)?.isMaster !== true) {
+      return c.json(
+        errorEnvelope("Unauthorized", "authentication_error"),
+        401,
+      );
+    }
     const { correlationId } = c.req.valid("param");
     const trace = deps.traceBuffer.get(correlationId);
     if (!trace) {

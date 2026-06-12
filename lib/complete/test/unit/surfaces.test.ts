@@ -75,6 +75,20 @@ describe("surfaces mount — discovery endpoints", () => {
     expect((body.version as string).length).toBeGreaterThan(0);
   });
 
+  it("GET /.well-known/agent-card.json (alias) → 200, same JSON shape as agent.json", async () => {
+    // SPEC §9.3 row: `/.well-known/agent-card.json` is the documented alias
+    // for the A2A card. The surfaces builtin mounts both paths against the
+    // same handler — this guards against the alias being dropped silently.
+    const app = buildApp();
+    const canonical = await app.request("/.well-known/agent.json");
+    const alias = await app.request("/.well-known/agent-card.json");
+    expect(alias.status).toBe(200);
+    expect(alias.headers.get("content-type") ?? "").toMatch(/application\/json/);
+    const canonicalBody = (await canonical.json()) as Record<string, unknown>;
+    const aliasBody = (await alias.json()) as Record<string, unknown>;
+    expect(aliasBody).toEqual(canonicalBody);
+  });
+
   it("GET /.well-known/mcp.json → 200, JSON, declares the registered tools", async () => {
     const app = buildApp();
     const res = await app.request("/.well-known/mcp.json");
@@ -108,6 +122,20 @@ describe("surfaces mount — discovery endpoints", () => {
     ]) {
       expect(toolNames.has(name), `${name} not in MCP card`).toBe(true);
     }
+  });
+
+  it("GET /.well-known/mcp/server-card.json (canonical SEP-1649 path) → 200, same JSON as mcp.json", async () => {
+    // SPEC §9.3 row: `/.well-known/mcp/server-card.json` is the canonical
+    // SEP-1649 path; `/.well-known/mcp.json` is the shorthand alias the
+    // library also mounts. Both must serve the same MCP card document.
+    const app = buildApp();
+    const shorthand = await app.request("/.well-known/mcp.json");
+    const canonical = await app.request("/.well-known/mcp/server-card.json");
+    expect(canonical.status).toBe(200);
+    expect(canonical.headers.get("content-type") ?? "").toMatch(/application\/json/);
+    const shorthandBody = (await shorthand.json()) as Record<string, unknown>;
+    const canonicalBody = (await canonical.json()) as Record<string, unknown>;
+    expect(canonicalBody).toEqual(shorthandBody);
   });
 
   it("GET /.well-known/oauth-protected-resource → 200 (RFC 9728 metadata)", async () => {

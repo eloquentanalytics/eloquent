@@ -66,6 +66,10 @@ export const ChatCompletionRequestSchema = z
     temperature: z.number().optional(),
     max_tokens: z.number().optional(),
     stream: z.boolean().optional(),
+    // §5.3 — caller-supplied effective-deadline override. Applies to
+    // both §5.2 (sync facade) and §5.3 (async submit) — clamped to
+    // JOB_MAX_DEADLINE_MS in jobs.ts at the row-insert site.
+    deadline_ms: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -324,10 +328,26 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
 
   app.openapi(chatCompletionRoute, async (c) => {
     const request = c.req.valid("json");
-    const correlationId: string = (c as any).get("correlationId") ?? generateCorrelationId();
+    // Resolve the correlation ID with the same precedence the rest of the
+    // /v1/* chain uses: ctx-bridged `correlationId` (set by
+    // installHonoLogging when a logger is configured), inbound
+    // `x-request-id` header (cross-service correlation chain), or a
+    // freshly generated UUID. The header fallback ensures `x-eq-correlation-id`
+    // mirrors any caller-supplied id even in deployments (and tests)
+    // that don't wire a root logger.
+    const correlationId: string =
+      (c as any).get("correlationId") ??
+      c.req.header("x-request-id") ??
+      generateCorrelationId();
     const logger: Logger | undefined = (c as any).get("logger");
     const callerSpecialistId = getAuth(c)?.specialistId ?? null;
     const idempotencyKey = c.req.header("idempotency-key") ?? null;
+
+    // §5.2.1/§5.18/§11.1 — `x-eq-correlation-id` is stamped on every
+    // response in the /v1/* chain, regardless of status. The job-scoped
+    // `x-eq-job-id` and `x-eq-cache` headers are stamped below once
+    // the job row is known.
+    c.header("x-eq-correlation-id", correlationId);
 
     if (!callerSpecialistId) {
       return c.json(
@@ -344,26 +364,38 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
       logger: logger ?? rootLogger!,
     };
 
+    // Stamp x-eq-job-id and x-eq-cache once the post-job outcome is
+    // known — on success the handler returns them; on failure each of
+    // the typed Job*Error classes carries the same shape.
+    const stampJobHeaders = (jobId: string, replayed: boolean): void => {
+      c.header("x-eq-job-id", jobId);
+      c.header("x-eq-cache", replayed ? "hit" : "miss");
+    };
+
     try {
-      const response = await handleChatCompletion(
+      const result = await handleChatCompletion(
         {
           request: request as any,
           callerSpecialistId,
           specialistId: (request as { specialist_id: string }).specialist_id,
           idempotencyKey,
+          deadlineMs: (request as { deadline_ms?: number }).deadline_ms,
         },
         deps,
         ctx,
       );
-      return c.json(response, 200);
+      stampJobHeaders(result.job.id, result.replayed);
+      return c.json(result.response, 200);
     } catch (err) {
       if (err instanceof IdempotencyConflictError) {
         return c.json(errorEnvelope(err.message, "invalid_request_error"), 409);
       }
       if (err instanceof JobCancelledError) {
+        stampJobHeaders(err.job.id, err.replayed);
         return c.json(errorEnvelope(err.message, "cancelled"), 410);
       }
       if (err instanceof JobFailedError) {
+        stampJobHeaders(err.job.id, err.replayed);
         // Worker-supplied error_json may not match the strict OpenAI
         // envelope schema; normalize it so callers see a well-formed body.
         const raw = err.job.error_json as
@@ -376,6 +408,7 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
         return c.json(errorEnvelope(message, type), 502);
       }
       if (err instanceof JobExpiredError) {
+        stampJobHeaders(err.job.id, err.replayed);
         // §5.2.3 — past deadline_at. 504.
         return c.json(errorEnvelope(err.message, "timeout"), 504);
       }
@@ -383,13 +416,17 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
         // §5.2.2 — wait budget expired, job still healthy. 202 + pending
         // envelope. Caller re-POSTs (idempotency-replay) or polls.
         const job = err.job;
+        stampJobHeaders(job.id, err.replayed);
+        const retryAfterMs = 1000;
+        // §5.18 — `Retry-After` (integer seconds, ceil(retry_after_ms/1000)).
+        c.header("Retry-After", Math.ceil(retryAfterMs / 1000).toString());
         return c.json(
           {
             id: job.id,
             object: "chat.completion.pending" as const,
             created: Math.floor(job.created_at.getTime() / 1000),
             status: job.status,
-            retry_after_ms: 1000,
+            retry_after_ms: retryAfterMs,
             status_url: `/v1/jobs/${job.id}`,
           },
           202,

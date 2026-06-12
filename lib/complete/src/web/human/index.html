@@ -76,10 +76,10 @@
 
   <section id="jobs" class="card" aria-labelledby="jobs-h">
     <h2 id="jobs-h">Recent jobs</h2>
-    <p class="help">Reads <code>GET /v1/admin/jobs</code> (endpoint TBD — task 34). Until that lands, this table shows a placeholder. The shape below is what the operator view will render.</p>
+    <p class="help">Reads <code>GET /v1/admin/jobs</code> (live; see <code>SPEC.md</code> §5.11.1). The dashboard data fetch is a follow-up — the table shape below is what the operator view will render.</p>
     <output id="jobs-output" role="status" aria-live="polite">
       <table>
-        <caption>Recent jobs by status (placeholder until /v1/admin/jobs lands)</caption>
+        <caption>Recent jobs by status (panel wiring pending — endpoint is live at /v1/admin/jobs)</caption>
         <thead>
           <tr>
             <th scope="col">Job ID</th>
@@ -91,7 +91,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr><td colspan="6" class="muted">No data — endpoint TBD.</td></tr>
+          <tr><td colspan="6" class="muted">No data — panel wiring pending.</td></tr>
         </tbody>
       </table>
     </output>
@@ -99,7 +99,7 @@
 
   <section id="queue" class="card" aria-labelledby="queue-h">
     <h2 id="queue-h">Queue depth by specialist</h2>
-    <p class="help">Per-specialist pending + in_progress counts. Same dependency as Recent jobs (TBD until <code>/v1/admin/jobs</code> ships).</p>
+    <p class="help">Per-specialist pending + in_progress counts. Aggregated client-side from the same <code>/v1/admin/jobs</code> rows (panel wiring pending).</p>
     <output id="queue-output" role="status" aria-live="polite">
       <table>
         <caption>Queue depth (placeholder)</caption>
@@ -111,7 +111,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr><td colspan="3" class="muted">No data — endpoint TBD.</td></tr>
+          <tr><td colspan="3" class="muted">No data — panel wiring pending.</td></tr>
         </tbody>
       </table>
     </output>
@@ -119,7 +119,7 @@
 
   <section id="stuck" class="card" aria-labelledby="stuck-h">
     <h2 id="stuck-h">Stuck-bound jobs</h2>
-    <p class="help">Jobs in <code>pending</code> bound to a specialist for longer than a threshold. Operational warning: a worker probably crashed or is offline. Placeholder until <code>/v1/admin/jobs</code> lands.</p>
+    <p class="help">Jobs in <code>pending</code> bound to a specialist for longer than a threshold. Operational warning: a worker probably crashed or is offline. Derived from <code>/v1/admin/jobs</code> rows (panel wiring pending).</p>
     <p class="muted">No data.</p>
   </section>
 
@@ -162,14 +162,14 @@
         <input name="jobId" placeholder="uuid" disabled>
       </label>
       <button type="button" class="danger" data-sensitive="clear-specialist" disabled aria-describedby="clear-specialist-help">
-        Clear binding (endpoint TBD)
+        Clear binding (endpoint not yet implemented)
       </button>
     </form>
     <p id="clear-specialist-help" class="help">
       Would call <code>PATCH /v1/admin/jobs/{id}/clear-specialist</code>. This
-      endpoint does not exist yet (follow-up task). Button is disabled until
-      the route lands; rendering it visibly disabled keeps the operator UI
-      honest about what the API can do today.
+      endpoint is not yet implemented (follow-up task). Button is disabled
+      until the route lands; rendering it visibly disabled keeps the
+      operator UI honest about what the API can do today.
     </p>
 
     <h3>Revoke a key</h3>
@@ -180,10 +180,10 @@
       <button type="submit" class="danger" data-sensitive="revoke-key" aria-describedby="revoke-key-help">Review revoke…</button>
     </form>
     <p id="revoke-key-help" class="help">
-      Calls <code>DELETE /v1/admin/keys/{id}</code>. Upstream returns
-      <code>404</code> today because the account delegation is not wired;
-      the response is rendered verbatim rather than pretending revoke
-      worked.
+      Calls <code>DELETE /v1/admin/keys/{id}</code> via the account
+      delegation (per <code>SPEC.md</code> §4.3). The upstream response is
+      rendered verbatim: <code>200</code> on success,
+      <code>404</code> if the key id is unknown.
     </p>
     <output id="revoke-key-output" role="status" aria-live="polite"></output>
   </section>

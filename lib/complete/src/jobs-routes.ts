@@ -9,6 +9,7 @@ import {
   getJob,
   cancelJob,
   IdempotencyConflictError,
+  JOB_MAX_DEADLINE_MS,
   type JobRow,
 } from "./jobs.js";
 import { getAuth } from "eloquentsurfaces/auth";
@@ -109,14 +110,19 @@ const OpenAIResponseSchema = z
   })
   .passthrough();
 
-const DeliverBodySchema = z.union([
-  z.object({
-    result: OpenAIResponseSchema,
-  }),
-  z.object({
-    error: z.record(z.string(), z.unknown()),
-  }),
-]);
+// §5.6 — body MUST contain exactly one of `result` or `error`. The
+// pre-fix `z.union([...])` silently accepted the first matching variant,
+// so a `{ result, error }` body wrote `delivered` and ignored the error.
+// We model both keys as optional, then `.refine` enforces the XOR.
+const DeliverBodySchema = z
+  .object({
+    result: OpenAIResponseSchema.optional(),
+    error: z.record(z.string(), z.unknown()).optional(),
+  })
+  .refine(
+    (b) => ("result" in b && b.result !== undefined) !== ("error" in b && b.error !== undefined),
+    { message: "body must contain exactly one of `result` or `error`" },
+  );
 
 const ReleaseBodySchema = z.object({
   reason: z.string().min(1),
@@ -348,8 +354,10 @@ export function registerWorkerRoutes(
       );
     }
 
+    // §5.6 — the schema's refinement guarantees exactly one of
+    // `result` / `error` is present here.
     const row =
-      "result" in body
+      body.result !== undefined
         ? await deliverJob(deps.pool, {
             jobId: id,
             specialistId,
@@ -359,7 +367,7 @@ export function registerWorkerRoutes(
         : await deliverJob(deps.pool, {
             jobId: id,
             specialistId,
-            error: body.error,
+            error: body.error!,
             correlationId,
           });
 
@@ -422,11 +430,13 @@ export interface ClientJobRouteDeps {
 }
 
 // §5.2.4 / §5.3.2 — POST /v1/jobs shares the chat-completions request
-// contract: required specialist_id (uuid), the OpenAI message shape, and
-// the conservative top-level unknown-key rejection. Reusing the single
-// schema keeps the two facades' validation identical (§5.2.4 "both surfaces
-// post the same job and share the validation").
-const SubmitBodySchema = ChatCompletionRequestSchema;
+// contract (single strict schema, identical validation on both facades),
+// extended with §5.3's jobs-only `deadline_ms` override (positive int,
+// clamped to JOB_MAX_DEADLINE_MS at the route). .extend keeps .strict():
+// unknown top-level keys still reject 422.
+const SubmitBodySchema = ChatCompletionRequestSchema.extend({
+  deadline_ms: z.number().int().positive().optional(),
+});
 
 const PendingEnvelopeSchema = z.object({
   id: z.string(),
@@ -540,9 +550,14 @@ const cancelRoute = createRoute({
       },
       description: "Cancel accepted (§5.10); idempotent on terminal rows",
     },
+    401: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "No caller specialist resolved for this key (§4.19)",
+    },
     404: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
-      description: "Job not found",
+      description:
+        "Job not found, OR principal not permitted (§5 status table merges these to avoid leaking existence)",
     },
   },
 });
@@ -555,11 +570,17 @@ export function registerClientJobRoutes(
   app.openapi(submitRoute, async (c) => {
     const body = c.req.valid("json") as Record<string, unknown> & {
       specialist_id: string;
+      deadline_ms?: number;
     };
     const correlationId =
       (c.req.header("x-request-id") as string | undefined) ?? null;
     const idempotencyKey = c.req.header("idempotency-key") ?? null;
     const callerSpecialistId = getAuth(c)?.specialistId ?? undefined;
+
+    // §5.2.1/§11.1 — stamp x-eq-correlation-id on every response on
+    // the /v1/jobs path, regardless of status (including 401). The
+    // job-scoped headers are stamped once the row is known.
+    if (correlationId) c.header("x-eq-correlation-id", correlationId);
 
     if (!callerSpecialistId) {
       return c.json(
@@ -571,22 +592,36 @@ export function registerClientJobRoutes(
       );
     }
 
+    // §5.3 — `deadline_ms` body override clamped to JOB_MAX_DEADLINE_MS.
+    const effectiveDeadlineMs = Math.min(
+      body.deadline_ms ?? deps.jobDeadlineMs,
+      JOB_MAX_DEADLINE_MS,
+    );
+
     try {
-      const row = await postJob(deps.pool, {
+      const { row, replayed } = await postJob(deps.pool, {
         callerSpecialistId,
         specialistId: body.specialist_id,
         idempotencyKey,
         request: body as never,
-        deadlineMs: deps.jobDeadlineMs,
+        deadlineMs: effectiveDeadlineMs,
         correlationId,
       });
+      // §5.2.1/§5.3 — `x-eq-job-id` on every response after the row is
+      // known; `x-eq-cache` is `hit` on an idempotency replay, `miss`
+      // on a fresh insert.
+      c.header("x-eq-job-id", row.id);
+      c.header("x-eq-cache", replayed ? "hit" : "miss");
+      // §5.18 — Retry-After on 202 = ceil(retry_after_ms / 1000).
+      const retryAfterMs = 1000;
+      c.header("Retry-After", Math.ceil(retryAfterMs / 1000).toString());
       return c.json(
         {
           id: row.id,
           object: "chat.completion.pending" as const,
           created: Math.floor(row.created_at.getTime() / 1000),
           status: row.status,
-          retry_after_ms: 1000,
+          retry_after_ms: retryAfterMs,
           status_url: `/v1/jobs/${row.id}`,
         },
         202,
@@ -656,14 +691,40 @@ export function registerClientJobRoutes(
     const { id } = c.req.valid("param");
     const correlationId =
       (c.req.header("x-request-id") as string | undefined) ?? null;
-    const requesterSpecialistId = getAuth(c)?.specialistId ?? null;
+    const auth = getAuth(c);
+    const requesterSpecialistId = auth?.specialistId ?? null;
+    const isMaster = auth?.isMaster === true;
+
+    // §4.19 — the requester must resolve to either a specialist (issued
+    // key) or the master key. An unauthenticated request, or an issued
+    // key whose row resolved with no specialist binding, gets the same
+    // 401 envelope the worker routes use.
+    if (!isMaster && requesterSpecialistId == null) {
+      return c.json(
+        errorEnvelope(
+          "No caller specialist resolved for this key",
+          "authentication_error",
+        ),
+        401,
+      );
+    }
 
     const existing = await getJob(deps.pool, id);
     if (!existing) {
       return c.json(errorEnvelope("Not found", "invalid_request_error"), 404);
     }
+
+    // §4.19 caller binding. Master bypasses (§4.18). A mismatch is
+    // reported as 404 — per the §5 status table, "row not found" and
+    // "principal not permitted" are merged to avoid leaking existence.
+    if (!isMaster && requesterSpecialistId !== existing.caller_specialist_id) {
+      return c.json(errorEnvelope("Not found", "invalid_request_error"), 404);
+    }
+
     const row = await cancelJob(deps.pool, {
       jobId: id,
+      // For master callers we attribute the cancel to the row's caller
+      // specialist (master has no specialist binding).
       requesterSpecialistId: requesterSpecialistId ?? existing.caller_specialist_id,
       correlationId,
     });

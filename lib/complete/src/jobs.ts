@@ -53,8 +53,57 @@ export class IdempotencyConflictError extends Error {
   }
 }
 
+/**
+ * §5.3 — the spec'd service-side ceiling on caller-supplied `deadline_ms`.
+ * The effective deadline is `min(body.deadline_ms ?? deps default,
+ * JOB_MAX_DEADLINE_MS)`. Currently 3_600_000 ms (one hour).
+ *
+ * Lives in jobs.ts because it is a property of the row's lifecycle, not
+ * of the HTTP routes that surface it. Routes and the sync facade
+ * import this constant rather than redefining it.
+ */
+export const JOB_MAX_DEADLINE_MS = 3_600_000;
+
+/**
+ * `postJob` outcome envelope — distinguishes a fresh insert from an
+ * idempotency replay so the calling route can stamp the §5.2.1/§5.3
+ * `x-eq-cache: <miss|hit>` header without re-querying the DB. Replay
+ * is the "hit" branch; new-insert is "miss".
+ */
+export interface PostJobResult {
+  row: JobRow;
+  replayed: boolean;
+}
+
+/**
+ * Recursively sort the keys of every object so JSON.stringify produces
+ * a byte-stable representation regardless of source key order at any
+ * nesting depth. Arrays preserve element order — array element order is
+ * semantically meaningful (e.g. messages[]).
+ *
+ * The previous implementation passed `Object.keys(request).sort()` as
+ * JSON.stringify's REPLACER (an allowlist of top-level keys), which only
+ * sorted the top level AND silently dropped any nested key that didn't
+ * happen to appear at the top level. The result was both
+ * false-negatives (different nested values producing the same hash —
+ * idempotency-replay drift) and false-positives (the same body hashing
+ * differently across two equivalent client encodings — spurious
+ * idempotency conflicts on retries).
+ */
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[k] = canonicalize((value as Record<string, unknown>)[k]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 export function hashRequest(request: ChatCompletionRequest): string {
-  const canonical = JSON.stringify(request, Object.keys(request).sort());
+  const canonical = JSON.stringify(canonicalize(request));
   return createHash("sha256").update(canonical).digest("hex");
 }
 
@@ -74,9 +123,15 @@ export async function postJob(
     specialistId: string;
     idempotencyKey: string | null;
     request: ChatCompletionRequest;
+    /**
+     * Effective deadline in ms — already clamped to JOB_MAX_DEADLINE_MS
+     * by the calling route. `postJob` does NOT re-clamp; routes own the
+     * `deadline_ms` body-override logic so the clamp shows up in only
+     * one place.
+     */
     deadlineMs: number;
   } & AuditContext,
-): Promise<JobRow> {
+): Promise<PostJobResult> {
   const requestHash = hashRequest(args.request);
   const deadline = new Date(Date.now() + args.deadlineMs);
 
@@ -102,7 +157,7 @@ export async function postJob(
           },
         }),
       );
-      return row;
+      return { row, replayed: true };
     }
   }
 
@@ -135,7 +190,7 @@ export async function postJob(
         specialist_id: args.specialistId,
       },
     });
-    return row;
+    return { row, replayed: false };
   });
 }
 
@@ -482,6 +537,10 @@ export async function sweepStale(
     const expiredRes = await tx.query(
       `UPDATE jobs SET
          status     = 'expired',
+         error_json = jsonb_build_object(
+                        'type', 'timeout',
+                        'message', 'job deadline exceeded'
+                      ),
          updated_at = now()
         WHERE status     IN ('pending','in_progress')
           AND deadline_at < now()
@@ -489,12 +548,23 @@ export async function sweepStale(
     );
     type ExpiredRow = { id: string; deadline_at: Date };
     for (const row of expiredRes.rows as ExpiredRow[]) {
+      // SPEC §10.9 — payload is { deadline_at, deadline_overran_by_ms }.
+      // Overrun is clamped to 0 because the sweep predicate is
+      // `deadline_at < now()` and clock skew could otherwise yield a
+      // small negative number.
+      const deadlineOverranByMs = Math.max(
+        0,
+        Math.round(Date.now() - row.deadline_at.getTime()),
+      );
       await emitAudit(tx, {
         event_type: "job.expired",
         job_id: row.id,
         actor_specialist_id: null,
         correlation_id: ctx?.correlationId ?? null,
-        payload: { deadline_at: row.deadline_at },
+        payload: {
+          deadline_at: row.deadline_at,
+          deadline_overran_by_ms: deadlineOverranByMs,
+        },
       });
     }
 
