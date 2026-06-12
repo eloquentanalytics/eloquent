@@ -1,3 +1,8 @@
 # Canonical specification artifacts for the account service.
 # All behavior expectations live here. When changing this folder, no
 # other frozen folder's files may appear in the same commit.
+#
+# Trinity freezes (most recent last):
+# - POST /api/keys/lookup (§6.3): service-to-service key validation, account
+#   sole owner of validation; touch deprecated-pending-migration; §8 import
+#   doctrine reconciled. spec/test/src aligned, tsc clean, 416 unit tests green.
