@@ -4,6 +4,51 @@ Status: draft / design
 Audience: whoever implements the `eloquentsurfaces` extraction
 Reference codebase: `/Users/philipodonnell/Projects/eloquentpoll` (this repo)
 
+> **Spec-leads banner.** This revision splits surfaces into two parts — a
+> stateless **framework library** (Part 1) and a stateful **catalog site**
+> (Part 2). The split itself, the `surfaces` Postgres schema, the catalog's
+> read/mutate tools, boot-time registration, the a2a route-ownership
+> resolution, and the migration plan are **spec-leading-implementation**: they
+> describe the target, not today's running behavior. Today's `src/` still
+> implements **in-process aggregation** — every service self-describes its
+> surfaces in-process at request time and any catalog view is assembled from
+> the live in-memory registry, not from a database. Until impl lands the
+> catalog site, **the frozen triple (spec + src + test) at current `main`
+> remains the authority for running behavior.** Where a section below
+> introduces a contract that no code implements yet, it is tagged `spec-leads`.
+> Where it restates a contract that code already honors, it is
+> behavior-preserving and the triple governs.
+
+## reading_order — the two parts
+
+The document is organized as two parts plus the cross-cutting material both
+share. Read it as a unit, but keep the boundary sharp:
+
+- **Part 1 — Framework library** (`framework_library`, and the `domain_model`,
+  `tracing_mechanism`, `framework_adapter`, `public_api_sketch`,
+  `package_layout`, `telemetry_spec_details` sections it owns). The pure,
+  stateless mechanism every service imports to expose its tools. No schema, no
+  state, **no service identity of its own.** Part 1 is behavior-preserving
+  against the current triple.
+- **Part 2 — Catalog site** (`catalog_site` and the schema, tool, and
+  boot-registration sections under it; `website.md`, `web-agent.md`,
+  `web-human.md`). A normal service following the platform paradigm: owns a
+  `surfaces` Postgres schema, read tools that observe the catalog, mutate tools
+  that change it (HTTP-only, internal-gated), web shells, and boot-time
+  registration. Most of Part 2 is `spec-leads`.
+- **Migration** (`migration`): how the split lands incrementally without
+  breaking the import surface every sibling depends on.
+
+The single most important boundary to internalize before reading on:
+
+> **The framework is how tools get exposed; it is not itself a tool host.** It
+> has no read tools and no mutate tools of its own, no `pattern_id`, no
+> `site_id`, no schema. The catalog *site* is the one place in this repo that
+> uses the framework to expose its own tools — `list_surfaces` / `get_surface`
+> (read) and `register_surface` / `update_surface` / `deprecate_surface`
+> (mutate) — exactly the way `complete`, `models`, and every other service uses
+> it. The site is not privileged; it dogfoods the framework.
+
 ## what_this_is
 
 `eloquentsurfaces` is a standalone TypeScript library. Eloquent Poll is **prior
@@ -74,6 +119,55 @@ them emit the same activation event.
   `framework_adapter` for the adapter boundary).
 - Not trying to abstract the poll domain. `executePoll`, presets, themes, model
   selection — all of that stays in Eloquent Poll.
+
+# Part 1 — Framework library
+
+## framework_library
+
+**This part has no service identity.** The framework library is pure mechanism:
+it is the code every service imports to make its tools discoverable and callable
+by agents. It is **stateless** — no Postgres schema, no catalog table, no
+persisted rows; it does not "come up" as a container with a `pattern_id` or a
+`site_id` of its own. It is never stood up on its own; it has no `/`, no
+`/api/*`, no boot sequence. A host process imports it, registers surfaces,
+supplies a `Backend`, and calls `mountAll`.
+
+Scope of Part 1 — everything in this list is framework, behavior-preserving
+against the current triple, and ships under the dep-free core or its two thin
+entry points:
+
+- **Tool registration / wiring** — `registerSurface`, `mountAll`, the
+  `SurfaceRouter` / `RequestContext` adapter contract (`framework_adapter`),
+  `Backend` / `ToolHandler` / `dispatch` (`domain_model`).
+- **Discovery-document generation** — `llms.txt`, OpenAPI (`collectOpenApiPaths`),
+  `robots.txt`, `sitemap.xml`, and the `.well-known/*` documents, all rendered
+  by ordinary traced surfaces from a `SurfacesConfig` (`package_layout`).
+- **A2A / MCP cards** — the agent-card and MCP-server-card surfaces, generated
+  from `collectTools()` + config (their route-ownership rule is fixed in
+  `a2a_card_ownership`).
+- **Auth middleware + key validators + AccountClient** — the platform auth
+  module (`spec/auth.md`), exported as `eloquentsurfaces/auth`. Stateless code:
+  it talks to *account's* schema over HTTP/SELECT; it owns no schema itself.
+- **Logger** — the shared pino logger, exported as `eloquentsurfaces/logger`.
+- **Static distribution loading/mounting** — `eloquentsurfaces/static`.
+- **HTTP client helpers** — `httpProxyHandler`, the AccountClient HTTP layer,
+  outbound `X-Request-Id` propagation.
+- **Telemetry** — the `surface_activation` stream, the pluggable
+  `TelemetrySink`, classification + fingerprinting (`telemetry`,
+  `telemetry_spec_details`).
+
+What Part 1 is **not**: it has no read tool and no mutate tool of its own. The
+`mirror` / `llm` reference handlers documented below are the *library protocol*
+illustration — sample backend handlers a host could wire — not tools the
+framework hosts. The only service in this repo that exposes real tools *through*
+the framework is the catalog site (Part 2). Keep that line bright: confusing
+"the framework can wire a tool" with "the framework is a tool host" is exactly
+the tangle this split removes.
+
+The stable import surface every sibling depends on lives here and **must not
+break** across the split (see `migration`): the root export (`.`), `/auth`,
+`/hono`, `/static`, and `/logger`. These five subpaths are imported by name
+across `lib/*`; the split is re-export-shaped with respect to them.
 
 ## two_layers_paradigm
 
@@ -955,6 +1049,73 @@ is worth paying now rather than churning every surface later. `SurfaceRouter` is
 abstracted for the same reason. Only the `adapters/` and `reference/` entry
 points import Hono.
 
+## a2a_card_ownership
+
+**Resolves trinity `lib/surfaces D1`: the `/.well-known/agent.json` route is
+shadowed (card vs delegation surface).** `spec-leads` — this fixes an
+ambiguity that exists in today's src.
+
+### The collision today
+
+Two framework surfaces both register `GET /.well-known/agent.json`:
+
+- `a2a_agent_card` (category `emerging`, document surface) — `mount()` registers
+  `GET /.well-known/agent.json` *and* the `GET /.well-known/agent-card.json`
+  alias, serving an A2A **card**: name, description, capabilities, auth schemes,
+  I/O modes, and a `skills[]` array built from `collectTools()`. It owns no other
+  route.
+- `a2a_delegation_surface` (category `standard`, routing surface) — `mount()`
+  registers `GET /.well-known/agent.json` (a near-identical card, but with a
+  delegation-flavored `description`) *and* the unique
+  `POST /api/a2a/tasks/send` task-execution endpoint.
+
+In the shipped `builtinSurfaces` array, `a2a_agent_card` registers at index 5
+and `a2a_delegation_surface` registers later (Batch 3). Hono's last-registration-
+wins routing means **the delegation surface's card body is what actually serves**
+at `/.well-known/agent.json`, while the catalog presents `a2a_agent_card` as the
+card authority. Two surfaces claim one route; which representation wins is an
+accident of array order, and the two emit confusable `surface_activation` events
+for the same GET. That is the D1 discrepancy.
+
+### Resolution (decision)
+
+**One route, one owner, one representation, split responsibilities:**
+
+1. **`a2a_delegation_surface` owns `GET /.well-known/agent.json`.** Rationale:
+   the agent card is the *discovery half of the delegation protocol* — an A2A
+   client fetches the card precisely to learn where and how to `POST` a task.
+   Card and task endpoint are two halves of one protocol surface; splitting the
+   card onto a second surface is what created the shadow. The `standard`-tier
+   delegation surface is the protocol-complete one, so it owns both halves.
+2. **`a2a_agent_card` stops mounting that route.** It becomes a
+   **declaration-only** surface (no `mount()`): it keeps its `metadata`,
+   `standard_refs`, and `openapi` fragment so the card capability still appears
+   in `/api/surfaces`, llms.txt, and OpenAPI, but it registers no middleware and
+   matches no request. Per `domain_model`'s source-of-truth rule, when a
+   declaration-only surface and an active surface describe the same artifact, the
+   active surface's served representation wins — here, the delegation surface's
+   card body. The `GET /.well-known/agent-card.json` alias moves to the
+   delegation surface alongside the canonical route, so the alias is not orphaned.
+3. **The served card representation is the delegation surface's**, because it is
+   the protocol-complete one: it advertises the task endpoint's existence (an A2A
+   client needs that), whereas the document-only card describes discovery alone.
+   Both build `skills[]` from `collectTools()`, so the tool listing is identical
+   either way; the delegation card is the strict superset.
+
+Why this is the right cut and not the reverse (drop the delegation surface's card
+and keep the document surface's): a framework-neutral A2A card that omits the
+delegation endpoint would force every host that wants delegation to re-mount the
+route, recreating the collision per host. Owning both halves on one surface keeps
+the protocol coherent and the route single-owned. After this change exactly one
+surface registers `/.well-known/agent.json`, so the `surface_activation` stream
+attributes every card fetch to `a2a_delegation_surface` with no ambiguity, and
+the catalog row for `a2a_agent_card` is honestly marked declaration-only.
+
+This decision lives in Part 1 because both surfaces are framework-shipped card
+generators. The catalog *site* (Part 2) consumes the result like any host: it
+enables both `pattern_id`s, one active and one declaration-only, and its catalog
+table records the same active/declaration distinction (`catalog_schema`).
+
 ## telemetry_spec_details
 
 - One event per surface activation, emitted after the handler settles (so
@@ -991,9 +1152,209 @@ points import Hono.
 - Default sink: `JSON.stringify(event)` to stdout (unchanged). Hosts wire Axiom
   via the sink, matching how `axiomLogger` is used in `src/app.ts`.
 
+# Part 2 — Catalog site
+
+## catalog_site
+
+The catalog site is a **normal service that follows the platform paradigm**, and
+it is the canonical deployable of `lib/surfaces`
+(`https://surfaces.eloquentanalytics.com`). It uses the Part 1 framework exactly
+the way every other service
+does: it imports the library, registers `builtinSurfaces` plus its own active
+surface, supplies a `Backend`, and calls `mountAll`. The difference from the rest
+of the repo is *what its tools do*: its tools read and write **the catalog of
+registered surfaces across the whole platform**.
+
+This is the self-referential part. Every service self-describes its surfaces;
+historically that description was assembled in-process at request time from the
+live registry (the `in-process aggregation` the banner names). The target
+architecture **persists** those descriptions: each service POSTs its catalog
+entries to the catalog site on boot (`boot_registration`), the site stores them
+in a `surfaces` Postgres schema (`catalog_schema`), and the site's read tools
+serve the union back. The catalog stops being "whatever this one process happens
+to have registered" and becomes "what the platform has registered, durably,
+queryable by anyone."
+
+The site follows the read/mutate split that governs every service:
+
+- **Read tools observe state.** `list_surfaces(category?)` and
+  `get_surface(pattern_id)` are importable and agent-discoverable. A sibling
+  service (models, complete/jobs, etc.) that already holds a SELECT-only grant on
+  the `surfaces` schema may import these and read the catalog **in-process** —
+  the same in-process-read affordance every read tool on the platform offers.
+- **Mutate tools effect state.** `register_surface`, `update_surface`, and
+  `deprecate_surface` change catalog rows. They are **HTTP-only outside the
+  owning container** and **internal-gated** (HMAC), the same convention account's
+  write path uses (`spec/auth.md` §6.1;
+  `lib/account/src/middleware/internal-gate.ts`). No sibling writes the
+  `surfaces` schema directly; Postgres role
+  grants make the schema SELECT-only for everyone but the catalog role, so the
+  database enforces the boundary the way it does for `account`.
+
+Public reads of the catalog are **anonymous** — surfaces is a public catalog,
+consistent with its current public stance. `resolvePrincipal` resolves
+`{ kind: "anonymous" }` for the read tools and the web shells; no auth gate, no
+session, no key form on `GET /`, `/app`, or the two read-tool endpoints. Auth
+applies only to the mutate tools, and only as the internal HMAC gate — not a
+user-facing login.
+
+## catalog_schema
+
+`spec-leads`. The catalog site owns a `surfaces` Postgres schema, provisioned in
+`db/bootstrap.sql` alongside the other per-service schemas (one schema per
+service; the `surfaces` role owns it, siblings get SELECT-only grants).
+
+One table, `surfaces.catalog`, one row per registered surface/pattern entry per
+service:
+
+| column | type | notes |
+|---|---|---|
+| `pattern_id` | `text` | The surface's `pattern_id` (e.g. `a2a_delegation_surface`). |
+| `service` | `text` | Registering service name (`SurfacesConfig.serviceName` / `site_id`), e.g. `complete`, `models`. |
+| `category` | `text` | `standard` \| `emerging` \| `speculative` (the `SurfaceMetadata.category`). |
+| `metadata` | `jsonb` | The full `SurfaceMetadata` blob — `description`, `user_story`, `user_types`, `artifacts`, `detection_rule`, `standard_refs`, plus the active/declaration-only marker and any `tools[]`/`openapi` the registrant sent. |
+| `registered_at` | `timestamptz` | First insert time. Not bumped on re-registration upsert. |
+| `updated_at` | `timestamptz` | Last upsert time. Bumped on every re-registration. |
+| `deprecated_at` | `timestamptz null` | Set by `deprecate_surface`; `null` = live. A deprecated row stays queryable (deprecation is a state, not a delete). |
+| `registered_by` | `text` | The principal that registered the entry — the calling service's identity as carried on the internal-gated write (the service key / internal-call identity), not an end user. |
+
+**Primary key: `(service, pattern_id)`.** The same `pattern_id` may legitimately
+exist for more than one service (every service ships `robots_txt`, `llms_txt`,
+the a2a card, etc.), so identity is the pair, not the `pattern_id` alone. This is
+what makes re-registration an upsert (`boot_registration`) and lets
+`list_surfaces` return the cross-service union.
+
+Indexes: a btree on `category` (filter path for `list_surfaces(category)`) and a
+partial index on `deprecated_at IS NULL` (the common "live surfaces only" read).
+
+## catalog_tools
+
+`spec-leads` for the mutate tools and for the catalog-backed reads;
+behavior-preserving in *shape* for the read tools (`list_surfaces` /
+`get_surface` already exist against the in-process registry per `website.md` —
+the change is the data source, see `migration`).
+
+### Read tools (observe; importable + agent-discoverable; anonymous)
+
+| Tool | Args | Returns | Notes |
+|---|---|---|---|
+| `list_surfaces` | `{ category? }` | `SurfaceMetadata[]` | SELECT from `surfaces.catalog`; optional `category` filter; live rows (`deprecated_at IS NULL`) by default, with `{ includeDeprecated: true }` to include deprecated entries. Cross-service union. |
+| `get_surface` | `{ pattern_id, service? }` | `SurfaceMetadata` (or array if ambiguous) | Finds by `pattern_id`; when `service` is omitted and the `pattern_id` exists for multiple services, returns all matches. Throws `ValidationError` (400 problem+json) when `pattern_id` is missing or no row matches. |
+
+Both descriptors carry `readOnlyHint: true`, `openWorldHint: false`, and are the
+source of truth for the MCP card's tool listing and the A2A card's skills array
+(`website.md`). Because they are read tools, a sibling holding the SELECT grant
+may import the handlers and run them in-process against the shared connection
+(`catalog_site`).
+
+### Mutate tools (effect state; HTTP-only outside the container; internal-gated)
+
+| Tool | Args | Effect | Idempotency |
+|---|---|---|---|
+| `register_surface` | `{ service, pattern_id, category, metadata, ... }` | **Upsert** one catalog row keyed by `(service, pattern_id)`. | Idempotent: re-registering the same `(service, pattern_id)` overwrites `category`/`metadata`/`updated_at` and clears `deprecated_at` (re-registration revives a deprecated entry). `registered_at` is preserved. |
+| `update_surface` | `{ service, pattern_id, patch }` | Partial update of an existing row's `metadata`/`category`; 404 if the row is absent. | Idempotent on identical patches. |
+| `deprecate_surface` | `{ service, pattern_id }` | Set `deprecated_at = now()` on the row. | Idempotent: deprecating an already-deprecated row is a no-op success; the row stays queryable. |
+
+All three are reachable **only** over HTTP behind the internal HMAC gate
+(`X-Account-Internal-Auth: t=…,sig=…`, ±300 s skew, IP allowlist, constant-time
+compare — the byte-exact recipe in `spec/auth.md` §6.1 and
+`lib/account/src/middleware/internal-gate.ts`). The catalog site reuses that
+gate, configured with its own `SURFACES_INTERNAL_SECRET` + IP allowlist; it does
+**not** invent a second signing scheme. There is no in-process write affordance:
+a sibling cannot import a mutate handler and write the schema, both because the
+schema grant is SELECT-only for it and because the handlers are wired only behind
+the gate. This is the same write-isolation invariant account enforces.
+
+`register_surface` is `bulk-capable`: a service registering its full fleet on
+boot sends one request carrying an array of entries (or repeats the call per
+entry — both are idempotent), and the handler upserts each. Bulk and per-entry
+registration converge on the same rows, so ordering is irrelevant
+(`boot_registration`).
+
+## boot_registration
+
+`spec-leads`. This replaces request-time in-process self-description with
+boot-time persistence, **without ever making a service's own boot depend on the
+catalog being up.**
+
+### The mechanism
+
+On boot, after a service has built its in-memory registry (the same
+`builtinSurfaces` + own surfaces it already assembles), it POSTs its catalog
+entries to the catalog site's `register_surface` mutate endpoint, signed with the
+internal HMAC gate. The payload is the service's surface metadata: one entry per
+registered `pattern_id`, carrying `service`, `category`, `metadata`, and the
+active/declaration-only marker.
+
+### Never fail-fast — retry until success
+
+A service **must come up even when surfaces is down.** Boot registration is a
+**fire-and-retry background task**, never a boot gate:
+
+- The service finishes its own startup and begins serving regardless of whether
+  registration has succeeded. Registration runs off the critical path.
+- On failure (surfaces unreachable, 5xx, gate misconfig at the far end), the
+  service retries with backoff **until success**, indefinitely. It does not crash,
+  does not block readiness, does not degrade its own request handling.
+- When surfaces returns, the queued entries sync. Because `register_surface` is
+  an idempotent upsert keyed by `(service, pattern_id)`, replaying the whole fleet
+  is safe — a retry after a partial success simply re-upserts identical rows.
+
+This is the same posture the platform takes elsewhere for cross-service writes
+(fire-and-forget + retry, never a hard dependency): a transient catalog outage
+degrades *discovery freshness*, never *service availability*.
+
+### Idempotency and ordering independence
+
+- **Re-registration upserts.** A redeploy of `complete` re-sends its fleet;
+  every entry overwrites its existing `(service, pattern_id)` row
+  (`category`/`metadata`/`updated_at` refreshed, `registered_at` preserved,
+  `deprecated_at` cleared). No duplicate rows, no churn beyond `updated_at`.
+- **Ordering is irrelevant.** Services register in whatever order they happen to
+  boot; entries within a fleet upsert in any order; a retried fleet re-upserts in
+  any order. The final catalog state is a pure function of the latest entry each
+  service sent, independent of arrival order. Two services registering the same
+  `pattern_id` (e.g. both ship `robots_txt`) produce two distinct rows keyed by
+  `service`, never a conflict.
+- **Removal is explicit.** A service that stops shipping a surface does not have
+  its row auto-pruned (the catalog can't distinguish "removed" from "this boot's
+  registration hasn't arrived yet"). Removal is a deliberate `deprecate_surface`
+  call, not an absence. This keeps the catalog stable across rolling deploys
+  where old and new instances overlap.
+
+### What the catalog serves before a service has registered
+
+A service that has never registered (fresh schema, or the service has never
+booted against this catalog) simply **has no rows**, so `list_surfaces` /
+`get_surface` return nothing for it — an empty catalog is a valid, queryable
+state, not an error. The catalog is honest about absence: it serves what has been
+registered, and a not-yet-registered service is indistinguishable from a
+nonexistent one until its first successful registration lands. During the
+migration window the site falls back to the in-process registry so the catalog is
+never empty while services are still being cut over (`migration`); once every
+service registers, the persisted catalog is the sole source and the fallback is
+removed.
+
+## web_shells
+
+`spec-leads` for the catalog-backed data source; the shell structure is already
+specced. The catalog site serves two audiences from one origin, absorbing the
+backlog item *"surfaces: add agent + human web shells to `site/`."*
+
+- **Agent console** (`GET /`) — the catalog browser, optimized for coding-agent
+  comprehension. It calls the catalog read tools (`list_surfaces`,
+  `get_surface`) and renders the registry. Full page spec in `spec/web-agent.md`.
+- **Human view** (`GET /app`, `/app/*`) — a visually richer exploration of the
+  same catalog data. Full page spec in `spec/web-human.md`.
+
+Both are anonymous (`catalog_site`). The agent console carries the standard
+typography block (monospace stack, `0.875rem` minimum, `#222` / `#444` contrast,
+dark-mode overrides) per `dev/DESIGNING_WEB_PAGES_FOR_AGENTS.md`; that block is
+specified inline in `web-agent.md`.
+
 ## deployable_contract
 
-When deployed as a service in this monorepo, `eloquentsurfaces` ships through
+When deployed as a service in this monorepo, the catalog site ships through
 the standard `ServiceModule` contract in `src/service.ts`:
 
 ```ts
@@ -1007,15 +1368,18 @@ export interface ServiceModule {
 human distributions from `src/web/{agent,human}/`, and delegates to
 `createSurfacesApp(deps)` in `src/app.ts`. The deployable concrete shape — the
 three-face routing (`GET /` agent, `GET /api/*` JSON, `GET /app/*` human), the
-catalog backend's two tools (`list_surfaces`, `get_surface`), the static asset
-mounting, and the `siteToolInvocationSurface` registration — lives in
+catalog backend's read tools (`list_surfaces`, `get_surface`) and mutate tools
+(`register_surface`, `update_surface`, `deprecate_surface`), the static asset
+mounting, the `surfaces` schema connection, the internal-gate wiring for the
+mutate endpoints, and the `siteToolInvocationSurface` registration — lives in
 `spec/website.md`. The page-level specs for the two web shells live in
 `spec/web-agent.md` and `spec/web-human.md`.
 
-The earlier `mirror` + `llm` reference-tool sketch described in `reference_app`
-above documents the *library protocol*. The canonical deployable is the
-catalog service described in `website.md`. There is no longer a separate
-`src/reference/` entry point or `eloquentsurfaces/reference` public export.
+The catalog site is the canonical deployable. The `mirror` + `llm` reference-tool
+sketch described in `reference_app` above documents the *library protocol* (Part
+1) — it is the illustration of how a host wires a `Backend`, not a deployed
+service. There is no separate `src/reference/` entry point or
+`eloquentsurfaces/reference` public export.
 
 ## open_questions
 
@@ -1055,3 +1419,87 @@ override — no per-surface boilerplate); tool schema source of truth (lives on
 `Backend.descriptors`); principal resolution (`resolvePrincipal` hook,
 `ctx.principal`); `client_ip`/`request_id` sourcing (adapter-populated); and
 `route()` being dropped from `SurfaceRouter` for v1.
+
+# Migration
+
+## migration
+
+How the framework / catalog split lands incrementally. The split has two halves
+with very different risk profiles, and they are sequenced so the import surface
+never breaks and the catalog is never empty during cutover.
+
+### Half 1 — Framework extraction is re-export-shaped (Class A, behavior-preserving)
+
+The framework already exists in `src/` and is already imported by every sibling
+via the five stable subpaths (`.`, `/auth`, `/hono`, `/static`, `/logger`).
+Carving out Part 1 as "the framework" is a **labeling and boundary** change, not
+a code move: the modules stay where they are, the exports keep their names, and
+the behavior is identical. This is Class-A (re-export-shaped) work — no
+consumer's import statement changes.
+
+**Stable exports that must not break** (imported by name across the monorepo —
+see the import census: `eloquentsurfaces` ~91 sites, `/auth` ~67, `/hono` ~15,
+`/static` ~9, `/logger` ~9):
+
+- the root export (`.`) — registry, error classes, types, `TelemetrySink`,
+  `createLogger`,
+- `eloquentsurfaces/auth` — the platform auth module (`spec/auth.md`),
+- `eloquentsurfaces/hono` — `honoAdapter`,
+- `eloquentsurfaces/static` — distribution loading + mounting,
+- `eloquentsurfaces/logger` — the shared pino logger.
+
+These five are a frozen interface for the duration of the split. Any internal
+reorganization that supports the catalog site must preserve them verbatim;
+breaking one would touch ~190 call sites across `lib/*` and is out of bounds for
+this work. (`/read-tools` and `/service` exist today too and likewise stay
+stable.)
+
+The only framework behavior change in this revision is the a2a route-ownership
+fix (`a2a_card_ownership`): `a2a_agent_card` becomes declaration-only and
+`a2a_delegation_surface` owns `/.well-known/agent.json`. That is a contained
+surface-registration change, not an export change — no consumer import breaks.
+
+### Half 2 — Catalog site is new-build (schema + boot registration + shells)
+
+The catalog *site* is greenfield against today's running behavior:
+
+1. **Schema.** Add the `surfaces` schema + `surfaces.catalog` table to
+   `db/bootstrap.sql` (`catalog_schema`); grant the `surfaces` role ownership and
+   siblings SELECT-only.
+2. **Mutate tools + gate.** Build `register_surface` / `update_surface` /
+   `deprecate_surface` behind the internal HMAC gate reused from the auth module
+   (`catalog_tools`).
+3. **Catalog-backed read tools.** Re-point `list_surfaces` / `get_surface` at
+   `surfaces.catalog` (they exist today against the in-process registry; the
+   shape is unchanged, the data source moves).
+4. **Boot registration.** Add the fire-and-retry boot POST to each service
+   (`boot_registration`). This is per-service work, rolled out incrementally;
+   because registration is non-blocking and idempotent, services can adopt it one
+   at a time with no coordination.
+5. **Web shells.** The agent console + human view against the catalog read tools
+   (`web_shells`, `web-agent.md`, `web-human.md`).
+
+### Cutover — in-process aggregation stays as the fallback until everyone registers
+
+The dangerous step is switching the catalog's *served* answer from "this
+process's live registry" to "the persisted `surfaces.catalog` table." It happens
+**last**, and the in-process path remains the fallback until every service has
+registered at least once:
+
+- While any service has not yet registered, the catalog site serves the **union**
+  of the persisted table and its own in-process registry, so the catalog is never
+  emptier than today's in-process behavior. A `pattern_id` present in both prefers
+  the persisted row (it carries the registering service's identity and timestamps).
+- As each service's boot registration lands, its rows appear in the table; the
+  in-process fallback for that service becomes redundant.
+- Once **every** service registers, the persisted catalog is the sole source and
+  the in-process aggregation fallback is removed. Only at that point does
+  `in-process aggregation` (the behavior the banner names as today's authority)
+  stop being load-bearing.
+
+This ordering means each step is independently shippable and reversible: the
+framework relabel breaks nothing; the schema and mutate tools are additive; boot
+registration is non-blocking per service; and the read-path cutover is gated on
+the union fallback so a missed registration degrades freshness, never
+availability. The frozen triple at current `main` governs running behavior until
+the final cutover removes the fallback.
