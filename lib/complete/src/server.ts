@@ -2,15 +2,17 @@ import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { Logger } from "pino";
 import { installHonoLogging } from "eloquentsurfaces/hono";
 import {
-  createKeyValidator,
   createAuthMiddleware,
   getAuth,
   type AccountClient,
   type KeyValidator,
-  type Sql,
 } from "eloquentsurfaces/auth";
 import type { HandlerDeps } from "./handler.js";
 import { requireAuth, openAiErrorBody } from "./auth/middleware.js";
+import {
+  createHttpKeyValidator,
+  AccountUnreachableError,
+} from "./auth/http-key-lookup.js";
 import {
   handleChatCompletion,
   IdempotencyConflictError,
@@ -195,13 +197,21 @@ export function requestValidationHook(
 export interface AppOptions {
   logger?: Logger;
   /**
-   * postgres.js-style tagged-template client for the key validator's
-   * cross-schema read (auth.md §3.2). complete supplies this via the
-   * pg.Pool → Sql adapter (`poolToSql`). When omitted, no /v1/* auth
-   * middleware is mounted (used by surfaces-only unit tests).
+   * HTTP key-lookup config (SPEC §4.5). The validator resolves issued
+   * (eqk-) keys by POSTing the plaintext token to account's
+   * `POST /api/keys/lookup`, signed with the internal-gate HMAC. When
+   * omitted, no /v1/* auth middleware is mounted unless a master key is
+   * configured (the master-only path needs no lookup). `internalSecret`
+   * is required to validate issued keys; without it issued keys fail
+   * closed and only the master bypass authenticates.
    */
-  db?: Sql;
-  /** Shared write-path client (auth.md §6) — wired to onValidKey touch. */
+  keyLookup?: {
+    baseUrl: string;
+    apiKey: string;
+    internalSecret?: string;
+    fetchImpl?: typeof fetch;
+  };
+  /** Shared write-path client (auth.md §6) — mint/list/revoke service keys. */
   accountClient?: AccountClient;
   /** Specialist id master-key callers are attributed to (auth.md §3.2). */
   masterCallerSpecialistId?: string | null;
@@ -214,34 +224,60 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
   const rootLogger = opts?.logger ?? deps.logger;
   const masterKey = deps.eloquentApiKey;
 
-  // Shared key validator (auth.md §3.1) — one instance fronts the /v1/*
-  // bearer middleware. last_used_at is delegated via onValidKey →
-  // accountClient.touchLastUsed (auth.md §3.4 / §6.3). Built when a db
-  // client is supplied OR a master key is configured: the master-key path
-  // (auth.md §3.2) is a pure string-equality short-circuit that never
-  // touches the db, so a master-only deployment still resolves the master
-  // bearer to eqAuth. When master is set without a db, issued (eqk-) tokens
-  // have nothing to validate against and correctly fail. Surfaces-only unit
-  // tests supply neither and skip the auth chain entirely.
+  // Key validator (SPEC §4.5) — one instance fronts the /v1/* bearer
+  // middleware. Issued (eqk-) keys resolve via an HTTP lookup to account's
+  // POST /api/keys/lookup; account touches last_used_at itself while
+  // serving it, so there is no onValidKey touch hook (§4.6). Built when a
+  // keyLookup config is supplied OR a master key is configured: the
+  // master-key path (auth.md §3.2) is a pure string-equality short-circuit
+  // that never reaches account, so a master-only deployment still resolves
+  // the master bearer to eqAuth. When master is set without keyLookup,
+  // issued tokens have no lookup target and correctly fail closed.
+  // Surfaces-only unit tests supply neither and skip the auth chain.
   const validator: KeyValidator | undefined =
-    opts?.db || masterKey
-      ? createKeyValidator({
-          // The master path never reads `db`; this stub only runs for
-          // non-master tokens in a master-only (no-db) deployment, where
-          // it must yield "no row" so the token fails closed.
-          db: opts?.db ?? ((async () => []) as Sql),
-          schema: "account",
+    opts?.keyLookup || masterKey
+      ? createHttpKeyValidator({
+          baseUrl: opts?.keyLookup?.baseUrl ?? "",
+          apiKey: opts?.keyLookup?.apiKey ?? "",
+          ...(opts?.keyLookup?.internalSecret
+            ? { internalSecret: opts.keyLookup.internalSecret }
+            : {}),
+          ...(opts?.keyLookup?.fetchImpl
+            ? { fetchImpl: opts.keyLookup.fetchImpl }
+            : {}),
           masterKey: masterKey || undefined,
           masterCallerSpecialistId: opts?.masterCallerSpecialistId ?? null,
           cacheTtlMs: opts?.keyCacheTtlMs ?? 0,
-          ...(opts?.accountClient
-            ? { onValidKey: (keyHash: string) => opts.accountClient!.touchLastUsed(keyHash) }
-            : {}),
         })
       : undefined;
   // Exposed so the entrypoint can share the SAME instance with the admin
   // key routes (cache clear on revoke, auth.md §3.2).
   (app as unknown as { eqValidator?: KeyValidator }).eqValidator = validator;
+
+  // Fail-closed mapping (SPEC §4.5): the HTTP key validator throws
+  // AccountUnreachableError when account cannot produce a verdict on a
+  // cache miss (transport error, 5xx, or a 401/403 meaning complete's own
+  // credentials were rejected). The surfaces auth middleware awaits
+  // validate() inside itself, so that throw escapes to this error
+  // boundary; map it to 503 with the OpenAI envelope rather than letting it
+  // become a 500. Any other error keeps the prior default (500). The job
+  // routes catch their own errors before they reach here.
+  app.onError((err, c) => {
+    if (err instanceof AccountUnreachableError) {
+      if (rootLogger) {
+        rootLogger.warn({ err: { name: err.name, message: err.message } }, "key_lookup_account_unreachable");
+      }
+      return c.json(
+        errorEnvelope(
+          "Key validation is temporarily unavailable",
+          "service_unavailable",
+        ),
+        503,
+      );
+    }
+    const msg = err instanceof Error ? err.message : "Internal server error";
+    return c.json(errorEnvelope(msg, "server_error"), 500);
+  });
 
   // Logger install — root, covers every request (including /health). One call
   // wires both the requestLogger middleware (emits one http_request line per
