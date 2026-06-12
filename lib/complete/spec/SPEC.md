@@ -487,8 +487,8 @@ plus the Eloquent-specific `specialist_id` extension (§5.3.2). The
 service's role:
 
 1. Authenticate (§4). Require caller `kind`.
-2. Validate body against the OpenAI chat-completions schema, with
-   `specialist_id` as an additional required field. Reject unknown
+2. Validate body against the OpenAI chat-completions schema (§5.2.4),
+   with `specialist_id` as an additional required field. Reject unknown
    top-level keys conservatively (`422`); accept passthrough on nested
    provider-specific fields.
 3. Compute `request_hash` from the canonically-ordered request JSON.
@@ -505,7 +505,7 @@ service's role:
 
 Return `result_json` verbatim with `Content-Type: application/json`.
 The body is OpenAI-shaped (the worker is responsible for delivering an
-OpenAI-shaped body; §5.6.3 validates this on receive).
+OpenAI-shaped body; §5.6.1 validates this on receive).
 
 Headers: `x-eq-job-id: <uuid>`, `x-eq-correlation-id: <id>`,
 `x-eq-cache: <miss|hit>` (`hit` when idempotency replayed a cached row).
@@ -552,6 +552,75 @@ defined. Conformant implementations MUST distinguish the two.
   error envelope.
 - `status='cancelled'`: return `499` (`410 gone` is the second-choice
   fallback when proxies reject `499`).
+
+#### 5.2.4 Request body contract
+
+Step 2 of §5.2 validates the inbound body against the OpenAI
+chat-completions schema before any job is posted. This subsection
+pins what that schema accepts and what it rejects. The same contract
+governs `POST /v1/jobs` (§5.3) — both surfaces post the same job and
+share the validation.
+
+**Accepted shape.** The validated request is an object with:
+
+- `specialist_id` (`uuid`, **required**) — the Eloquent worker-binding
+  extension (§5.3.2). A body without it, or with a non-uuid value, is
+  rejected with `422`.
+- `model` (`string`, **required**) — the model alias. A body without it
+  is rejected with `422`.
+- `messages` (**required**) — a non-empty array of message objects. Each
+  message carries:
+  - `role` — one of the four OpenAI roles `system`, `user`, `assistant`,
+    `tool`. Any other role value is rejected with `422`.
+  - `content` — either a plain `string`, OR an array of content parts
+    each shaped `{ type: string, text: string }` with passthrough on
+    extra part keys (so provider-specific part fields survive). `content`
+    may be omitted on an `assistant` message that carries `tool_calls`,
+    and on a `tool` message the OpenAI contract still requires `content`;
+    the service does not enforce role-conditional content presence beyond
+    requiring that, when present, `content` is one of the two accepted
+    shapes.
+  - `name`, `tool_call_id`, `tool_calls`, `reasoning_content` — optional
+    passthrough fields preserved verbatim.
+  - Unknown message-level keys pass through (nested passthrough; the
+    conservative-rejection rule is **top-level only**).
+- `tools` (optional) — array, passed through verbatim (tool definitions
+  are not interpreted here; §1.1).
+- `tool_choice` (optional) — passed through verbatim.
+- `web_search_options` (optional) — object, passed through verbatim.
+- `reasoning_effort` (optional) — one of `none`, `low`, `medium`, `high`.
+  Any other value is rejected with `422`.
+- `temperature`, `max_tokens` (optional `number`), `stream` (optional
+  `boolean`) — passed through verbatim.
+
+**Top-level unknown-key rejection (`422`).** Unlike the pre-restoration
+schema, the request object does **not** silently accept arbitrary
+top-level keys. A body carrying a top-level key outside the set above
+(e.g. a typo'd `mdoel`, a stray `frequency_penality`, or an unrecognized
+extension) is rejected with `422` and the OpenAI error envelope
+(`type: "invalid_request_error"`). This is the conservative-rejection
+mandate of §5.2 step 2 made enforceable: callers that depend on
+forwarding unknown top-level fields must address them to a worker
+directly, not through this facade. Passthrough remains in force for
+**nested** provider-specific fields (inside `messages[].`, inside
+`tools[]`, inside `web_search_options`) so genuinely
+provider-specific payloads still transit.
+
+**Malformed-body rejection (`422`).** A body that is not a JSON object,
+is missing a required field (`specialist_id`, `model`, `messages`), or
+carries a wrong-typed field (e.g. `messages` not an array, a message
+`role` outside the enum, a content-part missing `text`) is rejected with
+`422` and the OpenAI error envelope. The validation runs before the
+idempotency lookup and the insert, so a malformed request never reaches
+the `jobs` table.
+
+> **Note on the `400`/`422` split.** Validation failures detected by the
+> request schema surface as `422` per the §5 status vocabulary
+> ("schematically valid but semantically rejected" plus the explicit
+> §5.2 step-2 mandate for unknown top-level keys). The framework's own
+> body-parse failures (non-JSON, wrong content-type) may surface as
+> `400`; both classes carry the OpenAI error envelope. Conformant
+> callers treat `400` and `422` alike as "fix the request body."
 
 ### 5.3 `POST /v1/jobs` — async submit
 
