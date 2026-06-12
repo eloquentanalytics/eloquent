@@ -593,6 +593,15 @@ Audit log of streaming connections. Append-only.
 All routes under `/api` except `/api/tail`. Responses are JSON. Errors
 are `{"error": "<message>"}`.
 
+### Read tools
+
+The routes in this group observe state. Their backing functions are
+read tools: sibling services may import them and call them in-process
+against the shared Postgres — cross-schema grants are SELECT-only, so
+the database itself enforces read-only access. Route numbering is
+preserved from the pre-reorganization layout so existing
+cross-references remain valid.
+
 ### 8.1 `GET /health`
 
 Unauthenticated. Returns `{ status, service, db, journal, timestamp }`.
@@ -615,6 +624,42 @@ restart — the reader's own auto-restart loop (§2.6) handles that.
 ### 8.2 `GET /api/tail`
 
 The streaming endpoint (section 3). Auth: whitelist or master key.
+
+### 8.3 `GET /api/whitelist`
+
+Auth: master key. List all whitelist entries.
+
+Response: `{ entries: [{ id, label, auth_type, ip_address, scopes, is_active, is_auto, created_at, updated_at, expires_at }] }`.
+`ip_address` is included only for `auth_type = 'ip'` entries.
+Token hashes are never returned.
+
+### 8.7 `GET /api/connections`
+
+Auth: master key. List active connections.
+
+Response:
+
+```json
+{
+  "connections": [
+    {
+      "id": "...",
+      "whitelist_id": "...",
+      "transport": "websocket",
+      "filters": { "service": "complete", "level": "warn" },
+      "connected_at": "2026-06-08T14:00:00Z",
+      "lines_sent": 1423
+    }
+  ]
+}
+```
+
+### Mutate tools
+
+The routes in this group effect state. They are only legitimately
+reachable through this service's HTTP boundary (auth, audit): anything
+outside the container — including sibling services — must call them
+over HTTP, never by import.
 
 ### 8.2a Auth0 self-hosted login
 
@@ -639,14 +684,6 @@ string when the ID token omits it) rather than conditionally omitted.
 
 See §5.2 for the owner auto-whitelist write that happens via the
 `onSessionCreated` hook.
-
-### 8.3 `GET /api/whitelist`
-
-Auth: master key. List all whitelist entries.
-
-Response: `{ entries: [{ id, label, auth_type, ip_address, scopes, is_active, is_auto, created_at, updated_at, expires_at }] }`.
-`ip_address` is included only for `auth_type = 'ip'` entries.
-Token hashes are never returned.
 
 ### 8.4 `POST /api/whitelist`
 
@@ -683,30 +720,10 @@ Auth: master key. Update `label`, `scopes`, `is_active`, or
 `expires_at`. Active connections from this token are re-evaluated against
 the new scopes; if they no longer qualify, they are terminated.
 
-### 8.7 `GET /api/connections`
-
-Auth: master key. List active connections.
-
-Response:
-
-```json
-{
-  "connections": [
-    {
-      "id": "...",
-      "whitelist_id": "...",
-      "transport": "websocket",
-      "filters": { "service": "complete", "level": "warn" },
-      "connected_at": "2026-06-08T14:00:00Z",
-      "lines_sent": 1423
-    }
-  ]
-}
-```
-
 ### 8.8 `DELETE /api/connections/:id`
 
 Auth: master key. Forcibly disconnect an active connection.
+
 
 ---
 
