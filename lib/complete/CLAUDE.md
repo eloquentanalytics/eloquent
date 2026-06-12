@@ -2,17 +2,19 @@
 
 ## Project
 
-Complete is an OpenAI-compatible completion service. It normalizes and synthesizes capabilities (search, reasoning, tools) across heterogeneous upstream providers. Any OpenAI-compatible request can be addressed to it synchronously (`/v1/chat/completions`, the caller blocks for the response) or asynchronously over the queue (`/v1/queue/*`) — and blocking requests are themselves served off the same queue. A migration toward a sync-only DB-polled job-board model with external claimer agents is in progress (see `dev/AGENT_ORCHESTRATION_IMPLEMENTATION_PLAN.md`).
+Complete is the platform's **inference job board**. Callers send OpenAI-compatible chat-completion requests; workers (any LLM client, anywhere — paid API proxies, vLLM nodes, local models) poll the service, claim jobs with a lease, run inference, and post results back. The synchronous endpoint `POST /v1/chat/completions` is a thin facade that posts a job and long-polls until the result is ready (or returns `202` once the wait budget expires). The async job board lives under `/v1/jobs/*`. See `spec/SPEC.md` §1 for the authoritative purpose statement.
 
-**Stack:** TypeScript, Hono, @hono/zod-openapi, Node.js, Postgres, Redis.
+**Stack:** TypeScript, Hono, `@hono/zod-openapi`, Node.js, Postgres. (No Redis. The dependency is still in `package.json` but no `src/` module imports it.)
 
 ## Commands
 
 ```
-npm test                    # unit/contract/mocked/snapshot/property (offline, fast)
-npm run test:integration    # live tests (needs .env.local)
+npm test                    # vitest unit (offline, no env)
+npm run test:integration    # vitest integration (needs .env.local + live Postgres)
+npm run test:watch          # unit in watch mode
 npm run build               # tsc
 npm start                   # node --import tsx src/main.ts
+npm run smoke               # build + node scripts/smoke-job-board.mjs
 ```
 
 ## Local issue tracker
@@ -21,49 +23,63 @@ Taskwarrior is available on this machine. See repo-root `CLAUDE.md` § Local iss
 
 ## Env vars
 
-Loaded from `.env.local` (not auto-loaded — source manually or use `export $(cat .env.local | xargs)`).
+What `src/main.ts` actually reads at boot:
 
-Key variables:
 - `ELOQUENT_API_KEY` — master key (prefix `eqk-`) for `/v1/*` and admin routes
-- `DATABASE_URL` — Postgres connection (`complete` role) for the cross-schema read of `account.api_keys`
-- `ACCOUNT_BASE_URL`, `ACCOUNT_API_KEY` — for delegated key writes to the account service
-- `REDIS_URL` — Redis connection for the async job queue and the key cache
-- `LITELLM_BASE_URL`, `LITELLM_MASTER_KEY` — upstream provider proxy used by `handler.ts` today (slated for replacement; see the implementation plan)
-- `BRAVE_API_KEY` — Brave Search (optional)
+- `MASTER_CALLER_SPECIALIST_ID` — specialist id the master-key caller path posts jobs under
+- `DATABASE_URL` — Postgres connection (`complete` role); required
+- `ACCOUNT_BASE_URL`, `ACCOUNT_API_KEY` — delegated writes to the account service; required
+- `ACCOUNT_INTERNAL_SECRET` — optional HMAC secret for account's internal-gated endpoints (e.g. `POST /api/keys/touch`); without it `touchLastUsed` degrades to a logged no-op
 - `KEY_CACHE_TTL_MS` — in-memory key cache TTL (default `60000`)
+- `WAIT_BUDGET_MS`, `POLL_INTERVAL_MS`, `JOB_DEADLINE_MS`, `CLAIM_WINDOW_MS`, `SWEEP_INTERVAL_MS` — job board timing knobs
+- `PORT`, `NODE_ENV`, `BASE_URL` / `COMPLETE_BASE_URL` — bind port, env tag, canonical public origin for surfaces
+- `LOG_LEVEL`, `TRACE_BUFFER_SIZE` — observability tuning
+
+`.env.local` is not auto-loaded; source it manually before `npm start`.
 
 ### Auth
 
-- `ELOQUENT_API_KEY` is the **master** key (always prefixed with `eqk-`). It authorizes all `/v1/*` endpoints and admin key-management routes.
-- **Issued keys** (`eqk-<random>`, URL-safe base64 of 32 crypto-random bytes) are minted by delegating to the account service's `POST /api/keys`. Only a SHA-256 hash is stored; the plaintext is shown once at issuance.
-- **Key store** — keys live in `account.api_keys`. Reads use a direct cross-schema `SELECT` (documented hot-path exception (a) in `db/bootstrap.sql` and `dev/DATA_MODEL.md`). Writes are delegated to account over HTTP via `src/auth/account-client.ts`.
-- The hot auth path reads through an in-memory TTL cache (`KEY_CACHE_TTL_MS`, default `60000`), so validation does not hit the store on every request. Revocations propagate within the TTL (and immediately on the instance that performed them).
-- Admin key APIs (master key required): `POST /v1/admin/keys`, `GET /v1/admin/keys`, `DELETE /v1/admin/keys/{id}`.
+Auth is **delegated to `eloquentsurfaces/auth`** — there is no hand-rolled validator in this service. `src/server.ts` builds a `KeyValidator` via `createKeyValidator` and mounts it on `/v1/*` with `createAuthMiddleware`. Reads go through an in-memory TTL cache (`KEY_CACHE_TTL_MS`, default `60000`); revocations propagate within the TTL.
+
+- **Master key** (`ELOQUENT_API_KEY`, prefix `eqk-`) bypasses the cache and the `account.api_keys` lookup entirely. Used for admin key-management routes and the master-caller smoke path.
+- **Issued keys** are stored in `account.api_keys` (SHA-256 hash; plaintext shown once). The hot validation path reads via a direct cross-schema `SELECT` — documented hot-path exception (a) in `db/bootstrap.sql`. Writes (mint, revoke, touch) are delegated over HTTP via `AccountClient` from `eloquentsurfaces/auth`.
 
 ### Shared Postgres (schema-per-service)
 
-Complete shares the `eloquent` Postgres instance. Each service owns one schema with full read+write on its own schema and `SELECT`-only on every other schema. Cross-schema reads are granted only for documented exceptions; cross-schema writes are never granted. Complete connects as the dedicated `complete` role and owns the `complete` schema. Provisioning lives in [`db/bootstrap.sql`](../../db/bootstrap.sql); for environments provisioned before the `eloquentcomplete` → `complete` rename, run [`db/rename-complete.sql`](../../db/rename-complete.sql) first.
+Complete owns the `complete` schema in the shared `dial`/`eloquent` Postgres instance and connects as the `complete` role. The only cross-schema reads are `SELECT` on `account.api_keys` and `account.specialists` (the hot-path auth exception). No cross-schema writes are ever attempted — account writes go through `AccountClient`. Provisioning lives in [`db/bootstrap.sql`](../../db/bootstrap.sql). `src/schema.ts` is idempotent and runs on boot.
 
 ## Code style
 
 - ESM (`"type": "module"`) with `.js` extensions in imports
 - Zod + OpenAPI route definitions via `createRoute()` / `app.openapi()`
-- Route registration pattern: define routes in a `routes.ts` file, export a `register*Routes(app, deps)` function, wire it in `main.ts`
+- Route registration pattern: export `register*Routes(app, deps)` from a routes file; wire it in `main.ts`
 - Bearer auth and rate limiting are applied to `/v1/*` in `server.ts`
 
 ## Key paths
 
-- `src/main.ts` — entry point, wires deps
-- `src/server.ts` — Hono app factory, chat completions route
-- `src/handler.ts` — core orchestrator (validation, transforms, provider dispatch)
-- `src/litellm/` — upstream provider client, types, profile building
-- `src/models/routes.ts` — GET /v1/models (managed model listing)
-- `src/auth/` — API key validation; reads `account.api_keys` directly (hot-path exception), delegates writes to the account service via `src/auth/account-client.ts`
-- `src/queue/` — Redis-backed async job queue
-- `src/transform/` — request/response transforms
-- `src/search/` — synthetic search (Brave backend)
-- `test/` — see `dev/TESTING.md` for the full testing pyramid
+- `src/main.ts` — entry point; reads env, builds pool, wires `AccountClient`, mounts surfaces + web shells, starts the sweeper
+- `src/server.ts` — Hono app factory, `/v1/chat/completions` sync facade, auth + rate-limit middleware
+- `src/handler.ts` — sync facade orchestration (`postJob` + `waitForTerminal`)
+- `src/jobs.ts` — job board core: post, claim, heartbeat, result, release, `sweepStale`
+- `src/jobs-routes.ts` — `/v1/jobs/*` (client) and `/v1/jobs/next` + worker endpoints, plus the admin inspector route
+- `src/schema.ts` — Postgres DDL for the `complete` schema; idempotent
+- `src/audit.ts` — job lifecycle audit ledger
+- `src/auth/` — `routes.ts` (admin key APIs), `middleware.ts`, `pg-sql-adapter.ts` (pool → surfaces sql adapter)
+- `src/web/mount.ts` — agent console at `/`, operator dashboard at `/app/`
+- `src/surfaces-mount.ts` — discovery surfaces via `eloquentsurfaces` (`llms.txt`, `robots.txt`, `/.well-known/*`, `/api/surfaces`, `/api/openapi`)
+- `src/observability/` — `createLogger` (journald-only via `eloquentsurfaces/logger`), `TraceBuffer`, admin trace routes
+- `src/rate-limit.ts` — per-key in-memory rate limiter on `/v1/*`
+- `src/worker-sdk.ts` — reference worker client used by the smoke script
 
-## Testing discipline
+## Testing
 
-See `dev/TESTING.md` for layer ownership. Before adding a test, check the table there to find the right layer. Do not duplicate assertions across layers.
+Two configs, two layers:
+
+- `test/unit/**` — `npm test`. Offline, no env vars, ~seconds. Covers auth wiring, jobs state machine, surfaces shape, request logger, web shells.
+- `test/integration/**` — `npm run test:integration`. Needs `.env.local` and a live Postgres. Currently exercises the auth integration path.
+
+See `dev/TESTING.md` for the layer ownership table. Before adding a test, check the table to find the right layer; do not duplicate assertions across layers.
+
+## Trinity workflow
+
+This service follows the monorepo's spec → test → src three-commit cycle. `spec/`, `src/`, and `test/` are each **frozen units** — every commit touches exactly one of the three. CLAUDE.md is not part of the frozen triple and may be updated in standalone `docs(lib/complete): …` commits. See repo-root `CLAUDE.md` § Multi-agent development workflow.
