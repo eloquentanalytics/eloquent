@@ -256,9 +256,15 @@ export async function crashRecovery(deps: SchedulerDeps): Promise<void> {
 
 /**
  * Start the scheduler loop. Returns a cleanup function.
+ *
+ * The caller may pass a shared `MutexSet` so the manual trigger route
+ * (SPEC §6.4) and the cron loop coordinate on the same per-definition
+ * locks. When omitted, a private mutex is created (back-compat).
  */
-export function startScheduler(deps: SchedulerDeps): () => void {
-  const mutex = new MutexSet();
+export function startScheduler(
+  deps: SchedulerDeps,
+  mutex: MutexSet = new MutexSet(),
+): () => void {
 
   // Run crash recovery on boot
   crashRecovery(deps).catch((err) => {

@@ -14,7 +14,7 @@ import { createLogger } from "eloquentsurfaces/logger";
 import { createAgentsApp } from "./app.js";
 import { ensureSchema } from "./schema.js";
 import { createSandboxExecutor } from "./lib/sandbox.js";
-import { startScheduler } from "./lib/scheduler.js";
+import { startScheduler, MutexSet } from "./lib/scheduler.js";
 
 export interface ServiceModule {
   name: "agents";
@@ -74,12 +74,18 @@ const service: ServiceModule = {
 
     const sandbox = createSandboxExecutor();
 
+    // One shared at-most-once mutex (SPEC §6.3 / §6.4): the manual trigger
+    // route and the cron scheduler coordinate on the same per-definition
+    // locks, so a trigger cannot race a cron tick into a double run.
+    const mutex = new MutexSet();
+
     const webRoot = join(dirname(fileURLToPath(import.meta.url)), "web");
 
     const app = createAgentsApp({
       db: sql,
       accountClient,
       sandbox,
+      mutex,
       accountBaseUrl,
       appBaseUrl,
       nodeEnv,
@@ -108,14 +114,18 @@ const service: ServiceModule = {
       console.warn("agents: web surfaces not mounted (distributions not found)");
     }
 
-    // Start scheduler if enabled (SPEC §1)
+    // Start scheduler if enabled (SPEC §1). Pass the shared mutex so the
+    // cron loop and the manual trigger enforce one at-most-once lock set.
     if (schedulerEnabled) {
-      const stopScheduler = startScheduler({
-        db: sql,
-        accountClient,
-        sandbox,
-        nodeEnv,
-      });
+      const stopScheduler = startScheduler(
+        {
+          db: sql,
+          accountClient,
+          sandbox,
+          nodeEnv,
+        },
+        mutex,
+      );
 
       // Attach cleanup to process signals
       const cleanup = () => {
