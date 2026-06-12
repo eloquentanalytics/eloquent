@@ -7,7 +7,7 @@ Two environments, same shape:
 | Host | macOS, services on `localhost:<port>` | One DigitalOcean Droplet `161.35.130.140` |
 | Source | this checkout (`/Users/philipodonnell/Projects/eloquent`) | `/opt/eloquent` (rsync'd; not a git tree) |
 | Process supervisor | `npm run dev --prefix lib/<service>` (tsx watch) | `docker compose` with the bundled `Dockerfile` |
-| Front door | nothing — hit `localhost:<port>` directly | Caddy reverse-proxy by subdomain, auto-TLS via Let's Encrypt |
+| Front door | nothing — hit `localhost:<port>` directly | Caddy reverse-proxy by subdomain, auto-TLS via ACME (ZeroSSL / Let's Encrypt — Caddy picks) |
 | Service env | `lib/<service>/.env.local` per service | one shared `/opt/eloquent/.env` consumed by every container |
 | Postgres | local `postgresql://smsbot:smsbot@localhost:5432/dial` | DO managed Postgres `eloquent-db` (see below) |
 | Persistence between sessions | filesystem | filesystem on Droplet + DO managed Postgres |
@@ -69,11 +69,12 @@ curl -s -u "$SK:" -X POST https://api.stripe.com/v1/webhook_endpoints \
 ### Cloudflare (DNS)
 
 - **Zones**: `eloquentanalytics.com` (id `c908fb3e1faf7b4396e783646a17f3ec`) and `eloquentpolls.com`. The first is what all production subdomains live under; the second carries the polls-product brand.
-- **Auth**: scoped API token, **Zone:DNS:Edit** on both zones. Lives at `/Users/philipodonnell/Projects/eloquentpoll/.env.local` as `CF_API_TOKEN_ZONE_DNS=cfut_…`.
+- **Auth**: scoped API token, **Zone:DNS:Edit** on both zones. Lives at `/Users/philipodonnell/Projects/eloquent/.env.local` as `CF_API_TOKEN_ZONE_DNS=cfut_…` (copied 2026-06-11 from the original at `/Users/philipodonnell/Projects/eloquentpoll/.env.local`, which still holds it too).
 - **No CLI** is installed. Use `curl` against the REST API.
+- **R2**: `R2_*` keys exist in the Droplet `.env` but no current compose service consumes them (pre-monorepo leftovers — see *Vestigial keys* below).
 
 ```bash
-CF=$(grep CF_API_TOKEN_ZONE_DNS /Users/philipodonnell/Projects/eloquentpoll/.env.local | cut -d= -f2)
+CF=$(grep CF_API_TOKEN_ZONE_DNS /Users/philipodonnell/Projects/eloquent/.env.local | cut -d= -f2)
 ZONE=c908fb3e1faf7b4396e783646a17f3ec   # eloquentanalytics.com
 
 # Verify the token works
@@ -87,6 +88,15 @@ curl -s -X POST -H "Authorization: Bearer $CF" -H "Content-Type: application/jso
 
 `proxied: false` matters — Caddy provisions the TLS certificate itself via HTTP-01, so the record must point straight at the Droplet, not through Cloudflare's proxy.
 
+### Coinbase Developer Platform (x402 / USDC deposits)
+
+- Used by **polls** (and the account x402 deposit surface, SPEC §6.6) for
+  crypto deposits via the x402 facilitator.
+- **Keys**: `CDP_API_KEY_ID` / `CDP_API_KEY_SECRET` in the Droplet `.env`,
+  alongside `X402_FACILITATOR_URL` and `X402_RECEIVE_ADDRESS`. New keys come
+  from the CDP dashboard (portal.cdp.coinbase.com) under the same account
+  that owns the receive address — there is no CLI; it's dashboard-only.
+
 ### GitHub
 
 - **Repo**: `eloquentanalytics/eloquentmonorepo`. Single monorepo, one branch (`main`) deploys.
@@ -95,15 +105,20 @@ curl -s -X POST -H "Authorization: Bearer $CF" -H "Content-Type: application/jso
 
 ```bash
 gh repo view eloquentanalytics/eloquentmonorepo
-gh pr list                      # nothing usually — we mostly push directly
+gh pr list                      # impl-agent PRs awaiting /impl-review
 ```
+
+Code changes flow through the three-skill chain in CLAUDE.md (`/architect` →
+`/impl` → `/impl-review`): impl agents push `impl/<svc>-<task>` branches and
+open PRs; the review gate merges with `--merge` (never squash) to preserve
+the spec → test → src commit sequence.
 
 ### Postgres (DO managed)
 
 - **Cluster**: `eloquent-db`, id `227f8ee1-0720-481a-a8ad-47255930bbdc`, Postgres 16, region `nyc3`, 1 node, 1 GB RAM.
 - **Host**: `eloquent-db-do-user-38131214-0.j.db.ondigitalocean.com:25060`, SSL required.
 - **Database**: `eloquent` (the actual app DB; `defaultdb` is unused).
-- **One role + one schema per service.** Roles are created by `doctl databases user create <cluster-id> <name>` and start with NO schema. Bootstrap each new service by connecting as `doadmin` and running `CREATE SCHEMA <svc> AUTHORIZATION <svc>; ALTER ROLE <svc> SET search_path TO <svc>, public;`. Tables go in the service-owned schema; `pgcrypto` (for `gen_random_uuid()`) is enabled once per cluster.
+- **One role + one schema per service**, provisioned by **`db/bootstrap.sql`** (idempotent — run it as `doadmin` with the per-role password `-v` vars; passwords must match the `*_DATABASE_URL`s in the Droplet `.env`). It creates roles + schemas + search_paths AND the **blanket cross-schema read matrix** (decision `dev/decisions/0003-blanket-read-grants.md`): every role gets USAGE+SELECT on every other schema, writes stay own-schema-only. Don't hand-run `CREATE SCHEMA` for new services — add them to the role array in bootstrap.sql and rerun. Verify after a rerun: the (owner,reader) USAGE pair count over the 8 roles should be 8×7 = 56. `pgcrypto` is enabled once per cluster.
 
 ```bash
 # List users + DBs + the doadmin connection string with embedded password
@@ -134,7 +149,7 @@ Real secrets are gitignored. The repo's `*.env.example` files document the **sha
 
 | Path | What |
 |---|---|
-| `/Users/philipodonnell/Projects/eloquent/.env.local` | `DIGITALOCEAN_ACCESS_TOKEN` |
+| `/Users/philipodonnell/Projects/eloquent/.env.local` | `DIGITALOCEAN_ACCESS_TOKEN`, `CF_API_TOKEN_ZONE_DNS` |
 | `/Users/philipodonnell/Projects/eloquent/lib/<svc>/.env.local` | per-service local-dev env (Auth0 client id, Stripe test key, Postgres URL, etc.) |
 | `/Users/philipodonnell/Projects/eloquentpoll/.env.local` | known-good reference values for shared things: `STRIPE_SECRET_KEY` (test), `CF_API_TOKEN_ZONE_DNS`, `AUTH0_DOMAIN`, `AUTH0_SECRET` |
 | `/Users/philipodonnell/Projects/eloquentpoll/.env.production` | known-good live-mode `STRIPE_SECRET_KEY=sk_live_…` |
@@ -153,6 +168,32 @@ ssh -i ~/.ssh/eloquent_do root@161.35.130.140 \
 ```
 
 A malformed line keeps the next-restarted container in a crash loop — always `docker compose logs <svc> --tail 30` after `up -d`.
+
+### Internal service keys — how to mint them
+
+Since the eloquentsurfaces/auth adoption (2026-06-11, `lib/surfaces/spec/auth.md`)
+every service authenticates the same three ways. When standing up a new
+service or rotating:
+
+| Key | What it is | How to get one |
+|---|---|---|
+| `ELOQUENT_API_KEY__<SVC>` | The service's **master key** (string-equality bypass in its own validator — never stored in any DB) | Generate locally: `node -e 'console.log("eqk-"+require("crypto").randomBytes(32).toString("base64url"))'` and append to the Droplet `.env` |
+| `ACCOUNT_API_KEY__<SVC>` | Bearer the service uses when calling account over HTTP | Mint a **service key**: `curl -X POST https://account.eloquentanalytics.com/api/keys -H "Authorization: Bearer $ANY_EXISTING_SERVICE_KEY" -H "Content-Type: application/json" -d '{"label":"<svc>-service"}'` — the plaintext is shown once (containers don't publish ports to the Droplet host; use the public URL or `docker exec`) |
+| `ACCOUNT_INTERNAL_SECRET` | Shared HMAC secret for account's internal write gate (`X-Account-Internal-Auth`) | One value, already in `.env`; inject into every adopter's compose stanza. The gate ALSO checks `ACCOUNT_INTERNAL_IP_ALLOWLIST` — the docker network CIDR must be in it or signed calls still 403 |
+
+Optional everywhere: a service missing `ACCOUNT_INTERNAL_SECRET` keeps
+working — gated writes throw client-side and `last_used_at` touches are
+skipped (never failed requests).
+
+### Vestigial keys (Droplet `.env`)
+
+Present but consumed by **no current compose service** — pre-monorepo
+leftovers (SMSBot / litellm-proxy era), candidates for pruning on the next
+`.env` hygiene pass: `AXIOM_*` (log shipping retired 2026-06 — logging is
+journald-only), `BRAVE_API_KEY`, `OPENROUTER_API_TOKEN`,
+`LITELLM_MASTER_KEY`, `PROXY_API_KEY`, `R2_*`. Take the timestamped `.env`
+backup before pruning, and remember a stale reference only *warns* at
+compose-interpolation time (see below).
 
 ### Suffixed env-var naming pattern
 
