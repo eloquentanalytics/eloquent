@@ -277,6 +277,9 @@ describe("§10 audit emits — sweepStale", () => {
     const expired1 = rowAt({
       id: "00000000-0000-0000-0000-00000000ee01",
       status: "expired",
+      // Past deadline so deadline_overran_by_ms is a sane non-negative number
+      // (spec §10.9 — `job.expired` carries both the deadline and the overrun).
+      deadline_at: new Date(Date.now() - 5_000),
     });
 
     const pool = new CapturingPool(({ text }) => {
@@ -304,6 +307,14 @@ describe("§10 audit emits — sweepStale", () => {
       expect(payload.lease_overran).toBe(true);
       expect(payload).toHaveProperty("worker_specialist_id");
       expect(payload).not.toHaveProperty("claim_epoch");
+    }
+
+    // job.expired payload should record the deadline AND the overrun (§10.9).
+    for (const emit of expiredEmits) {
+      const payload = payloadOf(emit);
+      expect(payload).toHaveProperty("deadline_at");
+      expect(typeof payload.deadline_overran_by_ms).toBe("number");
+      expect(payload.deadline_overran_by_ms as number).toBeGreaterThanOrEqual(0);
     }
   });
 });
