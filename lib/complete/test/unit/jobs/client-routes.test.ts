@@ -45,16 +45,33 @@ function rowAt(over: Partial<JobRow> = {}): JobRow {
   };
 }
 
-function createApp(pool: CapturingPool) {
+type AuthOverride =
+  | { kind: "caller"; specialistId: string }
+  | { kind: "master" }
+  | { kind: "none" };
+
+function createApp(pool: CapturingPool, auth: AuthOverride = { kind: "caller", specialistId: CALLER_ID }) {
   const app = new OpenAPIHono();
   app.use(async (c, next) => {
-    (c as unknown as { set(k: string, v: unknown): void }).set("eqAuth", {
-      specialistId: CALLER_ID,
-      email: null,
-      isMaster: false,
-      isOwner: false,
-      method: "bearer",
-    });
+    const setter = c as unknown as { set(k: string, v: unknown): void };
+    if (auth.kind === "caller") {
+      setter.set("eqAuth", {
+        specialistId: auth.specialistId,
+        email: null,
+        isMaster: false,
+        isOwner: false,
+        method: "bearer",
+      });
+    } else if (auth.kind === "master") {
+      setter.set("eqAuth", {
+        specialistId: null,
+        email: null,
+        isMaster: true,
+        isOwner: true,
+        method: "master",
+      });
+    }
+    // kind === "none" leaves eqAuth unset.
     await next();
   });
   registerClientJobRoutes(app, {
@@ -62,6 +79,24 @@ function createApp(pool: CapturingPool) {
     jobDeadlineMs: 600_000,
   });
   return app;
+}
+
+/**
+ * §5.10 — canonical recursive sort, matching the post-D4 `hashRequest`
+ * implementation. Used by the idempotency-replay test to construct a
+ * row whose `request_hash` will match the hash produced by `postJob`
+ * for the same body.
+ */
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[k] = canonicalize((value as Record<string, unknown>)[k]);
+    }
+    return sorted;
+  }
+  return value;
 }
 
 describe("POST /v1/jobs (async submit) — specialist_id required (§5.3.2)", () => {
@@ -167,12 +202,7 @@ describe("POST /v1/jobs (async submit) — specialist_id required (§5.3.2)", ()
       idempotency_key: "ik-1",
       status: "delivered",
       request_hash: createHash("sha256")
-        .update(
-          JSON.stringify(
-            requestBody,
-            Object.keys(requestBody).sort(),
-          ),
-        )
+        .update(JSON.stringify(canonicalize(requestBody)))
         .digest("hex"),
     });
 
@@ -400,6 +430,76 @@ describe("DELETE /v1/jobs/{id}", () => {
 
     const res = await app.request(`/v1/jobs/${randomUUID()}`, { method: "DELETE" });
     expect(res.status).toBe(404);
+  });
+
+  /**
+   * §4.19 / §5.10 — caller binding on DELETE.
+   *
+   *   The requester's caller_specialist_id MUST match the row's
+   *   caller_specialist_id, OR the bearer must be the master key. A
+   *   mismatch is reported as 404 (per the §5.4 envelope, "row not found"
+   *   and "principal not permitted" are merged to avoid leaking
+   *   existence).
+   */
+  it("returns 404 when a foreign caller tries to cancel another caller's job (§4.19)", async () => {
+    const FOREIGN_CALLER = randomUUID();
+    const ownedRow = rowAt({ status: "pending" }); // caller_specialist_id = CALLER_ID
+    const pool = new CapturingPool(({ text }) =>
+      /^SELECT/i.test(text)
+        ? { rows: [ownedRow], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const app = createApp(pool, { kind: "caller", specialistId: FOREIGN_CALLER });
+
+    const res = await app.request(`/v1/jobs/${ownedRow.id}`, { method: "DELETE" });
+    expect(res.status).toBe(404);
+    // Must NOT have issued the UPDATE — the gate runs before cancelJob.
+    expect(pool.findQueryRegex(/^UPDATE jobs/i)).toBeUndefined();
+  });
+
+  it("returns 200 when the owning caller cancels their own job (§4.19)", async () => {
+    const pending = rowAt({ status: "pending" });
+    const cancelled = rowAt({ id: pending.id, status: "cancelled" });
+    const pool = new CapturingPool(({ text }) => {
+      if (/^SELECT/i.test(text)) return { rows: [pending], rowCount: 1 };
+      if (/^UPDATE jobs/i.test(text)) return { rows: [cancelled], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    });
+    const app = createApp(pool, { kind: "caller", specialistId: pending.caller_specialist_id });
+
+    const res = await app.request(`/v1/jobs/${pending.id}`, { method: "DELETE" });
+    expect(res.status).toBe(200);
+    const json: { id: string; status: string } = await res.json();
+    expect(json.status).toBe("cancelled");
+  });
+
+  it("returns 200 when the master key cancels any caller's job (§4.18 master bypass)", async () => {
+    const pending = rowAt({ status: "pending" });
+    const cancelled = rowAt({ id: pending.id, status: "cancelled" });
+    const pool = new CapturingPool(({ text }) => {
+      if (/^SELECT/i.test(text)) return { rows: [pending], rowCount: 1 };
+      if (/^UPDATE jobs/i.test(text)) return { rows: [cancelled], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    });
+    const app = createApp(pool, { kind: "master" });
+
+    const res = await app.request(`/v1/jobs/${pending.id}`, { method: "DELETE" });
+    expect(res.status).toBe(200);
+    const json: { id: string; status: string } = await res.json();
+    expect(json.status).toBe("cancelled");
+  });
+
+  it("returns 401 when there is no auth context (no caller, not master)", async () => {
+    const pending = rowAt({ status: "pending" });
+    const pool = new CapturingPool(({ text }) =>
+      /^SELECT/i.test(text)
+        ? { rows: [pending], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const app = createApp(pool, { kind: "none" });
+
+    const res = await app.request(`/v1/jobs/${pending.id}`, { method: "DELETE" });
+    expect(res.status).toBe(401);
   });
 });
 
