@@ -9,6 +9,12 @@ Approved interface for automation at `GET /`. Optimized per
 - Every control maps 1:1 to a documented JSON endpoint
 - Verifiability over persuasion
 - No build step, no framework — plain ESM + inline CSS
+- All styling is a small inline `<style>` block:
+  - Font: monospace throughout (`ui-monospace, SFMono-Regular, Menlo, "Courier New", monospace`)
+  - Minimum font size: 0.875rem (14px) for all visible text — labels, table cells, code blocks, nav; nothing smaller
+  - Body text: `#222` on `#fff`; muted/secondary text no lighter than `#444` (WCAG AA 4.5:1 floor)
+  - Explicit `@media (prefers-color-scheme: dark)` overrides — never rely on browser auto-inversion
+  - Large targets; one obvious primary action per section; destructive actions visually distinct (border + explicit label), never color-only
 - Delegates discovery to eloquentsurfaces
 
 ## 2. The four questions
