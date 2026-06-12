@@ -9,6 +9,7 @@ import {
   listApiKeys,
   listServiceKeys,
   touchLastUsed,
+  validateApiKey,
 } from "../lib/api-keys.js";
 
 export interface KeyRouteDeps {
@@ -99,10 +100,42 @@ export function createKeyRoutes(deps: KeyRouteDeps): Hono {
     return c.json(keys);
   });
 
+  // Validate a key and touch it in one call (authenticated + internal gate).
+  // SPEC §6.3. The single service-to-service key-validation endpoint that
+  // makes account the sole owner of API-key validation: siblings present a
+  // plaintext bearer token and receive the verdict, instead of running their
+  // own cross-schema SELECT on account.api_keys. A mutate tool — the on-hit
+  // fire-and-forget last_used_at touch (§5.2 step 7) is a state effect.
+  // Registered before the :id route so "lookup" is never captured as a key id.
+  app.post("/api/keys/lookup", internalGate, async (c) => {
+    const body = await c.req.json().catch(() => ({} as { key?: unknown }));
+    if (typeof body.key !== "string" || body.key.length === 0) {
+      return c.json({ error: "key is required" }, 400);
+    }
+    // §5.2 hot-path lookup + fire-and-forget touch, all owned by account.
+    const result = await validateApiKey(db, body.key);
+    if (!result) {
+      // Single 404 collapses every rejection reason (§5.2). Distinguishable
+      // from the caller's own auth failing (401 bearer / 403 internal gate),
+      // which short-circuit before this body runs.
+      return c.json({ valid: false }, 404);
+    }
+    return c.json({
+      valid: true,
+      specialistId: result.specialistId,
+      email: result.email,
+      isOwner: result.isOwner,
+      keyId: result.keyId,
+      keyPrefix: result.keyPrefix,
+    });
+  });
+
   // Touch a key's last_used_at by hash (authenticated + internal gate).
   // SPEC §6.3; delegation target for sibling services whose roles hold
   // SELECT-only on account.api_keys (decision 0001). Registered before
   // the :id route so "touch" is never captured as a key id.
+  // Deprecated-pending-migration: collapses into /api/keys/lookup once
+  // siblings adopt it (the validation hit performs the touch for them).
   app.post("/api/keys/touch", internalGate, async (c) => {
     const body = await c.req.json().catch(() => ({} as { key_hash?: unknown }));
     if (typeof body.key_hash !== "string" || body.key_hash.length === 0) {
