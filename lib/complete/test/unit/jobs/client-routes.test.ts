@@ -473,3 +473,359 @@ describe("POST /v1/chat/completions wait-budget timeout (§5.2.2)", () => {
     expect(json.status_url).toBe(`/v1/jobs/${pendingRow.id}`);
   });
 });
+
+/**
+ * D8 (trinity 2026-06-11) — response headers required by SPEC §5.2.1,
+ * §5.2.2, §5.3. Every response on the /v1/jobs and /v1/chat/completions
+ * code paths must carry `x-eq-job-id` (once the job row is known),
+ * `x-eq-correlation-id` (always), and `x-eq-cache` (`hit` when the post
+ * idempotency-replayed a row, `miss` when it inserted a new one). The
+ * 202 path additionally stamps `Retry-After` (integer seconds, equal
+ * to `retry_after_ms / 1000`).
+ */
+describe("POST /v1/jobs response headers (D8 — §5.2.1, §5.3)", () => {
+  it("stamps x-eq-job-id, x-eq-correlation-id, x-eq-cache=miss, Retry-After on a fresh-insert 202", async () => {
+    const inserted = rowAt({ status: "pending" });
+    const pool = new CapturingPool(({ text }) =>
+      /^INSERT INTO jobs/i.test(text)
+        ? { rows: [inserted], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const app = createApp(pool);
+
+    const res = await app.request("/v1/jobs", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-request-id": "corr-fresh-1",
+      },
+      body: JSON.stringify({
+        model: "m",
+        specialist_id: SPECIALIST_ID,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+
+    expect(res.status).toBe(202);
+    expect(res.headers.get("x-eq-job-id")).toBe(inserted.id);
+    expect(res.headers.get("x-eq-correlation-id")).toBe("corr-fresh-1");
+    expect(res.headers.get("x-eq-cache")).toBe("miss");
+    // retry_after_ms is 1000 → Retry-After: "1".
+    expect(res.headers.get("retry-after")).toBe("1");
+  });
+
+  it("stamps x-eq-cache=hit when the submit is an idempotency replay", async () => {
+    const { createHash } = await import("node:crypto");
+    const requestBody = {
+      model: "m",
+      specialist_id: SPECIALIST_ID,
+      messages: [{ role: "user", content: "hi" }],
+    };
+    const existing = rowAt({
+      idempotency_key: "ik-replay-1",
+      status: "delivered",
+      request_hash: createHash("sha256")
+        .update(JSON.stringify(requestBody, Object.keys(requestBody).sort()))
+        .digest("hex"),
+    });
+    const pool = new CapturingPool(({ text }) =>
+      /SELECT \* FROM jobs/i.test(text)
+        ? { rows: [existing], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const app = createApp(pool);
+
+    const res = await app.request("/v1/jobs", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": "ik-replay-1",
+        "x-request-id": "corr-replay-1",
+      },
+      body: JSON.stringify(requestBody),
+    });
+
+    expect(res.status).toBe(202);
+    expect(res.headers.get("x-eq-job-id")).toBe(existing.id);
+    expect(res.headers.get("x-eq-correlation-id")).toBe("corr-replay-1");
+    expect(res.headers.get("x-eq-cache")).toBe("hit");
+    expect(res.headers.get("retry-after")).toBe("1");
+  });
+});
+
+/**
+ * D10 (trinity 2026-06-11) — POST /v1/jobs/{id}/result must reject a
+ * body that carries both `result` and `error` with 400. The pre-fix
+ * code used `z.union` which silently accepted the first variant and
+ * wrote `delivered`, discarding the error.
+ */
+describe("POST /v1/jobs/{id}/result body discriminator (D10 — §5.6)", () => {
+  it("rejects 400 when the body has BOTH `result` AND `error`", async () => {
+    const pool = new CapturingPool();
+    // Reuse the worker-routes registration; we need a worker-context auth.
+    const { registerWorkerRoutes } = await import("../../../src/jobs-routes.js");
+    const app = new OpenAPIHono();
+    app.use(async (c, next) => {
+      (c as unknown as { set(k: string, v: unknown): void }).set("eqAuth", {
+        specialistId: SPECIALIST_ID,
+        email: null,
+        isMaster: false,
+        isOwner: false,
+        method: "bearer",
+      });
+      await next();
+    });
+    registerWorkerRoutes(app, { pool: pool as never, claimWindowMs: 30_000 });
+
+    const res = await app.request(`/v1/jobs/${randomUUID()}/result`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        result: { id: "r" },
+        error: { error: { type: "upstream_error", message: "boom" } },
+      }),
+    });
+
+    expect(res.status).toBe(400);
+    // And the route must NOT have issued an UPDATE: a `delivered` write
+    // would silently win the discriminator race.
+    const update = pool.findQueryRegex(/^UPDATE jobs/i);
+    expect(update, "no UPDATE should be issued on a both-keys body").toBeUndefined();
+  });
+});
+
+/**
+ * D15 (trinity 2026-06-11) — `deadline_ms` body override and the
+ * `JOB_MAX_DEADLINE_MS` ceiling (SPEC §5.3, §5.2). The body's
+ * `deadline_ms` field must override the deps default; the effective
+ * value is `min(body.deadline_ms, JOB_MAX_DEADLINE_MS=3_600_000)`.
+ */
+describe("POST /v1/jobs `deadline_ms` body override (D15 — §5.3)", () => {
+  it("uses body deadline_ms (when smaller than the ceiling) to compute deadline_at", async () => {
+    const inserted = rowAt({ status: "pending" });
+    const pool = new CapturingPool(({ text }) =>
+      /^INSERT INTO jobs/i.test(text)
+        ? { rows: [inserted], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const app = createApp(pool);
+
+    const before = Date.now();
+    const bodyDeadlineMs = 120_000; // 2 minutes, well below the 1-hour ceiling.
+    const res = await app.request("/v1/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "m",
+        specialist_id: SPECIALIST_ID,
+        messages: [{ role: "user", content: "hi" }],
+        deadline_ms: bodyDeadlineMs,
+      }),
+    });
+    const after = Date.now();
+
+    expect(res.status).toBe(202);
+    const insert = pool.findQueryRegex(/^INSERT INTO jobs/i);
+    expect(insert).toBeDefined();
+    // The deadline argument is the last bound value in the INSERT (see
+    // postJob). It must fall within [before+ms, after+ms].
+    const deadlineArg = insert!.values.find(
+      (v): v is Date => v instanceof Date,
+    );
+    expect(deadlineArg).toBeDefined();
+    const lower = before + bodyDeadlineMs;
+    const upper = after + bodyDeadlineMs;
+    expect(deadlineArg!.getTime()).toBeGreaterThanOrEqual(lower);
+    expect(deadlineArg!.getTime()).toBeLessThanOrEqual(upper);
+  });
+
+  it("clamps body deadline_ms to JOB_MAX_DEADLINE_MS=3_600_000 when it exceeds the ceiling", async () => {
+    const inserted = rowAt({ status: "pending" });
+    const pool = new CapturingPool(({ text }) =>
+      /^INSERT INTO jobs/i.test(text)
+        ? { rows: [inserted], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    // jobDeadlineMs is set high enough that it does NOT win the min().
+    const app = (() => {
+      const inner = new OpenAPIHono();
+      inner.use(async (c, next) => {
+        (c as unknown as { set(k: string, v: unknown): void }).set("eqAuth", {
+          specialistId: CALLER_ID,
+          email: null,
+          isMaster: false,
+          isOwner: false,
+          method: "bearer",
+        });
+        await next();
+      });
+      registerClientJobRoutes(inner, {
+        pool: pool as never,
+        // Larger than the spec ceiling — the body's even-larger value
+        // should still be clamped to JOB_MAX_DEADLINE_MS.
+        jobDeadlineMs: 86_400_000,
+      });
+      return inner;
+    })();
+
+    const before = Date.now();
+    const ceilingMs = 3_600_000;
+    const res = await app.request("/v1/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "m",
+        specialist_id: SPECIALIST_ID,
+        messages: [{ role: "user", content: "hi" }],
+        deadline_ms: ceilingMs * 10, // way over the ceiling
+      }),
+    });
+    const after = Date.now();
+
+    expect(res.status).toBe(202);
+    const insert = pool.findQueryRegex(/^INSERT INTO jobs/i);
+    expect(insert).toBeDefined();
+    const deadlineArg = insert!.values.find(
+      (v): v is Date => v instanceof Date,
+    );
+    expect(deadlineArg).toBeDefined();
+    expect(deadlineArg!.getTime()).toBeGreaterThanOrEqual(before + ceilingMs);
+    expect(deadlineArg!.getTime()).toBeLessThanOrEqual(after + ceilingMs);
+  });
+
+  it("falls back to deps.jobDeadlineMs when the body has no deadline_ms", async () => {
+    const inserted = rowAt({ status: "pending" });
+    const pool = new CapturingPool(({ text }) =>
+      /^INSERT INTO jobs/i.test(text)
+        ? { rows: [inserted], rowCount: 1 }
+        : { rows: [], rowCount: 0 },
+    );
+    const app = createApp(pool); // jobDeadlineMs = 600_000
+
+    const before = Date.now();
+    const res = await app.request("/v1/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "m",
+        specialist_id: SPECIALIST_ID,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    const after = Date.now();
+
+    expect(res.status).toBe(202);
+    const insert = pool.findQueryRegex(/^INSERT INTO jobs/i);
+    expect(insert).toBeDefined();
+    const deadlineArg = insert!.values.find(
+      (v): v is Date => v instanceof Date,
+    );
+    expect(deadlineArg).toBeDefined();
+    expect(deadlineArg!.getTime()).toBeGreaterThanOrEqual(before + 600_000);
+    expect(deadlineArg!.getTime()).toBeLessThanOrEqual(after + 600_000);
+  });
+});
+
+/**
+ * D8 (trinity 2026-06-11) — the §5.2 sync facade must stamp the same
+ * x-eq-* headers on every response in the chain. On 202 (wait-budget
+ * pending) we additionally stamp `Retry-After`.
+ */
+describe("POST /v1/chat/completions response headers (D8 — §5.2.1, §5.2.2)", () => {
+  it("stamps x-eq-job-id, x-eq-correlation-id, x-eq-cache=miss, Retry-After on the 202 pending response", async () => {
+    const { createApp: createServerApp } = await import("../../../src/server.js");
+    const pendingRow = rowAt({ status: "pending" });
+    const pool = new CapturingPool(({ text }) => {
+      if (/^INSERT INTO jobs/i.test(text)) {
+        return { rows: [pendingRow], rowCount: 1 };
+      }
+      if (/SELECT \* FROM jobs WHERE id/i.test(text)) {
+        return { rows: [pendingRow], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+
+    const app = createServerApp(
+      {
+        pool: pool as never,
+        waitBudgetMs: 50,
+        pollIntervalMs: 10,
+        jobDeadlineMs: 600_000,
+        eloquentApiKey: "eqk-test-master",
+      },
+      { masterCallerSpecialistId: CALLER_ID },
+    );
+
+    const res = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer eqk-test-master",
+        "x-request-id": "corr-sync-1",
+      },
+      body: JSON.stringify({
+        model: "m",
+        specialist_id: SPECIALIST_ID,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+
+    expect(res.status).toBe(202);
+    expect(res.headers.get("x-eq-job-id")).toBe(pendingRow.id);
+    expect(res.headers.get("x-eq-correlation-id")).toBe("corr-sync-1");
+    expect(res.headers.get("x-eq-cache")).toBe("miss");
+    expect(res.headers.get("retry-after")).toBe("1");
+  });
+
+  it("stamps the x-eq-* headers on a 200 delivered response (no Retry-After)", async () => {
+    const { createApp: createServerApp } = await import("../../../src/server.js");
+    const delivered = rowAt({
+      status: "delivered",
+      result_json: {
+        id: "chatcmpl-headers",
+        object: "chat.completion",
+        choices: [{ message: { role: "assistant", content: "ok" } }],
+      } as never,
+    });
+    const pool = new CapturingPool(({ text }) => {
+      if (/^INSERT INTO jobs/i.test(text)) {
+        return { rows: [delivered], rowCount: 1 };
+      }
+      if (/SELECT \* FROM jobs WHERE id/i.test(text)) {
+        return { rows: [delivered], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+
+    const app = createServerApp(
+      {
+        pool: pool as never,
+        waitBudgetMs: 50,
+        pollIntervalMs: 10,
+        jobDeadlineMs: 600_000,
+        eloquentApiKey: "eqk-test-master",
+      },
+      { masterCallerSpecialistId: CALLER_ID },
+    );
+
+    const res = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer eqk-test-master",
+        "x-request-id": "corr-sync-200",
+      },
+      body: JSON.stringify({
+        model: "m",
+        specialist_id: SPECIALIST_ID,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-eq-job-id")).toBe(delivered.id);
+    expect(res.headers.get("x-eq-correlation-id")).toBe("corr-sync-200");
+    expect(res.headers.get("x-eq-cache")).toBe("miss");
+    expect(res.headers.get("retry-after")).toBeNull();
+  });
+});
