@@ -473,9 +473,14 @@ const cancelRoute = createRoute({
       },
       description: "Cancel accepted (§5.10); idempotent on terminal rows",
     },
+    401: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "No caller specialist resolved for this key (§4.19)",
+    },
     404: {
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
-      description: "Job not found",
+      description:
+        "Job not found, OR principal not permitted (§5 status table merges these to avoid leaking existence)",
     },
   },
 });
@@ -607,14 +612,40 @@ export function registerClientJobRoutes(
     const { id } = c.req.valid("param");
     const correlationId =
       (c.req.header("x-request-id") as string | undefined) ?? null;
-    const requesterSpecialistId = getAuth(c)?.specialistId ?? null;
+    const auth = getAuth(c);
+    const requesterSpecialistId = auth?.specialistId ?? null;
+    const isMaster = auth?.isMaster === true;
+
+    // §4.19 — the requester must resolve to either a specialist (issued
+    // key) or the master key. An unauthenticated request, or an issued
+    // key whose row resolved with no specialist binding, gets the same
+    // 401 envelope the worker routes use.
+    if (!isMaster && requesterSpecialistId == null) {
+      return c.json(
+        errorEnvelope(
+          "No caller specialist resolved for this key",
+          "authentication_error",
+        ),
+        401,
+      );
+    }
 
     const existing = await getJob(deps.pool, id);
     if (!existing) {
       return c.json(errorEnvelope("Not found", "invalid_request_error"), 404);
     }
+
+    // §4.19 caller binding. Master bypasses (§4.18). A mismatch is
+    // reported as 404 — per the §5 status table, "row not found" and
+    // "principal not permitted" are merged to avoid leaking existence.
+    if (!isMaster && requesterSpecialistId !== existing.caller_specialist_id) {
+      return c.json(errorEnvelope("Not found", "invalid_request_error"), 404);
+    }
+
     const row = await cancelJob(deps.pool, {
       jobId: id,
+      // For master callers we attribute the cancel to the row's caller
+      // specialist (master has no specialist binding).
       requesterSpecialistId: requesterSpecialistId ?? existing.caller_specialist_id,
       correlationId,
     });

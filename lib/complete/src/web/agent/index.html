@@ -95,7 +95,7 @@
   <section id="context" aria-labelledby="context-h" hidden>
     <h2 id="context-h">Current context</h2>
     <dl id="context-dl"></dl>
-    <p class="muted">Queue-depth fields are populated once a summary endpoint lands (follow-up task; see <code>SPEC.md</code> §5.11 / task 34).</p>
+    <p class="muted">Identity (specialist <code>kind</code>) is read from the connected key's row in <code>account.api_keys</code> and gates worker vs caller routes (per <code>SPEC.md</code> §4.3). Queue-depth fields are populated once a summary endpoint lands (follow-up task; see <code>SPEC.md</code> §5.11 / task 34).</p>
   </section>
 
   <section id="submit" aria-labelledby="submit-h">
@@ -183,7 +183,7 @@
 
   <section id="keys" aria-labelledby="keys-h">
     <h2 id="keys-h">API keys (admin)</h2>
-    <p class="muted">The <code>/v1/admin/*</code> routes require the master key (per <code>SPEC.md</code> §4.3). For non-master callers the list will return a 401 envelope; for master callers the list shows every issued key across the service. Honest TBD: revoke currently returns <code>404</code> upstream; see follow-up.</p>
+    <p class="muted">The <code>/v1/admin/*</code> routes require the master key (per <code>SPEC.md</code> §4.3). For non-master callers the list will return a 401 envelope; for master callers the list shows every issued key across the service.</p>
     <form id="keys-form">
       <button type="submit">List keys</button>
     </form>
@@ -216,21 +216,21 @@
         <tr><td>POST</td><td><code>/v1/jobs/{id}/release</code></td><td>Worker: abandon claim</td><td>write</td></tr>
         <tr><td>GET</td><td><code>/v1/admin/keys</code></td><td>List API keys (master-only)</td><td>read</td></tr>
         <tr><td>POST</td><td><code>/v1/admin/keys</code></td><td>Issue API key (master-only)</td><td>write</td></tr>
-        <tr><td>DELETE</td><td><code>/v1/admin/keys/{id}</code></td><td>Revoke API key (master-only; 404 today)</td><td>destructive</td></tr>
+        <tr><td>DELETE</td><td><code>/v1/admin/keys/{id}</code></td><td>Revoke API key (master-only)</td><td>destructive</td></tr>
       </tbody>
     </table>
   </section>
 
   <section id="discovery" aria-labelledby="discovery-h">
     <h2 id="discovery-h">Discovery (machine-readable endpoints)</h2>
-    <p class="muted">Some of these are TBD until <code>lib/surfaces</code> is wired into complete (see <code>web-agent.md</code> §8); they may return 404 today. The OpenAPI doc is live.</p>
+    <p class="muted">The full discovery surface is live (mounted by <code>lib/surfaces</code>; see <code>SPEC.md</code> §9.3).</p>
     <ul>
-      <li><a href="/openapi.json">/openapi.json</a> — OpenAPI specification (live)</li>
-      <li><a href="/llms.txt">/llms.txt</a> — LLM-readable service description (TBD)</li>
-      <li><a href="/robots.txt">/robots.txt</a> — robots policy (TBD)</li>
-      <li><a href="/api/surfaces">/api/surfaces</a> — surface catalog (TBD)</li>
-      <li><a href="/.well-known/agent.json">/.well-known/agent.json</a> — A2A card (TBD)</li>
-      <li><a href="/.well-known/mcp.json">/.well-known/mcp.json</a> — MCP server card (TBD)</li>
+      <li><a href="/openapi.json">/openapi.json</a> — OpenAPI specification</li>
+      <li><a href="/llms.txt">/llms.txt</a> — LLM-readable service description</li>
+      <li><a href="/robots.txt">/robots.txt</a> — robots policy</li>
+      <li><a href="/api/surfaces">/api/surfaces</a> — surface catalog</li>
+      <li><a href="/.well-known/agent.json">/.well-known/agent.json</a> — A2A card</li>
+      <li><a href="/.well-known/mcp.json">/.well-known/mcp.json</a> — MCP server card</li>
     </ul>
   </section>
 </main>

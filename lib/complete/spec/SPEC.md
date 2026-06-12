@@ -157,6 +157,9 @@ on insert; where indicated they are also advanced on update. Identifier
 generation, defaulting, and table-creation are idempotent: re-running
 the bootstrap against an existing store is a no-op.
 
+Earlier drafts described an `idempotency_replays` table for non-job
+idempotent operations; it has been removed pending a concrete consumer.
+
 #### Table: `jobs`
 
 The canonical job record. One row per submitted chat-completion. Every
@@ -223,27 +226,6 @@ lease, because the row has a single eligible reader (§7.1).
 - `result_json IS NOT NULL` ⇔ `status = 'delivered'`. `error_json IS NOT
   NULL` ⇔ `status IN ('failed','expired')`.
 
-#### Table: `idempotency_replays`
-
-Optional second-tier idempotency record for **non-job-creating** operations
-that still need replay safety. Used today only by worker `release` calls
-(§5.6.4) where an Idempotency-Key on the release prevents a retried
-release from accidentally re-releasing a freshly-claimed-by-someone-else
-job.
-
-| Column                   | Type          | Constraints                                                                  |
-|--------------------------|---------------|------------------------------------------------------------------------------|
-| `id`                     | `uuid`        | PRIMARY KEY, default `<server-generated>`                                    |
-| `actor_specialist_id`    | `uuid`        | NOT NULL — the worker (or caller) issuing the operation                      |
-| `idempotency_key`        | `text`        | NOT NULL                                                                     |
-| `operation`              | `text`        | NOT NULL — e.g. `'release'`, `'cancel'`                                      |
-| `request_hash`           | `text`        | NOT NULL — SHA-256 of the operation payload                                  |
-| `response_json`          | `jsonb`       | NOT NULL — the response body to replay on duplicate calls                    |
-| `status_code`            | `int`         | NOT NULL — the status code to replay                                         |
-| `created_at`             | `timestamptz` | NOT NULL, default `<now>`                                                    |
-
-Index: UNIQUE on `(actor_specialist_id, operation, idempotency_key)`.
-
 #### Table: `audit_events`
 
 The append-only audit ledger. One row per state-change transition emitted
@@ -304,6 +286,11 @@ single source of truth for what must be set; this table mirrors it.
 ---
 
 ## 4. Authentication
+
+> **Status (2026-06-11):** complete does not yet enforce the `kind`
+> discriminator. Until `account.specialists.kind` ships, every authed
+> principal is treated as a caller and worker routes accept any authed
+> principal. The contract below is the target shape.
 
 `complete` accepts two distinct kinds of principal:
 
@@ -476,9 +463,13 @@ applies uniformly across routes; deviations are called out per-route.
 
 Unauthenticated. Returns `{ status, service, db, timestamp }`. `db` is
 `"ok"` if `SELECT 1` against `DATABASE_URL` succeeded within the last
-poll; `"error"` otherwise. Used by docker-compose health checks and the
-deploy verification step (see `lib/account/.claude/skills/deploy-production.md`
+poll; `"error"` otherwise. When `db` is `"error"`, the HTTP status MUST
+be `503`. Used by docker-compose health checks and the deploy
+verification step (see `lib/account/.claude/skills/deploy-production.md`
 for the pattern).
+
+Status: v1 source still returns 200 in the degraded case; tracked under
+Taskwarrior `complete D20-followup` (added 2026-06-11).
 
 ### 5.2 `POST /v1/chat/completions` — sync facade
 
@@ -550,8 +541,8 @@ defined. Conformant implementations MUST distinguish the two.
   error envelope).
 - `status='expired'`: return `504 gateway_timeout` with an OpenAI-shaped
   error envelope.
-- `status='cancelled'`: return `499` (`410 gone` is the second-choice
-  fallback when proxies reject `499`).
+- `status='cancelled'`: return `410 gone`. (Earlier drafts considered
+  `499`, which is non-standard and unsupported by our HTTP stack.)
 
 ### 5.3 `POST /v1/jobs` — async submit
 
@@ -777,7 +768,10 @@ Under `/v1/admin`. Require the master key.
 The admin gate requires the master key (`getAuth(c)?.isMaster`). When
 `ELOQUENT_API_KEY` is unconfigured the routes return `503` (key
 management unavailable); when configured but the bearer is not the
-master key, `401`.
+master key, `401`. (This split intentionally leaks the
+master-key-configured state to unauthenticated probes; this is
+acceptable in our threat model because the master key is operator-only
+and the service is internet-facing only via the cloudflared tunnel.)
 
 #### 5.11.1 `GET /v1/admin/jobs` — operator job inspector
 
@@ -1181,11 +1175,11 @@ reconstruction.
 | `job.started`        | `fetchNext` returned a row (§5.4, §7.1)              | `{ worker_specialist_id, claim_window_ms, claim_expires_at }`                                                 |
 | `job.heartbeat`      | `heartbeatClaim` matched (§5.5)                      | `{ worker_specialist_id, new_claim_expires_at }`                                                              |
 | `job.delivered`      | `deliverJob` matched (§5.6, success branch)          | `{ worker_specialist_id, finish_reason, usage }`                                                              |
-| `job.failed`         | `deliverJob` matched (§5.6, error branch)            | `{ worker_specialist_id, error_code, error_message }`                                                         |
+| `job.failed`         | `deliverJob` matched (§5.6, error branch)            | `{ worker_specialist_id, error_type, error_message }`                                                         |
 | `job.released`       | `releaseClaim` matched (§5.7)                        | `{ worker_specialist_id, reason }`                                                                            |
 | `job.abandoned`      | Sweeper reposted a stale lease (§7.5)                | `{ worker_specialist_id, lease_overran: true }`                                                               |
 | `job.expired`        | Sweeper transitioned past-deadline (§7.5)            | `{ deadline_at, deadline_overran_by_ms }`                                                                     |
-| `job.cancelled`      | `DELETE /v1/jobs/{id}` (§5.10)                       | `{ requester_specialist_id, prior_status }`                                                                   |
+| `job.cancelled`      | `DELETE /v1/jobs/{id}` (§5.10)                       | `{ prior_status }`                                                                                            |
 | `model.dispatched`   | Worker recorded which provider it dispatched to      | `{ provider, provider_model_slug, attempt_no }`                                                               |
 
 The `job.claimed` event from the pre-spec design is renamed to
@@ -1196,6 +1190,13 @@ no fencing token); `worker_specialist_id` on the payload is redundant
 with the row's `specialist_id` but is kept for query convenience so
 operators can histogram abandonment per worker without joining back
 to `jobs`.
+
+For `job.cancelled`, the requester's specialist id is recorded in the
+`audit_events.actor_specialist_id` column (the canonical actor pattern),
+not in the payload. `prior_status` is the only payload field. Other
+events that name `worker_specialist_id` explicitly in their payload do so
+because their `actor_specialist_id` column may be the master principal
+(e.g. sweeper-emitted events), not the worker bound to the row.
 
 `model.dispatched` is a worker-emitted event: the worker calls a
 dedicated `POST /v1/jobs/{id}/dispatched` route as soon as it has chosen
