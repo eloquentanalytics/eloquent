@@ -3,7 +3,6 @@ import { createApp } from "./server.js";
 import { createLogger, setLogger, TraceBuffer, registerAdminRoutes } from "./observability/index.js";
 import { AccountClient, type KeyValidator } from "eloquentsurfaces/auth";
 import { registerKeyRoutes } from "./auth/routes.js";
-import { poolToSql } from "./auth/pg-sql-adapter.js";
 import type { HandlerDeps } from "./handler.js";
 import { ensureSchema } from "./schema.js";
 import { sweepStale } from "./jobs.js";
@@ -96,25 +95,33 @@ if (!accountBaseUrl || !accountApiKey) {
   process.exit(1);
 }
 
-// Shared eloquentsurfaces/auth AccountClient (auth.md §6) — the only
-// write path. The optional ACCOUNT_INTERNAL_SECRET enables the HMAC layer
-// for account's internal-gated endpoints (e.g. POST /api/keys/touch);
-// without it touchLastUsed degrades to a logged no-op (auth.md §6.3).
+// Shared eloquentsurfaces/auth AccountClient (auth.md §6) — the write path
+// for service-key mint / list / revoke (bearer-only routes). The separate
+// last_used_at touch call is retired (SPEC §4.6): account touches it itself
+// while serving the key lookup, so the AccountClient no longer needs the
+// internal secret here.
 const accountClient = new AccountClient({
   baseUrl: accountBaseUrl,
   apiKey: accountApiKey,
-  ...(accountInternalSecret ? { internalSecret: accountInternalSecret } : {}),
-  touchDebounceMs: keyCacheTtlMs,
   logger: logger as unknown as ConstructorParameters<typeof AccountClient>[0]["logger"],
 });
 logger.info(
   { accountBaseUrl, internalSecret: accountInternalSecret ? "set" : "unset" },
-  "auth wired (reads: cross-schema SELECT via poolToSql; writes: shared AccountClient)",
+  accountInternalSecret
+    ? "auth wired (reads: HTTP POST /api/keys/lookup; writes: shared AccountClient)"
+    : "auth wired master-key-only (no ACCOUNT_INTERNAL_SECRET: issued-key validation disabled, master bypass active)",
 );
 
 const app = createApp(handlerDeps, {
   logger,
-  db: poolToSql(pgPool),
+  // Issued (eqk-) keys validate via account's POST /api/keys/lookup (§4.5).
+  // ACCOUNT_INTERNAL_SECRET signs the internal-gated lookup; without it
+  // issued keys fail closed and only the master bypass authenticates.
+  keyLookup: {
+    baseUrl: accountBaseUrl,
+    apiKey: accountApiKey,
+    ...(accountInternalSecret ? { internalSecret: accountInternalSecret } : {}),
+  },
   accountClient,
   masterCallerSpecialistId,
   keyCacheTtlMs,
