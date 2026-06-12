@@ -753,6 +753,59 @@ matches and the worker's result lands. No fencing needed.
 Audit emit: `job.delivered` or `job.failed` (§10.1) inside the same
 transaction.
 
+#### 5.6.1 Result body schema
+
+Step 1 above validates the `result` field of a success delivery against
+the OpenAI Chat Completions response schema. This subsection pins that
+schema. The gate is **shape-only**: a worker that delivers a structurally
+OpenAI-shaped body passes; a worker that delivers a non-OpenAI shape gets
+`400` and the row is left untouched (no transition, no audit). The service
+does not normalize, repair, or re-key the worker's body — it stores
+`result_json` verbatim once the shape check passes (§5.2.1 returns it
+verbatim to the caller).
+
+**Accepted shape.** The `result` object must carry:
+
+- `choices` (**required**) — a non-empty array. Each choice carries:
+  - `index` (`number`, **required**).
+  - `message` (**required**) — an object with `role` (string, typically
+    `"assistant"`) and `content` (a `string`, or `null` when the message
+    is a pure tool call, or an array of content parts). `tool_calls`,
+    `reasoning_content`, and other provider-specific message fields pass
+    through verbatim.
+  - `finish_reason` (**required**) — one of `stop`, `tool_calls`,
+    `length`, `content_filter`, or `null` (a streamed-but-here-complete
+    chunk may legitimately carry `null`). A choice missing `finish_reason`
+    is rejected.
+  - Provider sidecars on the choice (`grounding_metadata`, etc.) pass
+    through verbatim.
+- `usage` (optional) — when present, an object with `prompt_tokens`,
+  `completion_tokens`, and `total_tokens` (each a `number`). Extra usage
+  keys (`completion_tokens_details.reasoning_tokens`,
+  `prompt_tokens_details`, etc.) pass through verbatim — the o-series
+  reasoning-token sidecar and DeepSeek/Anthropic usage extensions must
+  survive. `usage` may be omitted entirely.
+- `id`, `object`, `created`, `model` — passed through verbatim when
+  present (`object` is conventionally `"chat.completion"`). The gate does
+  not require them; some providers omit `created` or `model`. Top-level
+  provider sidecars (`citations`, etc.) pass through verbatim.
+
+**Rejected (`400`).** A `result` that is not an object, omits `choices`,
+carries an empty `choices` array, carries a choice without `index` /
+`message` / `finish_reason`, carries a non-enum `finish_reason`, or
+carries a `usage` object whose `prompt_tokens` / `completion_tokens` /
+`total_tokens` is non-numeric, is rejected with `400` and the OpenAI
+error envelope (`type: "invalid_request_error"`). The empty-`choices`
+rejection is deliberate: a structurally-valid-JSON body with zero
+choices is semantically useless to the caller (the documented
+overloaded-free-tier failure mode), so the service refuses to store it
+as a "delivered" result.
+
+The **error** variant (`{ "error": … }`) is not subject to this schema:
+a worker reporting a failure supplies an OpenAI-shaped error envelope,
+which lands in `error_json` and drives the `status='failed'` branch. The
+result schema gate applies only to the success (`result`) variant.
+
 ### 5.7 `POST /v1/jobs/{id}/release` — voluntarily abandon
 
 Auth: `kind='worker'`. Body: `{ "reason": <short string> }`. The
