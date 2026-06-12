@@ -80,7 +80,28 @@ Static table documenting all API endpoints this console calls.
 
 Links to library-provided machine endpoints.
 
-## 6. Files
+## 6. Security: DOM injection rule
+
+API data from any endpoint (including `/api/auth/me`) must **never** be
+interpolated into `innerHTML`. Use `element.textContent` or
+`document.createElement` + `textContent` assignment for all user-supplied
+values.
+
+This rule applies consistently across both web shells:
+
+- `web/human/app.js` escapes via an `esc()` helper before any `innerHTML`
+  interpolation (models-D8 precedent).
+- `web/agent/app.js` avoids `innerHTML` with user data entirely — it uses
+  `textContent`/`createElement` throughout (models-D9 requirement).
+
+**Affected location (D9):** the `bootstrap()` function previously wrote
+`statusEl.innerHTML = \`<span ...>Signed in as ${r.data.email || r.data.specialistId}</span>\``
+— an XSS vector if an attacker controls the email or specialistId value
+stored in the account service. The fix replaces this with `createElement` +
+`textContent` assignment, consistent with every other dynamic output in the
+file.
+
+## 7. Files
 
 ```
 web/agent/
