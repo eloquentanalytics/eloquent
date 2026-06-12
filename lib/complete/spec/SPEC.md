@@ -1167,11 +1167,11 @@ reconstruction.
 | `job.started`        | `fetchNext` returned a row (§5.4, §7.1)              | `{ worker_specialist_id, claim_window_ms, claim_expires_at }`                                                 |
 | `job.heartbeat`      | `heartbeatClaim` matched (§5.5)                      | `{ worker_specialist_id, new_claim_expires_at }`                                                              |
 | `job.delivered`      | `deliverJob` matched (§5.6, success branch)          | `{ worker_specialist_id, finish_reason, usage }`                                                              |
-| `job.failed`         | `deliverJob` matched (§5.6, error branch)            | `{ worker_specialist_id, error_code, error_message }`                                                         |
+| `job.failed`         | `deliverJob` matched (§5.6, error branch)            | `{ worker_specialist_id, error_type, error_message }`                                                         |
 | `job.released`       | `releaseClaim` matched (§5.7)                        | `{ worker_specialist_id, reason }`                                                                            |
 | `job.abandoned`      | Sweeper reposted a stale lease (§7.5)                | `{ worker_specialist_id, lease_overran: true }`                                                               |
 | `job.expired`        | Sweeper transitioned past-deadline (§7.5)            | `{ deadline_at, deadline_overran_by_ms }`                                                                     |
-| `job.cancelled`      | `DELETE /v1/jobs/{id}` (§5.10)                       | `{ requester_specialist_id, prior_status }`                                                                   |
+| `job.cancelled`      | `DELETE /v1/jobs/{id}` (§5.10)                       | `{ prior_status }`                                                                                            |
 | `model.dispatched`   | Worker recorded which provider it dispatched to      | `{ provider, provider_model_slug, attempt_no }`                                                               |
 
 The `job.claimed` event from the pre-spec design is renamed to
@@ -1182,6 +1182,13 @@ no fencing token); `worker_specialist_id` on the payload is redundant
 with the row's `specialist_id` but is kept for query convenience so
 operators can histogram abandonment per worker without joining back
 to `jobs`.
+
+For `job.cancelled`, the requester's specialist id is recorded in the
+`audit_events.actor_specialist_id` column (the canonical actor pattern),
+not in the payload. `prior_status` is the only payload field. Other
+events that name `worker_specialist_id` explicitly in their payload do so
+because their `actor_specialist_id` column may be the master principal
+(e.g. sweeper-emitted events), not the worker bound to the row.
 
 `model.dispatched` is a worker-emitted event: the worker calls a
 dedicated `POST /v1/jobs/{id}/dispatched` route as soon as it has chosen
