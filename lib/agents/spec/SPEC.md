@@ -706,9 +706,54 @@ All routes are under `/api`. Responses are JSON. Errors are
 | `409` | Precondition failed (e.g. agent already running).                             |
 | `422` | Semantically rejected (e.g. invalid cron expression).                         |
 
+### Read tools
+
+The routes in this group observe state and have no side effects. Their
+backing functions are read tools: sibling services may import them and
+call them in-process against the shared Postgres — cross-schema grants
+are SELECT-only, so the database itself enforces read-only access.
+Route numbering is preserved from the pre-reorganization layout so
+existing cross-references remain valid.
+
 ### 7.1 `GET /health`
 
 Unauthenticated. Returns `{ status, service, db, timestamp }`.
+
+### 7.3 `GET /api/agents` — list
+
+Auth: owner. Returns definitions whose `specialist_id` maps to an
+`account.specialists` row owned by the caller. Only `deleted_at IS NULL`.
+
+Query: `enabled` (bool), `limit` (default 50, max 100), `before` (cursor).
+
+### 7.4 `GET /api/agents/:id` — detail
+
+Auth: owner of this agent, the agent's own specialist, or master (§4.2
+tenancy check). A cross-tenant owner gets `404`. Returns the full
+definition including `env` (values masked unless caller is owner) and a
+computed `status` (`"enabled"`, `"running"`, `"disabled"`) plus the most
+recent `last_run` summary.
+
+### 7.8 `GET /api/agents/:id/runs` — run history
+
+Auth: owner of this agent, the agent's own specialist, or master (§4.2
+tenancy check). A cross-tenant owner gets `404`.
+
+Query: `status` (optional), `limit` (default 25, max 100), `before`
+(cursor on `started_at`).
+
+### 7.9 `GET /api/agents/:id/runs/:runId` — run detail
+
+Auth: owner of this agent, the agent's own specialist, or master (§4.2
+tenancy check). A cross-tenant owner gets `404`. Returns the full run
+including `console_log`, `result_json`, `error_message`, `error_stack`.
+
+### Mutate tools
+
+The routes in this group effect state. They are only legitimately
+reachable through this service's HTTP boundary (auth, audit): anything
+outside the container — including sibling services — must call them
+over HTTP, never by import.
 
 ### 7.2 `POST /api/agents` — create
 
@@ -741,21 +786,6 @@ Behavior:
 5. Insert the definition with the returned `specialist_id`.
 6. If `enabled`, set `enabled_at = <now>` and compute `next_run_at`.
 7. Return `201`.
-
-### 7.3 `GET /api/agents` — list
-
-Auth: owner. Returns definitions whose `specialist_id` maps to an
-`account.specialists` row owned by the caller. Only `deleted_at IS NULL`.
-
-Query: `enabled` (bool), `limit` (default 50, max 100), `before` (cursor).
-
-### 7.4 `GET /api/agents/:id` — detail
-
-Auth: owner of this agent, the agent's own specialist, or master (§4.2
-tenancy check). A cross-tenant owner gets `404`. Returns the full
-definition including `env` (values masked unless caller is owner) and a
-computed `status` (`"enabled"`, `"running"`, `"disabled"`) plus the most
-recent `last_run` summary.
 
 ### 7.5 `PATCH /api/agents/:id` — update
 
@@ -808,19 +838,6 @@ Responses:
 - **`404`** `{ error }` — definition not found, or cross-tenant (§4.2).
 - **`403`** `{ error }` — caller is not an owner.
 
-### 7.8 `GET /api/agents/:id/runs` — run history
-
-Auth: owner of this agent, the agent's own specialist, or master (§4.2
-tenancy check). A cross-tenant owner gets `404`.
-
-Query: `status` (optional), `limit` (default 25, max 100), `before`
-(cursor on `started_at`).
-
-### 7.9 `GET /api/agents/:id/runs/:runId` — run detail
-
-Auth: owner of this agent, the agent's own specialist, or master (§4.2
-tenancy check). A cross-tenant owner gets `404`. Returns the full run
-including `console_log`, `result_json`, `error_message`, `error_stack`.
 
 ---
 
@@ -828,10 +845,26 @@ including `console_log`, `result_json`, `error_message`, `error_stack`.
 
 One tool per API route, same auth and semantics. The catalog is derived
 from §7 — it is not independently specified. Tools are auto-registered
-with `lib/surfaces` via the backend's handler map:
+with `lib/surfaces` via the backend's handler map, grouped by access
+pattern:
 
-`list_agents`, `get_agent`, `create_agent`, `update_agent`,
-`delete_agent`, `trigger_agent`, `list_runs`, `get_run`.
+### 8.1 Read tools
+
+Read tools observe state and have no side effects; sibling services may
+import the backing functions and call them in-process against the shared
+Postgres (cross-schema grants are SELECT-only, so the database enforces
+read-only access).
+
+`list_agents`, `get_agent`, `list_runs`, `get_run`.
+
+### 8.2 Mutate tools
+
+Mutate tools effect state and are only legitimately reachable through
+this service's HTTP boundary (auth, audit); anything outside the
+container — including sibling services — must call them over HTTP, never
+by import.
+
+`create_agent`, `update_agent`, `delete_agent`, `trigger_agent`.
 
 ---
 
