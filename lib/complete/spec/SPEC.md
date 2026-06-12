@@ -459,6 +459,15 @@ applies uniformly across routes; deviations are called out per-route.
 | `422` | The request was schematically valid but semantically rejected (e.g. zero `max_tokens`, model alias unknown). |
 | `503` | A downstream dependency is unavailable (DB down, account unreachable for a key write). |
 
+### Read tools
+
+The routes in this group observe state and have no side effects. The
+functions backing them are importable read tools: sibling services may
+call them in-process against the shared Postgres — cross-schema grants
+are SELECT-only, so the database itself enforces read-only access.
+Section numbering is preserved from the pre-reorganization layout so
+existing cross-references remain valid.
+
 ### 5.1 `GET /health`
 
 Unauthenticated. Returns `{ status, service, db, timestamp }`. `db` is
@@ -470,6 +479,92 @@ for the pattern).
 
 Status: v1 source still returns 200 in the degraded case; tracked under
 Taskwarrior `complete D20-followup` (added 2026-06-11).
+
+
+### 5.8 `GET /v1/jobs/{id}` — status
+
+Auth: caller (owner of the job) or worker (the bound specialist).
+
+Returns `200` with:
+
+```json
+{
+  "id": "<uuid>",
+  "status": "pending" | "in_progress" | "delivered" | "failed" | "expired" | "cancelled",
+  "created_at": "<rfc3339>",
+  "claimed_at": "<rfc3339-or-null>",
+  "claim_expires_at": "<rfc3339-or-null>",
+  "deadline_at": "<rfc3339>"
+}
+```
+
+`request_json` and `result_json` are intentionally NOT included here.
+This is the cheap status check; the result is fetched separately.
+
+
+### 5.9 `GET /v1/jobs/{id}/result` — finished body
+
+Auth: caller (owner of the job).
+
+- `status='delivered'` → `200` with `result_json` as the body.
+- `status='failed'` or `status='expired'` → echo the upstream error code
+  with `error_json` as the body.
+- `status IN ('pending','in_progress','cancelled')` → `409 conflict`
+  with `{ "status": "<current>" }`.
+
+
+### 5.11.1 `GET /v1/admin/jobs` — operator job inspector
+
+Auth: master key only. Any non-master bearer (an issued `eqk-…` caller
+or worker key) returns `401`. Session cookies are not accepted; this is
+an operator-only endpoint.
+
+Query parameters (all optional):
+
+| Name                   | Type              | Notes                                                                                  |
+|------------------------|-------------------|----------------------------------------------------------------------------------------|
+| `status`               | repeatable string | One of the §6 enum values (`pending`, `in_progress`, `delivered`, `failed`, `expired`, `cancelled`). Multiple values OR. |
+| `specialist_id`        | uuid              | Filter rows bound to this worker specialist.                                           |
+| `caller_specialist_id` | uuid              | Filter rows submitted by this caller specialist.                                       |
+| `before`               | rfc3339           | Cursor for pagination. Returns rows with `created_at < before`.                        |
+| `limit`                | integer           | Default `50`, max `200`. Values above the max are clamped.                             |
+
+Response on `200`:
+
+```json
+{
+  "jobs": [<full JobRow>...],
+  "next_before": "<rfc3339-or-null>"
+}
+```
+
+Rows are returned newest-first (`ORDER BY created_at DESC`). The
+`jobs` array contains the FULL row including `request_json` and
+`result_json` — operator visibility is intentionally broader than the
+caller-visible `GET /v1/jobs/{id}` response (§5.8), which omits both
+bodies. This is an admin-only operator endpoint; customer-facing reads
+stay scoped.
+
+`next_before` is the `created_at` (rfc3339) of the last row in the
+page when the page is full, so a follow-up GET with that value as
+`before` paginates backward in time. When the page returns fewer rows
+than `limit`, `next_before` is `null`.
+
+- `400` on invalid query params: unknown `status` value, malformed
+  uuid in `specialist_id` / `caller_specialist_id`, malformed `before`
+  timestamp, negative or non-integer `limit`.
+- `401` on any non-master bearer (or no bearer).
+
+No total-count, no offset, no sort options — this is a cursor-only
+operator tool, not a customer-paginated list.
+
+
+### Mutate tools
+
+The routes in this group effect state. They are only legitimately
+reachable through this service's HTTP boundary (auth, audit): anything
+outside the container — including sibling services — must call them
+over HTTP, never by import.
 
 ### 5.2 `POST /v1/chat/completions` — sync facade
 
@@ -840,35 +935,6 @@ sweeper repost the job — the former is instant; the latter waits up to
 
 Audit emit: `job.released` (§10.1).
 
-### 5.8 `GET /v1/jobs/{id}` — status
-
-Auth: caller (owner of the job) or worker (the bound specialist).
-
-Returns `200` with:
-
-```json
-{
-  "id": "<uuid>",
-  "status": "pending" | "in_progress" | "delivered" | "failed" | "expired" | "cancelled",
-  "created_at": "<rfc3339>",
-  "claimed_at": "<rfc3339-or-null>",
-  "claim_expires_at": "<rfc3339-or-null>",
-  "deadline_at": "<rfc3339>"
-}
-```
-
-`request_json` and `result_json` are intentionally NOT included here.
-This is the cheap status check; the result is fetched separately.
-
-### 5.9 `GET /v1/jobs/{id}/result` — finished body
-
-Auth: caller (owner of the job).
-
-- `status='delivered'` → `200` with `result_json` as the body.
-- `status='failed'` or `status='expired'` → echo the upstream error code
-  with `error_json` as the body.
-- `status IN ('pending','in_progress','cancelled')` → `409 conflict`
-  with `{ "status": "<current>" }`.
 
 ### 5.10 `DELETE /v1/jobs/{id}` — caller-initiated cancel
 
@@ -880,6 +946,7 @@ Auth: caller (owner of the job).
 - `status` already terminal → `200` idempotently (return the existing row).
 
 Audit emit: `job.cancelled` (§10.1).
+
 
 ### 5.11 Admin routes
 
@@ -901,50 +968,6 @@ master-key-configured state to unauthenticated probes; this is
 acceptable in our threat model because the master key is operator-only
 and the service is internet-facing only via the cloudflared tunnel.)
 
-#### 5.11.1 `GET /v1/admin/jobs` — operator job inspector
-
-Auth: master key only. Any non-master bearer (an issued `eqk-…` caller
-or worker key) returns `401`. Session cookies are not accepted; this is
-an operator-only endpoint.
-
-Query parameters (all optional):
-
-| Name                   | Type              | Notes                                                                                  |
-|------------------------|-------------------|----------------------------------------------------------------------------------------|
-| `status`               | repeatable string | One of the §6 enum values (`pending`, `in_progress`, `delivered`, `failed`, `expired`, `cancelled`). Multiple values OR. |
-| `specialist_id`        | uuid              | Filter rows bound to this worker specialist.                                           |
-| `caller_specialist_id` | uuid              | Filter rows submitted by this caller specialist.                                       |
-| `before`               | rfc3339           | Cursor for pagination. Returns rows with `created_at < before`.                        |
-| `limit`                | integer           | Default `50`, max `200`. Values above the max are clamped.                             |
-
-Response on `200`:
-
-```json
-{
-  "jobs": [<full JobRow>...],
-  "next_before": "<rfc3339-or-null>"
-}
-```
-
-Rows are returned newest-first (`ORDER BY created_at DESC`). The
-`jobs` array contains the FULL row including `request_json` and
-`result_json` — operator visibility is intentionally broader than the
-caller-visible `GET /v1/jobs/{id}` response (§5.8), which omits both
-bodies. This is an admin-only operator endpoint; customer-facing reads
-stay scoped.
-
-`next_before` is the `created_at` (rfc3339) of the last row in the
-page when the page is full, so a follow-up GET with that value as
-`before` paginates backward in time. When the page returns fewer rows
-than `limit`, `next_before` is `null`.
-
-- `400` on invalid query params: unknown `status` value, malformed
-  uuid in `specialist_id` / `caller_specialist_id`, malformed `before`
-  timestamp, negative or non-integer `limit`.
-- `401` on any non-master bearer (or no bearer).
-
-No total-count, no offset, no sort options — this is a cursor-only
-operator tool, not a customer-paginated list.
 
 ---
 
@@ -1175,14 +1198,32 @@ is required.
 ## 8. Backend tool catalog
 
 This service exposes its surfaces through the `lib/surfaces` framework
-(see §9). The backend tools registered are:
+(see §9). The backend tools registered are listed below, grouped by
+access pattern.
+
+### 8.1 Read tools
+
+Read tools observe state and have no side effects. Sibling services may
+import the backing functions and call them in-process against the shared
+Postgres — cross-schema grants are SELECT-only, so the database itself
+enforces read-only access.
+
+| Tool              | Purpose                                                                                              |
+|-------------------|------------------------------------------------------------------------------------------------------|
+| `get_job_status`  | Fetch a job's status. Mirrors `GET /v1/jobs/{id}`.                                                   |
+| `get_job_result`  | Fetch a finished job's body. Mirrors `GET /v1/jobs/{id}/result`.                                     |
+
+### 8.2 Mutate tools
+
+Mutate tools effect state and are only legitimately reachable through
+this service's HTTP boundary (auth, audit); anything outside the
+container — including sibling services — must call them over HTTP,
+never by import.
 
 | Tool              | Purpose                                                                                              |
 |-------------------|------------------------------------------------------------------------------------------------------|
 | `complete_chat`   | Submit a chat completion. Mirrors `POST /v1/chat/completions` semantics. Returns OpenAI-shaped body. |
 | `submit_job`      | Submit a chat completion async. Mirrors `POST /v1/jobs`. Returns the job ID and pending envelope.    |
-| `get_job_status`  | Fetch a job's status. Mirrors `GET /v1/jobs/{id}`.                                                   |
-| `get_job_result`  | Fetch a finished job's body. Mirrors `GET /v1/jobs/{id}/result`.                                     |
 | `cancel_job`      | Cancel a pending or in-progress job. Mirrors `DELETE /v1/jobs/{id}`.                                 |
 | `fetch_next_job`  | Worker-only. Mirrors `POST /v1/jobs/next`. Returns the oldest pending job bound to the authenticated worker specialist, or null. |
 | `heartbeat_job`   | Worker-only. Mirrors `POST /v1/jobs/{id}/heartbeat`. Extends the lease on a row bound to this specialist. |
