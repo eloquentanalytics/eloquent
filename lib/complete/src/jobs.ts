@@ -482,6 +482,10 @@ export async function sweepStale(
     const expiredRes = await tx.query(
       `UPDATE jobs SET
          status     = 'expired',
+         error_json = jsonb_build_object(
+                        'type', 'timeout',
+                        'message', 'job deadline exceeded'
+                      ),
          updated_at = now()
         WHERE status     IN ('pending','in_progress')
           AND deadline_at < now()
