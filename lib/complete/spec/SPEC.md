@@ -325,11 +325,11 @@ the `kind` of the specialist behind the key (§4.2).
 
 Auth is the shared `eloquentsurfaces/auth` module
 (`lib/surfaces/spec/auth.md`), not a private complete implementation.
-One `createKeyValidator` instance (master bypass, prefix guard,
-`cacheTtlMs = KEY_CACHE_TTL_MS`, and an HTTP key-lookup adapter in place
-of the retired cross-schema SELECT — §4.5) backs the middleware. There is
-no `onValidKey` touch hook: account touches `last_used_at` itself while
-serving the lookup (§4.6). The validator's resolved principal is written to
+One key-validator instance (master bypass, prefix guard,
+`cacheTtlMs = KEY_CACHE_TTL_MS`, and an HTTP lookup against account's
+`POST /api/keys/lookup` in place of the retired cross-schema SELECT —
+§4.5) backs the middleware. There is no `last_used_at` touch hook: account
+touches it itself while serving the lookup (§4.6). The validator's resolved principal is written to
 the single sanctioned context key `eqAuth`, read everywhere through
 `getAuth(c)`. The legacy per-service context keys (`eqAuthorized`,
 `callerSpecialistId`, `isMaster`) are retired at adoption, not aliased:
@@ -425,22 +425,25 @@ complete-side concern.
 ### 4.5 Platform-module adoption + the HTTP key-lookup client
 
 `complete` adopts `eloquentsurfaces/auth` (`lib/surfaces/spec/auth.md`)
-for the middleware, the master-key bypass, the prefix guard, the TTL
-cache, and the OpenAI error envelope. What changed at this revision is
-the **lookup leg**: the validator's per-key resolution is an HTTP call to
-account's `POST /api/keys/lookup`, not a cross-schema SELECT.
+for the middleware (`createAuthMiddleware`, `getAuth`), the OpenAI error
+envelope, and the key-crypto prefix guard (`hasKeyPrefix`). What changed
+at this revision is the **lookup leg**: the validator's per-key resolution
+is an HTTP call to account's `POST /api/keys/lookup`, not a cross-schema
+SELECT.
 
 The validator is still a `KeyValidator` (the surfaces interface:
-`validate(token) → AuthResult | null` plus `clearCache()`), built by
-`createKeyValidator` so master bypass, prefix guard, the in-memory TTL
-cache, and `clearCache()` are unchanged. The single substitution is the
-`Sql`-shaped lookup the factory calls on a cache miss: instead of a
-tagged-template Postgres query (the retired `poolToSql` adapter), it
-calls a **complete-local HTTP lookup adapter** that POSTs the plaintext
-token to account and shapes account's response back into the row the
-factory expects. This adapter lives in `complete` (it is not promoted
-into surfaces in this change — doing so for cross-service reuse is a
-later task).
+`validate(token) → AuthResult | null` plus `clearCache()`), and it
+preserves the same master-bypass / prefix-guard / in-memory-TTL-cache
+behavior the prior path had. It is **not** built on surfaces'
+`createKeyValidator`, however: that factory hashes the token and hands its
+`Sql` leg only the hash, whereas account's `POST /api/keys/lookup` is the
+hashing owner and must receive the **plaintext** key (account §6.3).
+complete therefore ships its own small validator
+(`src/auth/http-key-lookup.ts`) that reproduces the master-bypass /
+prefix-guard / TTL-cache shell around a plaintext HTTP lookup, reusing
+surfaces' `hasKeyPrefix` and `AuthResult`/`KeyValidator` types. This
+validator lives in `complete` and is not promoted into surfaces in this
+change — doing so for cross-service reuse is a later task.
 
 The mechanics:
 
