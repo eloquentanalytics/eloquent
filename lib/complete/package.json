@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./read-tools": "./src/read-tools.ts"
+  },
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
