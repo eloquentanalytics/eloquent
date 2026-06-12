@@ -53,6 +53,28 @@ export class IdempotencyConflictError extends Error {
   }
 }
 
+/**
+ * §5.3 — the spec'd service-side ceiling on caller-supplied `deadline_ms`.
+ * The effective deadline is `min(body.deadline_ms ?? deps default,
+ * JOB_MAX_DEADLINE_MS)`. Currently 3_600_000 ms (one hour).
+ *
+ * Lives in jobs.ts because it is a property of the row's lifecycle, not
+ * of the HTTP routes that surface it. Routes and the sync facade
+ * import this constant rather than redefining it.
+ */
+export const JOB_MAX_DEADLINE_MS = 3_600_000;
+
+/**
+ * `postJob` outcome envelope — distinguishes a fresh insert from an
+ * idempotency replay so the calling route can stamp the §5.2.1/§5.3
+ * `x-eq-cache: <miss|hit>` header without re-querying the DB. Replay
+ * is the "hit" branch; new-insert is "miss".
+ */
+export interface PostJobResult {
+  row: JobRow;
+  replayed: boolean;
+}
+
 export function hashRequest(request: ChatCompletionRequest): string {
   const canonical = JSON.stringify(request, Object.keys(request).sort());
   return createHash("sha256").update(canonical).digest("hex");
@@ -74,9 +96,15 @@ export async function postJob(
     specialistId: string;
     idempotencyKey: string | null;
     request: ChatCompletionRequest;
+    /**
+     * Effective deadline in ms — already clamped to JOB_MAX_DEADLINE_MS
+     * by the calling route. `postJob` does NOT re-clamp; routes own the
+     * `deadline_ms` body-override logic so the clamp shows up in only
+     * one place.
+     */
     deadlineMs: number;
   } & AuditContext,
-): Promise<JobRow> {
+): Promise<PostJobResult> {
   const requestHash = hashRequest(args.request);
   const deadline = new Date(Date.now() + args.deadlineMs);
 
@@ -102,7 +130,7 @@ export async function postJob(
           },
         }),
       );
-      return row;
+      return { row, replayed: true };
     }
   }
 
@@ -135,7 +163,7 @@ export async function postJob(
         specialist_id: args.specialistId,
       },
     });
-    return row;
+    return { row, replayed: false };
   });
 }
 
