@@ -27,11 +27,21 @@ export const MASTER_KEY = "eqk-master-key";
 export const OWNER_BEARER = "eqk-valid-owner-abc";
 export const AGENT_BEARER = "eqk-valid-agent-xyz";
 export const SERVICE_BEARER = "eqk-service-key-123";
+/** A valid owner key belonging to a *different* account (cross-tenant). */
+export const OTHER_OWNER_BEARER = "eqk-valid-owner-other-def";
 
 export const TEST_OWNER_ID = "spec-owner-1";
 export const TEST_AGENT_SPECIALIST_ID = "spec-agent-1";
 export const TEST_NEW_AGENT_SPECIALIST_ID = "spec-new-agent-1";
+/** Specialist id of the cross-tenant owner — owns no agents under test. */
+export const OTHER_OWNER_ID = "spec-owner-2";
 export const OWNER_EMAIL = "owner@eloquentanalytics.com";
+export const OTHER_OWNER_EMAIL = "other-owner@eloquentanalytics.com";
+
+/** A valid agent definition id (owned by TEST_OWNER_ID's account). */
+export const TEST_DEFINITION_ID = "def-uuid-1";
+/** A valid run id under TEST_DEFINITION_ID. */
+export const TEST_RUN_ID = "run-uuid-1";
 
 export const TEST_AUTH0_DOMAIN = "agents-test.auth0.com";
 export const TEST_AUTH0_CLIENT_ID = "agents-test-client";
@@ -163,6 +173,81 @@ export function seedStandardKeys(sql: FakeSql): void {
       email: null,
       owner_id: null,
     }),
+  });
+}
+
+/**
+ * The standard keys plus a second owner key from a *different* account.
+ * OTHER_OWNER_BEARER authenticates as an owner (owner_id NULL) whose
+ * specialist id is OTHER_OWNER_ID — it owns none of the agents under test.
+ */
+export function seedCrossTenantKeys(sql: FakeSql): void {
+  seedKeys(sql, {
+    [OWNER_BEARER]: keyRow(),
+    [AGENT_BEARER]: keyRow({
+      key_id: "key-2",
+      specialist_id: TEST_AGENT_SPECIALIST_ID,
+      email: "agent@eloquentanalytics.com",
+      owner_id: TEST_OWNER_ID,
+    }),
+    [SERVICE_BEARER]: keyRow({
+      key_id: "key-3",
+      specialist_id: null,
+      email: null,
+      owner_id: null,
+    }),
+    [OTHER_OWNER_BEARER]: keyRow({
+      key_id: "key-4",
+      specialist_id: OTHER_OWNER_ID,
+      email: OTHER_OWNER_EMAIL,
+      owner_id: null,
+    }),
+  });
+}
+
+/**
+ * The set of specialist ids the fake recognizes as *owner* principals when
+ * deciding whether a bound value is an owner predicate. Real per-agent
+ * lookups that bind one of these alongside the definition id are treated
+ * as owner-scoped (the §4.2 tenancy join); lookups that bind none are the
+ * master path.
+ */
+const KNOWN_OWNER_IDS = new Set<string>([TEST_OWNER_ID, OTHER_OWNER_ID]);
+
+/**
+ * Seed the agent-definition lookup so the tenancy join (§4.2) is modeled.
+ *
+ * The real per-agent routes resolve the agent's owner by joining
+ * `account.specialists s ON s.id = d.specialist_id` and reading
+ * `s.owner_id`. The fake returns the definition row with an injected
+ * `_owner_id` so routes can branch in code, AND — for routes that fold the
+ * owner predicate into SQL (`AND s.owner_id = $callerId`) — honors that
+ * predicate by returning zero rows when the bound owner id is not the
+ * owning account.
+ *
+ * Recognition rule: if the lookup binds a known owner specialist id
+ * (TEST_OWNER_ID / OTHER_OWNER_ID) other than the definition id, it is
+ * owner-scoped — match it against `ownerId`. If it binds none (master
+ * path, or a self-path lookup keyed only on the definition / specialist
+ * id), return the row unconditionally.
+ *
+ * `def` is the row to return on a match; `ownerId` is the specialist that
+ * owns it (its `account.specialists.owner_id`).
+ */
+export function seedDefinitionLookup(
+  sql: FakeSql,
+  opts: { def: Record<string, unknown>; ownerId: string },
+): void {
+  const { def, ownerId } = opts;
+  const row = { ...def, _owner_id: ownerId, owner_id: ownerId };
+  sql.onQuery("agent_definitions", (values) => {
+    const defId = def["id"];
+    if (!values.includes(defId)) return [];
+    const boundOwner = values.find(
+      (v) => typeof v === "string" && v !== defId && KNOWN_OWNER_IDS.has(v),
+    ) as string | undefined;
+    if (boundOwner === undefined) return [row]; // master / self path
+    return boundOwner === ownerId ? [row] : [];
   });
 }
 
@@ -367,12 +452,40 @@ export function cookieValue(res: Response, name: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
+// Fake sandbox executor (lib/sandbox.SandboxExecutor surface)
+// ---------------------------------------------------------------------------
+
+export interface FakeSandbox {
+  executeCalls: Array<Record<string, unknown>>;
+  result: {
+    result: unknown;
+    error: { message: string; stack?: string } | null;
+    consoleLog: Array<{ ts: string; level: string; args: unknown[] }>;
+    durationMs: number;
+  };
+  execute(params: Record<string, unknown>): Promise<FakeSandbox["result"]>;
+}
+
+export function makeFakeSandbox(): FakeSandbox {
+  const sandbox: FakeSandbox = {
+    executeCalls: [],
+    result: { result: { ok: true }, error: null, consoleLog: [], durationMs: 42 },
+    execute(params): Promise<FakeSandbox["result"]> {
+      sandbox.executeCalls.push(params);
+      return Promise.resolve(sandbox.result);
+    },
+  };
+  return sandbox;
+}
+
+// ---------------------------------------------------------------------------
 // Deps builder for the real createAgentsApp
 // ---------------------------------------------------------------------------
 
 export interface AuthTestHarness {
   sql: FakeSql;
   accountClient: FakeSharedAccountClient;
+  sandbox: FakeSandbox;
   auth0: FakeAuth0;
   /** Deps object for createAgentsApp (cast at the call site). */
   deps: Record<string, unknown>;
@@ -383,11 +496,13 @@ export async function buildAuthDeps(
 ): Promise<AuthTestHarness> {
   const sql = createFakeSql();
   const accountClient = makeFakeSharedAccountClient();
+  const sandbox = makeFakeSandbox();
   const auth0 = await createFakeAuth0();
 
   const deps: Record<string, unknown> = {
     db: sql,
     accountClient,
+    sandbox,
     accountBaseUrl: TEST_ACCOUNT_BASE,
     appBaseUrl: TEST_APP_BASE,
     nodeEnv: "test",
@@ -402,7 +517,7 @@ export async function buildAuthDeps(
     ...overrides,
   };
 
-  return { sql, accountClient, auth0, deps };
+  return { sql, accountClient, sandbox, auth0, deps };
 }
 
 /** Drive a request through the app's in-process fetch. */
