@@ -227,10 +227,13 @@ describe("POST /v1/jobs/{id}/result", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        // §5.6.1 — OpenAI-shaped result: choice carries index + finish_reason.
         result: {
           id: "chatcmpl-1",
           object: "chat.completion",
-          choices: [{ message: { role: "assistant", content: "hi" } }],
+          choices: [
+            { index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" },
+          ],
         },
       }),
     });
@@ -265,7 +268,15 @@ describe("POST /v1/jobs/{id}/result", () => {
     const res = await app.request(`/v1/jobs/${JOB_ID}/result`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ result: { id: "r" } }),
+      // §5.6.1 — OpenAI-shaped result so the body passes the deliver gate and
+      // the 409 comes from the non-matching row, not the shape check.
+      body: JSON.stringify({
+        result: {
+          choices: [
+            { index: 0, message: { role: "assistant", content: "x" }, finish_reason: "stop" },
+          ],
+        },
+      }),
     });
 
     expect(res.status).toBe(409);
@@ -295,7 +306,14 @@ describe("POST /v1/jobs/{id}/result", () => {
     await app.request(`/v1/jobs/${JOB_ID}/result`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ result: { id: "r" } }),
+      // §5.6.1 — OpenAI-shaped result so the gate passes and the UPDATE runs.
+      body: JSON.stringify({
+        result: {
+          choices: [
+            { index: 0, message: { role: "assistant", content: "x" }, finish_reason: "stop" },
+          ],
+        },
+      }),
     });
 
     const update = pool.findQueryRegex(/UPDATE jobs/, /specialist_id\s*=\s*\$\d+/);
