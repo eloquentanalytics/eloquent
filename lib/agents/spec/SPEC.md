@@ -198,6 +198,18 @@ Indexes:
 - `runs_definition_time` on `(definition_id, started_at DESC)`.
 - `runs_status` on `(status)` WHERE `status = 'running'` — crash recovery.
 
+##### 2.2.2 At-most-once unique index
+
+- `runs_one_running_per_definition` — a **unique** partial index on
+  `(definition_id) WHERE status = 'running'`. Enforces, at the database
+  level, that at most one `'running'` row exists per definition at any
+  instant (§6.3 belt-and-braces guard). A concurrent INSERT of a second
+  `'running'` row for the same definition raises a unique-violation; the
+  caller treats this as "a run is already in flight" (the manual trigger
+  returns `409`, the scheduler skips). This index does **not** constrain
+  terminal rows — a definition may accumulate any number of
+  `'completed' / 'failed' / 'skipped'` rows.
+
 **Invariants:**
 
 - A terminal status (`'completed'`, `'failed'`, `'skipped'`) is never
@@ -568,10 +580,20 @@ For a single run:
 
 ### 6.3 At-most-once guarantee
 
-Enforced at two levels:
+Enforced at three levels:
 
-- **In-process mutex** (primary): a per-definition lock held for the
-  duration of the run. The scheduler skips definitions whose lock is held.
+- **In-process mutex** (primary): a single per-definition lock shared by
+  the cron scheduler and the manual trigger (§6.4). Held for the duration
+  of the run. The scheduler skips definitions whose lock is held; the
+  trigger returns `409` when the lock is held.
+- **Database unique guard** (belt-and-braces): a unique partial index on
+  `agent_runs(definition_id) WHERE status = 'running'` (§2.2.2). At most
+  one `'running'` row can exist per definition at any instant. Both the
+  scheduler and the trigger rely on the `'running'` INSERT succeeding; a
+  unique-violation means another inserter beat this one to it — the loser
+  releases its mutex and aborts (the trigger returns `409`). This catches
+  any race the in-process mutex cannot (e.g. a future multi-instance
+  deployment, or two code paths that both think they hold the lock).
 - **Database guard** (crash recovery): on process boot, the service
   queries `agent_runs WHERE status = 'running'`, transitions them to
   `'failed'` with `error_message = 'Process restart during execution'`,
@@ -579,13 +601,61 @@ Enforced at two levels:
 
 Multi-instance deployment is NOT supported in v1. If needed later,
 `SELECT ... FOR UPDATE SKIP LOCKED` on the definition row would replace
-the in-process mutex.
+the in-process mutex; the unique partial index already holds across
+instances.
 
 ### 6.4 Manual trigger
 
-`POST /api/agents/:id/trigger` enqueues a run with `trigger = 'manual'`.
-Same lifecycle as §6.2 but does not advance `next_run_at`. The
-at-most-once mutex applies: if any run is in flight, returns `409`.
+`POST /api/agents/:id/trigger` **enqueues** a run with `trigger = 'manual'`
+and returns immediately. Enqueue means: the request thread places the hold,
+inserts the `'running'` row, then **fires the sandbox execution as a
+fire-and-forget background task** (it does NOT await the script) and returns
+`202` while the run is still in flight. The execution background task owns
+the rest of the §6.2 lifecycle — terminal transition, settle, release mutex.
+The HTTP response is never blocked on the script (which may run up to the
+5-minute timeout ceiling).
+
+The manual lifecycle is the §6.2 lifecycle with two differences:
+
+1. It does **not** advance `next_run_at` (manual runs are off-schedule).
+2. It **does** set `last_run_at` to the run's start time once the run
+   reaches a terminal state (so "last ran" reflects manual runs too).
+
+**Shared at-most-once mutex.** The manual trigger and the cron scheduler
+share the *same* in-process `MutexSet` instance (§6.3). The trigger acquires
+the per-definition mutex before inserting the running row; the cron tick
+acquires the same lock. This closes the time-of-check/time-of-use window
+where a manual trigger and a cron tick could each observe "no running row"
+and both insert. The acquisition order on the trigger path is:
+
+1. Resolve the definition (tenancy join, §4.2). Cross-tenant / missing →
+   `404`.
+2. Query `agent_runs` for any `status = 'running'` row for this definition.
+   If found → `409` (a run is already in flight).
+3. `tryAcquire` the shared mutex for this definition id. If already held
+   (e.g. the cron tick is mid-run, or a concurrent trigger won the race) →
+   `409`.
+4. Pre-generate the `run_id` (so the hold identifier `agent-run-<run_id>`
+   is stable).
+5. Place the hold (§6.2 step 1).
+   - **Hold fails** (insufficient balance, cap exceeded) or **account
+     unreachable**: insert a `'skipped'` `agent_runs` row, **release the
+     mutex**, and return `200` with the skipped shape (§7.7). The script
+     never runs.
+6. Insert the `'running'` `agent_runs` row (§6.2 step 2). The unique partial
+   index (§2.2.2) makes this INSERT the database-level at-most-once guard:
+   if a concurrent inserter already created a `'running'` row for this
+   definition, the INSERT raises a unique-violation, the mutex is released,
+   and the trigger returns `409`.
+7. Fire the sandbox execution as a background task (do NOT await). Return
+   `202` `{ run_id, status: "running" }` immediately.
+8. The background task: execute the script, write the terminal transition
+   (§6.2 step 4), settle the hold (§6.2 step 5), set `last_run_at`, then
+   **release the mutex** (§6.2 step 7). It never advances `next_run_at`.
+
+Crash recovery (§6.3) covers a manual run whose process dies mid-flight:
+the `'running'` row is transitioned to `'failed'` on the next boot exactly
+as for a cron run.
 
 ---
 
@@ -684,9 +754,29 @@ owner gets `404`. If a run is in flight, returns `409`.
 ### 7.7 `POST /api/agents/:id/trigger` — manual run
 
 Auth: owner of this agent, or master (§4.2 tenancy check). A cross-tenant
-owner gets `404`. If a run is in flight, returns `409`.
+owner gets `404`.
 
-Response: `202` with `{ run_id, status: "running" }`.
+**Enqueue semantics (§6.4).** The handler places the hold, inserts the
+`'running'` row, fires the sandbox execution as a background task, and
+returns immediately — it does **not** block on the script. The `202`
+response means "accepted and now running", not "finished".
+
+Responses:
+
+- **`202`** `{ run_id, status: "running" }` — the run was enqueued and is
+  executing in the background. The run reaches a terminal state
+  asynchronously; poll §7.8 / §7.9 for the outcome.
+- **`200`** `{ run_id, status: "skipped", error }` — the hold could not be
+  placed (insufficient balance, cap exceeded) or the account service was
+  unreachable. A `'skipped'` `agent_runs` row is recorded with
+  `error_message = error`; the script never runs. This is a successful
+  *request* that produced a skipped *run*, so the status is `200`, not an
+  error code.
+- **`409`** `{ error }` — a run is already in flight for this definition,
+  detected by the running-row check, the shared mutex (§6.4 step 3), or a
+  unique-violation on the `'running'` INSERT (§2.2.2).
+- **`404`** `{ error }` — definition not found, or cross-tenant (§4.2).
+- **`403`** `{ error }` — caller is not an owner.
 
 ### 7.8 `GET /api/agents/:id/runs` — run history
 
