@@ -275,7 +275,7 @@ export async function fetchModelRegistry(
     return cache.models;
   }
 
-  const url = `${config.COMPLETE_BASE_URL}/v1/models`;
+  const url = `${config.JOBS_BASE_URL}/v1/models`;
   const headers = {
     Authorization: `Bearer ${config.ELOQUENT_API_KEY}`,
     Accept: "application/json",
