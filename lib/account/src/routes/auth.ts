@@ -305,7 +305,7 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
     // clear the cookie, so log readers can tie the logout line back to the
     // login line for this session. Best-effort — an expired/invalid cookie
     // means we log `specialist_id: null`.
-    const user = await getAuthenticatedUser(c, auth0Secret);
+    const user = await getAuthenticatedUser(c, auth0Secret, secureCookies);
     log.info(
       { specialist_id: user?.specialistId ?? null },
       "auth_logout",
@@ -320,7 +320,7 @@ export function createAuthRoutes(opts: AuthRoutesOptions): Hono {
 
   // ---- GET /api/auth/me ---------------------------------------------------
   auth.get("/api/auth/me", async (c) => {
-    const user = await getAuthenticatedUser(c, auth0Secret);
+    const user = await getAuthenticatedUser(c, auth0Secret, secureCookies);
     if (!user) return c.json({ error: "Not authenticated" }, 401);
     return c.json({
       specialistId: user.specialistId,

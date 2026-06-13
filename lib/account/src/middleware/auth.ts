@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import type postgres from "postgres";
 import { lookupApiKey } from "../lib/api-keys.js";
-import { unsealSession, getCookie, SESSION_COOKIE_NAME } from "../lib/session.js";
+import { unsealSession, getCookie, sessionCookieName } from "../lib/session.js";
 
 declare module "hono" {
   interface ContextVariableMap {
@@ -10,7 +10,7 @@ declare module "hono" {
 }
 
 /**
- * API auth middleware (SPEC §5.1, §13.5).
+ * API auth middleware (SPEC §5.1, §13.5, §16.6).
  *
  * Accepts either path:
  *   - `Authorization: Bearer eqk-…` → §5.2 lookup against api_keys (the
@@ -23,12 +23,17 @@ declare module "hono" {
  * collapse to a single 401 — no detail about why. When BOTH are present
  * Bearer wins so a key explicitly attached by the agent console's
  * automation form overrides any leftover session cookie.
+ *
+ * The `secureCookies` flag controls which cookie name is read (SPEC §16.6):
+ * true  → `__Host-eq_account_session` (production)
+ * false → `eq_account_session` (local dev)
  */
 export function createAuthMiddleware(
   db: postgres.Sql,
-  opts: { auth0Secret?: string } = {},
+  opts: { auth0Secret?: string; secureCookies?: boolean } = {},
 ): MiddlewareHandler {
-  const { auth0Secret } = opts;
+  const { auth0Secret, secureCookies = false } = opts;
+  const cookieName = sessionCookieName(secureCookies);
   return async (c, next) => {
     const authHeader = c.req.header("Authorization");
     if (authHeader?.startsWith("Bearer ")) {
@@ -41,7 +46,7 @@ export function createAuthMiddleware(
     }
 
     if (auth0Secret) {
-      const sessionCookie = getCookie(c, SESSION_COOKIE_NAME);
+      const sessionCookie = getCookie(c, cookieName);
       if (sessionCookie) {
         const session = await unsealSession(sessionCookie, auth0Secret);
         if (session) {

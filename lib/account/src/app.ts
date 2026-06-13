@@ -118,7 +118,65 @@ function buildSurfaceBackend(handlers: Record<string, ToolHandler>): Backend {
   return { handlers: wrapped };
 }
 
+// ---------------------------------------------------------------------------
+// §16.1 Rate limiting — in-memory sliding-window per source IP.
+// ---------------------------------------------------------------------------
+
+interface RateWindow {
+  count: number;
+  windowStart: number;
+}
+
+class RateLimiter {
+  private readonly windows = new Map<string, RateWindow>();
+  constructor(
+    private readonly maxRequests: number,
+    private readonly windowMs = 60_000,
+  ) {}
+
+  /** Returns true when the request is within the limit. */
+  allow(ip: string): boolean {
+    const now = Date.now();
+    const entry = this.windows.get(ip);
+    if (!entry || now - entry.windowStart >= this.windowMs) {
+      this.windows.set(ip, { count: 1, windowStart: now });
+      return true;
+    }
+    entry.count++;
+    return entry.count <= this.maxRequests;
+  }
+}
+
+/** Resolve the client IP for rate-limiting purposes (mirrors internal-gate). */
+function resolveClientIp(
+  req: Request,
+  env: unknown,
+  trustProxy: boolean,
+): string {
+  if (trustProxy) {
+    const xff = (req.headers.get("X-Forwarded-For") ?? "").trim();
+    if (xff) {
+      const parts = xff.split(",").map((p) => p.trim()).filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1];
+    }
+  }
+  const e = env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
+  return e?.incoming?.socket?.remoteAddress ?? "";
+}
+
 export function createAccountApp(deps: AppDeps): Hono {
+  // ---------------------------------------------------------------------------
+  // §16.5: AUTH0_SECRET entropy floor — fail fast at construction time.
+  // Iron-webcrypto requires ≥ 32 bytes of entropy; a shorter secret would
+  // silently weaken the sealed sessions. Throw synchronously so startup fails
+  // loudly instead of producing a service that issues under-spec sessions.
+  // ---------------------------------------------------------------------------
+  if (deps.auth0Secret.length < 32) {
+    throw new Error(
+      "AUTH0_SECRET must be at least 32 characters (SPEC §16.5 entropy floor)",
+    );
+  }
+
   const {
     db,
     stripe,
@@ -158,6 +216,31 @@ export function createAccountApp(deps: AppDeps): Hono {
   //     surfaces adapter flow through the same pino instance.
   installHonoLogging(app, log);
 
+  // ---------------------------------------------------------------------------
+  // §16.4: Security response headers — applied globally, so every response
+  // (health, JSON API, HTML shells, errors) carries them.
+  //
+  // CSP: script-src 'self' — all JS is served as external files from the same
+  // origin; no inline scripts, no eval. style-src 'unsafe-inline' is required
+  // because the HTML shells use inline <style> blocks for minimal reset CSS.
+  //
+  // HSTS: only meaningful over HTTPS; emitted only when secureCookies=true
+  // (production). In local HTTP dev the header is omitted.
+  // ---------------------------------------------------------------------------
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Frame-Options", "DENY");
+    c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    c.header(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+    );
+    if (secureCookies) {
+      c.header("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+    }
+  });
+
   app.onError((err, c) => {
     // Cast `c` through `unknown` to read the surfaces-adapter `requestId`
     // string key (Hono's typed `c.get` is keyed by ContextVariableMap which
@@ -178,30 +261,61 @@ export function createAccountApp(deps: AppDeps): Hono {
   });
   const requireOwner = createRequireOwner(db);
 
+  // ---------------------------------------------------------------------------
+  // §16.1 Rate limiter instances (one per rate-limited route group).
+  // Applied before authentication so brute-force attempts cannot exhaust the
+  // auth layer's DB connection pool. IP resolved with same proxy-awareness
+  // as the internal gate.
+  // ---------------------------------------------------------------------------
+  const authLoginLimiter = new RateLimiter(20);
+  const authCallbackLimiter = new RateLimiter(20);
+  const specialistsPostLimiter = new RateLimiter(30);
+  const walletPostLimiter = new RateLimiter(20);
+  const depositLimiter = new RateLimiter(30);
+  const keysIssueLimiter = new RateLimiter(20);
+
+  function makeRateLimit(limiter: RateLimiter) {
+    return async (c: import("hono").Context, next: () => Promise<void>) => {
+      const ip = resolveClientIp(
+        c.req.raw,
+        (c as { env?: unknown }).env,
+        internalTrustProxy,
+      );
+      if (!limiter.allow(ip)) {
+        return c.json({ error: "Too many requests" }, 429);
+      }
+      return next();
+    };
+  }
+
   // ---- Mount order (SPEC §13.5) -------------------------------------------
   //
   //   0. requestLogger  — root, covers every request (above)
   //   1. onError (above)
-  //   2. Health         — public
-  //   3. Webhooks       — Stripe signature, no auth
-  //   4. Auth routes    — public OAuth login / callback / me / logout
-  //   5. Web gate       — guards /, /app, /app/ only (HTML shells)
-  //   6. API bearer     — guards /api/specialists/*, /api/keys/*, /api/billing/*,
+  //   2. Security headers (above)
+  //   3. Health         — public
+  //   4. Webhooks       — Stripe signature, no auth
+  //   5. Rate limiting on auth routes (before the route handlers)
+  //   6. Auth routes    — public OAuth login / callback / me / logout
+  //   7. Web gate       — guards /, /app, /app/ only (HTML shells)
+  //   8. Rate limiting on write routes (before bearer auth)
+  //   9. API bearer     — guards /api/specialists/*, /api/keys/*, /api/billing/*,
   //                       /api/deposit
-  //   7. API routes     — JSON API + the registered surfaces (single mountAll)
+  //  10. API routes     — JSON API + the registered surfaces (single mountAll)
   //
-  // The web gate sits between the auth routes and the static handler so an
-  // unauthenticated browser request to /app/ is redirected to /api/auth/login
-  // before the static handler ever has a chance to serve index.html.
 
-  // (2) Health (public, no auth).
+  // (3) Health (public, no auth).
   app.route("/", createHealthRoutes(db));
 
-  // (3) Webhooks (Stripe signature, no bearer auth — mounted before the
+  // (4) Webhooks (Stripe signature, no bearer auth — mounted before the
   // bearer middleware applies).
   app.route("/", createWebhookRoutes({ db, stripe, stripeWebhookSecret, serviceFeeRate, logger: log }));
 
-  // (4) Auth routes — public so unauthenticated browsers can complete OAuth.
+  // (5) Rate limiting on auth routes — before route handlers.
+  app.use("/api/auth/login", makeRateLimit(authLoginLimiter));
+  app.use("/api/auth/callback", makeRateLimit(authCallbackLimiter));
+
+  // (6) Auth routes — public so unauthenticated browsers can complete OAuth.
   app.route("/", createAuthRoutes({
     db,
     auth0Domain,
@@ -214,14 +328,26 @@ export function createAccountApp(deps: AppDeps): Hono {
     logger: log,
   }));
 
-  // (5) Web gate for the HTML shells. The middleware itself filters to the
+  // (7) Web gate for the HTML shells. The middleware itself filters to the
   // three exact paths (/, /app, /app/) and lets everything else pass through.
-  app.use("*", createWebGateMiddleware({ db, auth0Secret }));
+  // Pass secureCookies so it reads the right cookie name (§16.6).
+  app.use("*", createWebGateMiddleware({ db, auth0Secret, secureCookies }));
 
-  // (6) API auth: accepts Bearer eqk-… (automation) or a sealed session
+  // (8) Rate limiting on write routes — applied before bearer auth.
+  //   - /api/specialists (POST upsert, now also gated, §16.3)
+  //   - /api/specialists/wallet (POST wallet creation, now also gated, §16.2)
+  //   - /api/deposit
+  //   - /api/specialists/:id/keys (POST key issuance)
+  app.use("/api/specialists", makeRateLimit(specialistsPostLimiter));
+  app.use("/api/specialists/wallet", makeRateLimit(walletPostLimiter));
+  app.use("/api/deposit", makeRateLimit(depositLimiter));
+  app.use("/api/specialists/:id/keys", makeRateLimit(keysIssueLimiter));
+
+  // (9) API auth: accepts Bearer eqk-… (automation) or a sealed session
   // cookie (browser shells, per §13.5). Without auth0Secret only the
   // Bearer path works — the session-cookie branch degrades to 401.
-  const authMiddleware = createAuthMiddleware(db, { auth0Secret });
+  // Pass secureCookies so the middleware reads the right cookie name (§16.6).
+  const authMiddleware = createAuthMiddleware(db, { auth0Secret, secureCookies });
   app.use("/api/specialists/*", authMiddleware);
   app.use("/api/specialists", authMiddleware);
   app.use("/api/keys/*", authMiddleware);
@@ -231,12 +357,12 @@ export function createAccountApp(deps: AppDeps): Hono {
   app.use("/api/balance", authMiddleware);
   app.use("/api/checkout", authMiddleware);
 
-  // (7) API routes (JSON).
+  // (10) API routes (JSON).
   app.route("/", createSpecialistRoutes({ db, internalGate, requireOwner }));
   app.route("/", createKeyRoutes({ db, requireOwner, internalGate }));
   app.route("/", createBillingRoutes({ db, stripe, internalGate, requireOwner }));
 
-  // (7b) Surface-mounted endpoints (SPEC §13). Always on — the x402 deposit
+  // (10b) Surface-mounted endpoints (SPEC §13). Always on — the x402 deposit
   // surface mounts `POST /api/deposit` regardless of `deps.web`, because its
   // routing contract is part of the §6 JSON API and not the HTML shell. When
   // x402 is unconfigured (empty facilitator or receive address) the handler

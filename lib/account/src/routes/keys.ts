@@ -72,8 +72,10 @@ export function createKeyRoutes(deps: KeyRouteDeps): Hono {
     return c.json({ revoked: true });
   });
 
-  // Issue a service key (authenticated). SPEC §6.3.
-  app.post("/api/keys", async (c) => {
+  // Issue a service key (authenticated + internal gate). SPEC §6.3, §16.2.
+  // Gated behind internalGate so arbitrary authenticated callers cannot mint
+  // service keys — only trusted internal services may do so.
+  app.post("/api/keys", internalGate, async (c) => {
     const body = await c.req.json().catch(() => ({} as { label?: string; expires_in_seconds?: number }));
     const label = typeof body.label === "string" && body.label.trim()
       ? body.label.trim().slice(0, 64)

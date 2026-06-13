@@ -130,6 +130,22 @@ function pathWithQuery(c: Context): string {
 
 function resolveSourceIp(c: Context, trustProxy: boolean): string {
   if (trustProxy) {
+    // SPEC §16.8 — single-proxy Caddy topology trust model.
+    //
+    // We read the RIGHT-MOST entry of X-Forwarded-For, not the leftmost.
+    // Why right-most? In the committed single-proxy topology:
+    //
+    //   Internet client → Caddy (single reverse proxy) → this service
+    //
+    // Caddy appends the connecting client's real IP as the LAST entry in XFF
+    // before forwarding the request. Any XFF entries that arrived from the
+    // internet (left-hand entries) could be spoofed by a client; the
+    // right-most entry is the one Caddy itself wrote from its TCP connection,
+    // which is trustworthy because only Caddy can reach this service.
+    //
+    // If the deployment topology changes to multiple hops, the correct fix is
+    // a configurable INTERNAL_TRUSTED_HOPS count — do NOT silently change
+    // this behaviour. See SPEC §16.8 for the documented invariant.
     const xff = c.req.header("X-Forwarded-For") ?? "";
     if (xff) {
       const parts = xff.split(",").map((p) => p.trim()).filter(Boolean);
