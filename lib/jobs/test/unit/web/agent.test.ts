@@ -48,11 +48,11 @@ describe("agent shell at GET / (web-agent.md)", () => {
     );
   });
 
-  it("carries the required <h1> 'Eloquent Complete — Job Board Console'", async () => {
+  it("carries the required <h1> 'Eloquent Jobs — Job Board Console'", async () => {
     const app = buildApp();
     const res = await app.request("/");
     const html = await res.text();
-    expect(html).toMatch(/<h1[^>]*>\s*Eloquent Complete[^<]*Job Board Console/i);
+    expect(html).toMatch(/<h1[^>]*>\s*Eloquent Jobs[^<]*Job Board Console/i);
   });
 
   it("has native landmark structure (header, nav, main, footer)", async () => {

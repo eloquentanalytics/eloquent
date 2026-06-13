@@ -49,7 +49,7 @@ describe("surfaces mount — discovery endpoints", () => {
     const ct = res.headers.get("content-type") ?? "";
     expect(ct).toMatch(/(text\/plain|text\/markdown)/);
     const body = await res.text();
-    expect(body).toMatch(/Eloquent Complete/i);
+    expect(body).toMatch(/Eloquent Jobs/i);
     // llms.txt points back at the canonical base URL — the agent console
     // lives at `/` on that origin.
     expect(body).toContain(BASE_URL);
@@ -69,7 +69,7 @@ describe("surfaces mount — discovery endpoints", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type") ?? "").toMatch(/application\/json/);
     const body = (await res.json()) as Record<string, unknown>;
-    expect(body.name).toBe("Eloquent Complete");
+    expect(body.name).toBe("Eloquent Jobs");
     expect(typeof body.description).toBe("string");
     expect(typeof body.version).toBe("string");
     expect((body.version as string).length).toBeGreaterThan(0);
@@ -97,7 +97,7 @@ describe("surfaces mount — discovery endpoints", () => {
       serverInfo: { name: string };
       tools: Array<{ name: string }>;
     };
-    expect(body.serverInfo.name).toBe("Eloquent Complete");
+    expect(body.serverInfo.name).toBe("Eloquent Jobs");
     const toolNames = new Set(body.tools.map((t) => t.name));
     // §8 catalog — at minimum complete_chat must be registered. The full
     // worker-side catalog is exercised by the "full catalog" test below.
