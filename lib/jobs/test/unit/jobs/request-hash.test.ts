@@ -107,4 +107,81 @@ describe("hashRequest — canonical ordering (§5.10)", () => {
     } as unknown as ChatCompletionRequest;
     expect(hashRequest(a)).not.toBe(hashRequest(b));
   });
+
+  it("hashes arrays of objects the same regardless of key order within each element", () => {
+    // tools[] is the canonical real-world case: each tool definition is an object
+    // with nested keys. Two clients encoding the same tool list with different
+    // key ordering inside each tool object must produce the same request_hash.
+    const a = {
+      model: "m",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [
+        { type: "function", function: { name: "search", description: "web search" } },
+        { type: "function", function: { name: "calc", description: "calculator" } },
+      ],
+    } as unknown as ChatCompletionRequest;
+    const b = {
+      model: "m",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [
+        { function: { description: "web search", name: "search" }, type: "function" },
+        { function: { description: "calculator", name: "calc" }, type: "function" },
+      ],
+    } as unknown as ChatCompletionRequest;
+    expect(hashRequest(a)).toBe(hashRequest(b));
+  });
+
+  it("detects value differences inside arrays of objects (nested content is not dropped)", () => {
+    // Regression guard for the pre-fix JSON.stringify replacer that used an
+    // allowlist of top-level keys. That replacer silently dropped all nested
+    // keys (including function.name inside tools[]), making structurally
+    // different requests hash identically — a catastrophic idempotency collision.
+    const a = {
+      model: "m",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [{ type: "function", function: { name: "alpha", description: "first" } }],
+    } as unknown as ChatCompletionRequest;
+    const b = {
+      model: "m",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [{ type: "function", function: { name: "beta", description: "second" } }],
+    } as unknown as ChatCompletionRequest;
+    expect(hashRequest(a)).not.toBe(hashRequest(b));
+  });
+
+  it("handles triple-level nesting: keys permuted at every level hash equally", () => {
+    const a = {
+      model: "m",
+      messages: [
+        {
+          role: "user",
+          content: "hi",
+          tool_calls: [
+            {
+              id: "tc1",
+              type: "function",
+              function: { name: "foo", arguments: '{"z":1,"a":2}' },
+            },
+          ],
+        },
+      ],
+    } as unknown as ChatCompletionRequest;
+    const b = {
+      messages: [
+        {
+          tool_calls: [
+            {
+              function: { arguments: '{"z":1,"a":2}', name: "foo" },
+              type: "function",
+              id: "tc1",
+            },
+          ],
+          content: "hi",
+          role: "user",
+        },
+      ],
+      model: "m",
+    } as unknown as ChatCompletionRequest;
+    expect(hashRequest(a)).toBe(hashRequest(b));
+  });
 });
