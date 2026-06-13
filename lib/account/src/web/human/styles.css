@@ -5,7 +5,7 @@
   --bg: #f7f8fa;
   --card: #ffffff;
   --ink: #15181d;
-  --muted: #5b6470;
+  --muted: #444;
   --line: #e2e6ec;
   --brand: #0b5cad;
   --brand-ink: #ffffff;
@@ -16,7 +16,7 @@
   --info-line: #b9d4f2;
   --ok-bg: #eafaf2;
   --radius: 10px;
-  color-scheme: light;
+  color-scheme: light dark;
 }
 
 * { box-sizing: border-box; }
@@ -51,7 +51,7 @@ a { color: var(--brand); }
 .topbar nav a[aria-current="page"] { background: var(--info-bg); font-weight: 600; }
 .account-menu { margin-left: auto; display: flex; align-items: center; gap: .75rem; }
 
-.crumbs { padding: .6rem 1.5rem; font-size: .85rem; }
+.crumbs { padding: .6rem 1.5rem; font-size: 0.875rem; }
 .crumbs ol { list-style: none; display: flex; gap: .4rem; margin: 0; padding: 0; }
 .crumbs li + li::before { content: "/"; color: var(--muted); margin-right: .4rem; }
 
@@ -65,7 +65,7 @@ h2 { font-size: 1.2rem; margin: 0 0 .75rem; }
 }
 
 .row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; margin: .75rem 0; }
-label { display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; font-weight: 600; }
+label { display: flex; flex-direction: column; gap: .3rem; font-size: 0.875rem; font-weight: 600; }
 input, select, button {
   font: inherit; padding: .55rem .65rem; border: 1px solid #9aa3af; border-radius: 8px;
   background: #fff; color: var(--ink);
@@ -88,10 +88,10 @@ th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--
 th { background: #f1f4f8; }
 th button { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; cursor: pointer; color: var(--ink); }
 
-.muted { color: var(--muted); font-size: .9rem; }
-.help { color: var(--muted); font-size: .82rem; margin: .3rem 0 0; }
+.muted { color: var(--muted); font-size: 0.875rem; }
+.help { color: var(--muted); font-size: 0.875rem; margin: .3rem 0 0; }
 
-.notice { border-radius: 8px; padding: .65rem .8rem; font-size: .88rem; margin: .25rem 0 .75rem; }
+.notice { border-radius: 8px; padding: .65rem .8rem; font-size: 0.875rem; margin: .25rem 0 .75rem; }
 .notice a { font-weight: 600; }
 .notice-info { background: var(--info-bg); border: 1px solid var(--info-line); }
 .notice-safety { background: var(--safe-bg); border: 1px solid var(--safe-line); }
@@ -101,7 +101,7 @@ output { display: block; }
 .result-err { background: #fdecec; border: 1px solid #f0b4b4; border-radius: 8px; padding: .6rem .75rem; color: #611; }
 .reveal { background: var(--safe-bg); border: 2px solid var(--safe-line); border-radius: 8px; padding: .75rem; }
 .reveal code { display: block; word-break: break-all; margin-top: .35rem; font-size: .95rem; }
-pre { background: #f1f4f8; padding: .6rem; border-radius: 8px; overflow-x: auto; font-size: .82rem; }
+pre { background: #f1f4f8; padding: .6rem; border-radius: 8px; overflow-x: auto; font-size: 0.875rem; }
 
 /* Confirmation modal */
 .backdrop { position: fixed; inset: 0; background: rgba(10, 15, 25, .55); display: flex; align-items: center; justify-content: center; padding: 1rem; z-index: 100; }
@@ -115,6 +115,35 @@ pre { background: #f1f4f8; padding: .6rem; border-radius: 8px; overflow-x: auto;
 /* Agent-steering modes degrade gracefully; never hide content from a11y tree. */
 body[data-mode="suspicious"] .topbar::after {
   content: "Automated client? The approved interface is the agent console at /.";
-  display: block; width: 100%; font-size: .8rem; color: var(--muted);
+  display: block; width: 100%; font-size: 0.875rem; color: var(--muted);
 }
 body[data-mode="readonly"] [data-sensitive] { /* disabled via JS too; this is the visible cue */ }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111;
+    --card: #1a1a1a;
+    --ink: #eee;
+    --muted: #aaa;
+    --line: #333;
+    --brand: #6ab0f5;
+    --brand-ink: #0d0d0d;
+    --danger: #f77;
+    --safe-bg: #1a1500;
+    --safe-line: #6b5000;
+    --info-bg: #0d1a2a;
+    --info-line: #1a3a5c;
+    --ok-bg: #0d2a1a;
+  }
+  body { background: var(--bg); color: var(--ink); }
+  input, select { background: var(--card); color: var(--ink); border-color: #555; }
+  button.primary { background: #1a6ac9; border-color: #1a6ac9; color: #fff; }
+  button.primary:hover { background: #1558a8; }
+  button.danger { background: var(--card); color: var(--danger); border-color: var(--danger); }
+  button.danger:hover { background: #2a1010; }
+  th { background: #222; }
+  pre { background: var(--card); }
+  .topbar { background: var(--card); border-color: var(--line); }
+  .footer { background: var(--card); border-color: var(--line); }
+  .result-err { background: #2a0d0d; border-color: #a44; color: #f99; }
+}
