@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createAssessor } from "../../src/lib/assess.js";
 import { startScheduler } from "../../src/lib/scheduler.js";
 import { createMemoryKeyStore } from "../_memory-store.js";
-import { createFakeCompleteClient } from "../_fake-complete.js";
+import { createFakeJobsClient } from "../_fake-jobs.js";
 
 describe("scheduler.tick", () => {
   it("runs an assessment for a due key with a prompt", async () => {
@@ -19,7 +19,7 @@ describe("scheduler.tick", () => {
       assessedAt: new Date(Date.now() - 48 * 3_600_000),
     });
 
-    const complete = createFakeCompleteClient(
+    const complete = createFakeJobsClient(
       '{"value":"fresh","confidence":0.9,"reasoning":"r"}',
     );
     const assessor = createAssessor({ store, complete });
@@ -52,7 +52,7 @@ describe("scheduler.tick", () => {
     const k = await store.getKey("k");
     if (k) k.nextRefreshAt = past;
 
-    const complete = createFakeCompleteClient();
+    const complete = createFakeJobsClient();
     const assessor = createAssessor({ store, complete });
     const sched = startScheduler({
       store,
@@ -83,7 +83,7 @@ describe("scheduler.tick", () => {
     const k = await store.getKey("future");
     if (k) k.nextRefreshAt = new Date(Date.now() + 60 * 60 * 1000); // 1h in future
 
-    const complete = createFakeCompleteClient();
+    const complete = createFakeJobsClient();
     const assessor = createAssessor({ store, complete });
     const sched = startScheduler({
       store,
@@ -110,7 +110,7 @@ describe("scheduler.tick", () => {
       const k = await store.getKey(key);
       if (k) k.nextRefreshAt = new Date(Date.now() - 1_000);
     }
-    const complete = createFakeCompleteClient();
+    const complete = createFakeJobsClient();
     const assessor = createAssessor({ store, complete });
     const sched = startScheduler({
       store,

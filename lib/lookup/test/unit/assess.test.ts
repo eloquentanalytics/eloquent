@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createAssessor, parseAssessmentJson } from "../../src/lib/assess.js";
-import { createFakeCompleteClient } from "../_fake-complete.js";
+import { createFakeJobsClient } from "../_fake-jobs.js";
 import { createMemoryKeyStore } from "../_memory-store.js";
 
 describe("parseAssessmentJson", () => {
@@ -34,7 +34,7 @@ describe("parseAssessmentJson", () => {
 describe("createAssessor", () => {
   it("records the prompt, calls complete, parses, and inserts an LLM assessment", async () => {
     const store = createMemoryKeyStore();
-    const complete = createFakeCompleteClient();
+    const complete = createFakeJobsClient();
     const assessor = createAssessor({ store, complete });
 
     const result = await assessor.assess({
@@ -64,7 +64,7 @@ describe("createAssessor", () => {
 
   it("returns ok:false when complete throws (no rethrow)", async () => {
     const store = createMemoryKeyStore();
-    const complete = createFakeCompleteClient();
+    const complete = createFakeJobsClient();
     complete.enqueueError("upstream 503");
     const assessor = createAssessor({ store, complete });
 
@@ -84,7 +84,7 @@ describe("createAssessor", () => {
 
   it("returns ok:false when complete returns garbage", async () => {
     const store = createMemoryKeyStore();
-    const complete = createFakeCompleteClient();
+    const complete = createFakeJobsClient();
     complete.enqueue({ content: "I think the answer is 42." });
     const assessor = createAssessor({ store, complete });
 
@@ -104,7 +104,7 @@ describe("createAssessor", () => {
     await store.insertAssessment({ key: "k", value: "11", confidence: 1, source: "llm" });
     await store.insertAssessment({ key: "k", value: "9", confidence: 1, source: "llm" });
 
-    const complete = createFakeCompleteClient();
+    const complete = createFakeJobsClient();
     complete.enqueue({
       content: '{"value":"10000","confidence":0.9,"reasoning":"r"}',
     });
