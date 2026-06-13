@@ -3,14 +3,16 @@ import { hashRequest } from "../../../src/jobs.js";
 import type { ChatCompletionRequest } from "../../../src/types.js";
 
 /**
- * §5.10 of lib/jobs/spec/SPEC.md — `request_hash` is a sha256 over
- * the canonically-ordered request JSON. "Canonically ordered" means
- * key order does not affect the hash AT ANY NESTING DEPTH. The old
- * implementation passed `Object.keys(request).sort()` as the
- * JSON.stringify REPLACER (an allowlist of top-level keys), which only
- * sorted the top level and accidentally dropped any key absent from the
- * pre-sort snapshot. The fix recursively sorts every object's keys
- * before stringifying.
+ * §5.3.3 of lib/jobs/spec/SPEC.md — `request_hash` is a SHA-256 hex digest
+ * of the canonically-ordered request JSON. "Canonically ordered" means
+ * recursive deep key sort: object keys are sorted (Unicode code-point order)
+ * at EVERY nesting depth; array element order is preserved as semantically
+ * significant. The pre-fix implementation passed `Object.keys(request).sort()`
+ * as JSON.stringify's REPLACER (an allowlist of top-level keys), which acted
+ * at every nesting level and silently dropped all keys not present at the
+ * top level — causing structurally different bodies to produce the same hash.
+ * The fix recursively sorts every object's keys before stringifying (no
+ * replacer argument, so no key is ever dropped).
  */
 describe("hashRequest — canonical ordering (§5.10)", () => {
   it("produces the same hash regardless of TOP-LEVEL key order", () => {
