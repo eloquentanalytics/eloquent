@@ -133,14 +133,24 @@ export function createPostgresKeyStore(sql: postgres.Sql): KeyStore {
       }
       // Build SET clause via a small helper; postgres.js doesn't have a
       // first-class "update these columns dynamically" path that's both
-      // type-safe and reads cleanly. Two explicit branches cover all
-      // current update shapes without dynamic SQL.
+      // type-safe and reads cleanly. Explicit branches cover all current
+      // update shapes without dynamic SQL.
+      //
+      // next_refresh_at maintenance (option C / §3.1.1):
+      //   - interval → null: clear next_refresh_at to NULL.
+      //   - interval null→N or N→M: set next_refresh_at = now() + N hours.
+      //   - no interval change: leave next_refresh_at untouched.
       let rows: KeyRow[];
       if ("halflifeHours" in input && "refreshIntervalHours" in input) {
+        const newInterval = input.refreshIntervalHours ?? null;
         rows = await sql<KeyRow[]>`
           UPDATE keys
              SET halflife_hours = ${input.halflifeHours ?? null},
-                 refresh_interval_hours = ${input.refreshIntervalHours ?? null},
+                 refresh_interval_hours = ${newInterval},
+                 next_refresh_at = CASE
+                   WHEN ${newInterval}::integer IS NULL THEN NULL
+                   ELSE now() + (${newInterval}::text || ' hours')::interval
+                 END,
                  updated_at = now()
            WHERE key = ${key}
           RETURNING *
@@ -154,9 +164,15 @@ export function createPostgresKeyStore(sql: postgres.Sql): KeyStore {
           RETURNING *
         `;
       } else {
+        // Only refreshIntervalHours is being updated.
+        const newInterval = input.refreshIntervalHours ?? null;
         rows = await sql<KeyRow[]>`
           UPDATE keys
-             SET refresh_interval_hours = ${input.refreshIntervalHours ?? null},
+             SET refresh_interval_hours = ${newInterval},
+                 next_refresh_at = CASE
+                   WHEN ${newInterval}::integer IS NULL THEN NULL
+                   ELSE now() + (${newInterval}::text || ' hours')::interval
+                 END,
                  updated_at = now()
            WHERE key = ${key}
           RETURNING *
@@ -282,6 +298,7 @@ export function createPostgresKeyStore(sql: postgres.Sql): KeyStore {
                  ORDER BY created_at DESC LIMIT 1) AS latest_prompt
           FROM keys k
          WHERE k.next_refresh_at IS NOT NULL
+           AND k.refresh_interval_hours IS NOT NULL
            AND k.next_refresh_at <= ${now}
          ORDER BY k.next_refresh_at
          LIMIT ${limit}
