@@ -9,6 +9,7 @@
  *   - env object injected from definition                              (§5.1)
  *   - Fetch bridge called with correct arguments                       (§5.2)
  *   - SSRF protection blocks private IPs (bridge logic)                (§5.2)
+ *   - memoryLimit: WASM_MEMORY_LIMIT passed to runSandboxed (SPEC §5.4, §6.2 step 3)
  *
  * @sebastianwessel/quickjs is FULLY MOCKED — these tests verify the
  * orchestration logic that wraps it, not the WASM engine itself.
@@ -1058,5 +1059,66 @@ describe("Duration tracking", () => {
 
     expect(typeof result.durationMs).toBe("number");
     expect(result.durationMs).toBeGreaterThanOrEqual(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// memoryLimit enforcement — real createSandboxExecutor (SPEC §5.4, §6.2 step 3)
+//
+// The security perimeter requires that WASM_MEMORY_LIMIT (64 MB) is set at
+// sandbox instantiation. Without it a hostile script can exhaust host memory.
+// We spy on the @sebastianwessel/quickjs module to capture the SandboxOptions
+// object passed to runSandboxed and assert that
+// memoryLimit === WASM_MEMORY_LIMIT (67_108_864).
+//
+// vi.mock() calls are hoisted to the top of the file by vitest so the mocks
+// are in place when createSandboxExecutor makes its dynamic imports.
+// ---------------------------------------------------------------------------
+
+// Capture variable for the options object — written inside the mock below.
+let _capturedSandboxOptions: Record<string, unknown> | null = null;
+
+vi.mock("@sebastianwessel/quickjs", () => ({
+  loadQuickJs: vi.fn().mockResolvedValue({
+    runSandboxed: vi.fn().mockImplementation(
+      async (
+        fn: (arg: { evalCode: (s: string) => unknown }) => unknown,
+        options: Record<string, unknown>,
+      ) => {
+        _capturedSandboxOptions = options;
+        // Drive the user callback with a no-op evalCode so the
+        // executor's internal flow can complete normally.
+        await fn({ evalCode: () => ({ ok: true, data: null }) });
+        return { ok: true, data: null };
+      },
+    ),
+  }),
+}));
+
+vi.mock("@jitl/quickjs-ng-wasmfile-release-sync", () => ({
+  default: {},
+}));
+
+describe("memoryLimit enforcement — createSandboxExecutor (SPEC §5.4, §6.2 step 3)", () => {
+  beforeEach(() => {
+    _capturedSandboxOptions = null;
+  });
+
+  it("passes memoryLimit: WASM_MEMORY_LIMIT (67108864) to runSandboxed options", async () => {
+    const { createSandboxExecutor } = await import("../src/lib/sandbox.js");
+    const { WASM_MEMORY_LIMIT } = await import("../src/config.js");
+
+    const sandboxExecutor = createSandboxExecutor();
+    await sandboxExecutor.execute({
+      script: "return 1;",
+      env: {},
+      timeoutMs: 5000,
+      definitionId: "def-memlimit-test",
+      fetchBridge: async () => ({}),
+    });
+
+    expect(_capturedSandboxOptions).not.toBeNull();
+    expect(_capturedSandboxOptions!["memoryLimit"]).toBe(WASM_MEMORY_LIMIT);
+    expect(_capturedSandboxOptions!["memoryLimit"]).toBe(67_108_864);
   });
 });
