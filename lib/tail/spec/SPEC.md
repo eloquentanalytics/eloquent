@@ -912,6 +912,53 @@ live if the viewport changes (e.g., rotating an iPad). CSS uses a
 single `@media (max-width: 767px)` breakpoint. No separate mobile
 page — one HTML document, two CSS layouts, minimal JS branching.
 
+#### Page design / styling — typography and contrast floor
+
+These are hard gates on both web shells (agent console at `/` and
+human dashboard at `/app/`), not suggestions. They exist because
+operators read this console in dark rooms — often watching live logs
+on a phone at night — and because agent screenshots are routinely
+downscaled.
+
+**Agent console (`/`)** — small inline `<style>` block:
+
+- **Monospace throughout.** Font stack:
+  `ui-monospace, SFMono-Regular, Menlo, "Courier New", monospace`.
+  Headings, body, labels, table cells, log stream — all monospace.
+- **0.875rem minimum.** No text smaller than `0.875rem` (14px at the
+  default root size), including format hints, table captions, nav
+  links, and the log-stream area. No fine-print tier.
+- **Contrast floor.** Light mode: primary text `#222` on `#fff`;
+  muted/secondary text no lighter than `#444` (WCAG AA 4.5:1 floor).
+  Nothing informative may be lighter than `#444`.
+- **Explicit dark-mode block.** The stylesheet ships a
+  `@media (prefers-color-scheme: dark)` override: background `#0d0d0d`
+  or `#111`, primary text `#eee`, muted text `#aaa`, links `#6ab0f5`,
+  raised surfaces (pre / code) `#1a1a1a`. Never rely on browser
+  auto-inversion — every light-mode color has a declared dark-mode
+  counterpart.
+- **Large targets; one obvious primary action per section; destructive
+  actions visually distinct** (border + explicit label), never
+  color-only.
+
+**Human dashboard (`/app/`)** — external `styles.css`:
+
+- Same 0.875rem minimum applies to all body text, status bar, table
+  cells, and log-entry rows. The log stream is the primary view;
+  operators must be able to read it in low-light conditions.
+- The desktop layout follows system preference via
+  `@media (prefers-color-scheme: dark)`: background `#0d0d0d`,
+  primary text `#eee`, muted text `#aaa`, card/raised surfaces
+  `#1a1a1a`, borders `#2a2a2a`, brand links `#6ab0f5`.
+- Mobile already defaults to a dark theme (dark background + light
+  text via the `@media (max-width: 767px)` block) — that block is
+  not replaced, but its contrast values must also meet the 4.5:1 floor.
+- Log-level badge colors in dark mode must maintain ≥ 4.5:1 contrast
+  against the dark background (`#0d0d0d` / `#111`). Saturated light
+  colors on dark are acceptable; dark colors on dark are not.
+- The `color-scheme` declaration must be `light dark` (not `light`
+  alone) so the browser knows both modes are handled.
+
 ---
 
 ## 12. Docker integration
