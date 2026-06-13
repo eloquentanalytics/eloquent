@@ -177,7 +177,7 @@ registerAdminInspectorRoute(app, { pool: pgPool });
 
 // Mount the agent shell at / and the human operator dashboard at /app/*.
 // Both directories are baked into the docker image alongside the compiled
-// JS; see lib/complete/spec/web-agent.md and web-human.md.
+// JS; see lib/jobs/spec/web-agent.md and web-human.md.
 {
   const here = dirname(fileURLToPath(import.meta.url));
   const agentDir = resolve(here, "web", "agent");

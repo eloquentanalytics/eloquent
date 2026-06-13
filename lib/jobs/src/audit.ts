@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 
 /**
- * §10.1 of lib/complete/spec/SPEC.md — audit_events vocabulary.
+ * §10.1 of lib/jobs/spec/SPEC.md — audit_events vocabulary.
  *
  * Every state transition emits exactly one row of these types. The set
  * is closed: a new event_type requires a spec amendment first.

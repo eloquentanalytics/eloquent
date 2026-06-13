@@ -4,7 +4,7 @@ import type { ChatCompletionRequest, ChatCompletionResponse } from "./types.js";
 import { runInTx, emitAudit, asPool, type Queryable } from "./audit.js";
 
 /**
- * Status vocabulary aligned with lib/complete/spec/SPEC.md §6 after the
+ * Status vocabulary aligned with lib/jobs/spec/SPEC.md §6 after the
  * task-42 1:1 collapse.
  *
  *   non-terminal: 'pending' | 'in_progress'
