@@ -8,8 +8,15 @@ surfaces.eloquentanalytics.com {
 	reverse_proxy surfaces:3000
 }
 
+jobs.eloquentanalytics.com {
+	reverse_proxy jobs:3000
+}
+
+# Compat alias during the complete→jobs rename (RENAME.md §6): the legacy
+# host keeps serving the same container until siblings/external workers
+# roll and the orchestrator project claims the `complete` name.
 complete.eloquentanalytics.com {
-	reverse_proxy complete:3000
+	reverse_proxy jobs:3000
 }
 
 polls.eloquentanalytics.com, poll.eloquentanalytics.com {

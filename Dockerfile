@@ -18,8 +18,8 @@ RUN apt-get update \
 COPY lib/polls/package.json lib/polls/package-lock.json lib/polls/
 RUN cd lib/polls && npm ci
 
-COPY lib/complete/package.json lib/complete/package-lock.json lib/complete/
-RUN cd lib/complete && npm ci
+COPY lib/jobs/package.json lib/jobs/package-lock.json lib/jobs/
+RUN cd lib/jobs && npm ci
 
 COPY lib/surfaces/package.json lib/surfaces/package-lock.json lib/surfaces/
 RUN cd lib/surfaces && npm ci
@@ -52,13 +52,13 @@ RUN cd lib/list && npm ci
 
 # Copy sources and build each service.
 #
-# Build order matters: polls, complete, account, and agents all import the
+# Build order matters: polls, jobs, account, and agents all import the
 # compiled output of surfaces (eloquentsurfaces/dist/...). Surfaces must be
 # tsc'd first so its dist/*.d.ts files exist by the time the consumers run.
 COPY . .
 RUN cd lib/surfaces && npm run build
 RUN cd lib/polls && npm run build
-RUN cd lib/complete && npm run build
+RUN cd lib/jobs && npm run build
 RUN cd lib/account && npm run build
 RUN cd lib/agents && npm run build
 RUN cd lib/models && npm run build

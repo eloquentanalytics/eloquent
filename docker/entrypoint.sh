@@ -5,8 +5,8 @@ set -euo pipefail
 case "${ELOQUENT_SERVICE:-}" in
   polls)
     cd /app/lib/polls && exec node dist/index.js ;;
-  complete)
-    cd /app/lib/complete && exec node --import tsx src/main.ts ;;
+  jobs)
+    cd /app/lib/jobs && exec node --import tsx src/main.ts ;;
   surfaces)
     cd /app/lib/surfaces && exec node dist/main.js ;;
   account)
@@ -22,6 +22,6 @@ case "${ELOQUENT_SERVICE:-}" in
   list)
     cd /app/lib/list && exec node dist/index.js ;;
   *)
-    echo "ELOQUENT_SERVICE must be one of: polls, complete, surfaces, account, agents, models, tail, lookup, list (got '${ELOQUENT_SERVICE:-}')" >&2
+    echo "ELOQUENT_SERVICE must be one of: polls, jobs, surfaces, account, agents, models, tail, lookup, list (got '${ELOQUENT_SERVICE:-}')" >&2
     exit 1 ;;
 esac
