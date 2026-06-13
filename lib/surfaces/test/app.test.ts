@@ -111,6 +111,24 @@ describe("dispatch", () => {
   });
 });
 
+describe("access_pattern telemetry tagging", () => {
+  it("stamps access_pattern from the ?via= request signal on a real surface fetch", async () => {
+    const { app, events } = makeApp();
+    await app.request("/robots.txt?via=probe");
+
+    const ev = events.find((e) => e.surface_id === "robots_txt");
+    expect(ev?.access_pattern).toBe("probe");
+  });
+
+  it("leaves access_pattern unset on an unmarked request", async () => {
+    const { app, events } = makeApp();
+    await app.request("/robots.txt");
+
+    const ev = events.find((e) => e.surface_id === "robots_txt");
+    expect(ev?.access_pattern).toBeUndefined();
+  });
+});
+
 describe("pass-through tracing (emit-when-acted)", () => {
   it("emits link_headers on GET / (HTML) but not on robots.txt", async () => {
     const { app, events } = makeApp();
