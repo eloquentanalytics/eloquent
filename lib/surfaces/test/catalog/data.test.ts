@@ -236,6 +236,166 @@ describe("listSurfaces — default exposure filter (live ∪ matching-cohort exp
 });
 
 // ---------------------------------------------------------------------------
+// exposure / cohort filter — the SURFACE ROW itself (not just nested patterns)
+// ---------------------------------------------------------------------------
+
+describe("listSurfaces — gates the SURFACE row by exposure (default: live ∪ matching-cohort experiment)", () => {
+  it("returns live surfaces", async () => {
+    sql.enqueue([surfaceRow({ pattern_id: "agent_homepage", exposure: "live" })]);
+    sql.enqueue([accessRow({ access_key: "live_one", exposure: "live" })]);
+    sql.enqueue([]); // modifiers
+    sql.enqueue([]); // experiments
+
+    const store = createCatalogStore(sql);
+    const out = await store.listSurfaces({});
+    expect(out.map((s) => s.pattern_id)).toEqual(["agent_homepage"]);
+  });
+
+  it("hides a reserve surface by default", async () => {
+    sql.enqueue([
+      surfaceRow({ pattern_id: "agent_homepage", exposure: "live" }),
+      surfaceRow({ pattern_id: "service_directory", exposure: "reserve" }),
+    ]);
+    // access patterns for both surfaces (only the live surface's survive anyway)
+    sql.enqueue([
+      accessRow({ pattern_id: "agent_homepage", access_key: "live_one", exposure: "live" }),
+      accessRow({ pattern_id: "service_directory", access_key: "header_nav", exposure: "reserve" }),
+    ]);
+    sql.enqueue([]); // modifiers
+    sql.enqueue([]); // experiments
+
+    const store = createCatalogStore(sql);
+    const out = await store.listSurfaces({});
+    expect(out.map((s) => s.pattern_id)).toEqual(["agent_homepage"]);
+  });
+
+  it("hides a deprecated surface by default", async () => {
+    sql.enqueue([
+      surfaceRow({ pattern_id: "agent_homepage", exposure: "live" }),
+      surfaceRow({ pattern_id: "old_thing", exposure: "deprecated" }),
+    ]);
+    sql.enqueue([
+      accessRow({ pattern_id: "agent_homepage", access_key: "live_one", exposure: "live" }),
+    ]);
+    sql.enqueue([]); // modifiers
+    sql.enqueue([]); // experiments
+
+    const store = createCatalogStore(sql);
+    const out = await store.listSurfaces({});
+    expect(out.map((s) => s.pattern_id)).toEqual(["agent_homepage"]);
+  });
+
+  it("with { exposure: 'all' } returns reserve + deprecated surfaces too", async () => {
+    sql.enqueue([
+      surfaceRow({ pattern_id: "agent_homepage", exposure: "live" }),
+      surfaceRow({ pattern_id: "service_directory", exposure: "reserve" }),
+      surfaceRow({ pattern_id: "old_thing", exposure: "deprecated" }),
+    ]);
+    sql.enqueue([
+      accessRow({ pattern_id: "agent_homepage", access_key: "live_one", exposure: "live" }),
+      accessRow({ pattern_id: "service_directory", access_key: "header_nav", exposure: "reserve" }),
+    ]);
+    sql.enqueue([]); // modifiers
+    // no experiments query under exposure:'all'
+
+    const store = createCatalogStore(sql);
+    const out = await store.listSurfaces({ exposure: "all" });
+    expect(out.map((s) => s.pattern_id).sort()).toEqual([
+      "agent_homepage",
+      "old_thing",
+      "service_directory",
+    ]);
+  });
+
+  it("shows an experiment surface only when one of its experiment access patterns matches the cohort", async () => {
+    sql.enqueue([
+      surfaceRow({ pattern_id: "agent_homepage", exposure: "live" }),
+      surfaceRow({ pattern_id: "trial_surface", exposure: "experiment" }),
+    ]);
+    sql.enqueue([
+      accessRow({ pattern_id: "agent_homepage", access_key: "live_one", exposure: "live" }),
+      accessRow({
+        pattern_id: "trial_surface",
+        access_key: "trial",
+        exposure: "experiment",
+        experiment_id: "exp_in",
+      }),
+    ]);
+    sql.enqueue([]); // modifiers
+    sql.enqueue([
+      { id: "exp_in", cohort_rule: { by: "fingerprint", mod: 2, bucket: FP_BUCKET } },
+    ]); // experiments
+
+    const store = createCatalogStore(sql);
+    const out = await store.listSurfaces({ fingerprint: FP });
+    expect(out.map((s) => s.pattern_id).sort()).toEqual(["agent_homepage", "trial_surface"]);
+  });
+
+  it("hides an experiment surface when its experiment access pattern's cohort does NOT match", async () => {
+    sql.enqueue([
+      surfaceRow({ pattern_id: "agent_homepage", exposure: "live" }),
+      surfaceRow({ pattern_id: "trial_surface", exposure: "experiment" }),
+    ]);
+    sql.enqueue([
+      accessRow({ pattern_id: "agent_homepage", access_key: "live_one", exposure: "live" }),
+      accessRow({
+        pattern_id: "trial_surface",
+        access_key: "trial",
+        exposure: "experiment",
+        experiment_id: "exp_out",
+      }),
+    ]);
+    sql.enqueue([]); // modifiers
+    sql.enqueue([
+      { id: "exp_out", cohort_rule: { by: "fingerprint", mod: 2, bucket: OTHER_BUCKET } },
+    ]); // experiments
+
+    const store = createCatalogStore(sql);
+    const out = await store.listSurfaces({ fingerprint: FP });
+    expect(out.map((s) => s.pattern_id)).toEqual(["agent_homepage"]);
+  });
+
+  it("hides an experiment surface entirely when no fingerprint is supplied", async () => {
+    sql.enqueue([
+      surfaceRow({ pattern_id: "agent_homepage", exposure: "live" }),
+      surfaceRow({ pattern_id: "trial_surface", exposure: "experiment" }),
+    ]);
+    sql.enqueue([
+      accessRow({ pattern_id: "agent_homepage", access_key: "live_one", exposure: "live" }),
+      accessRow({
+        pattern_id: "trial_surface",
+        access_key: "trial",
+        exposure: "experiment",
+        experiment_id: "exp_in",
+      }),
+    ]);
+    sql.enqueue([]); // modifiers
+    sql.enqueue([
+      { id: "exp_in", cohort_rule: { by: "fingerprint", mod: 2, bucket: FP_BUCKET } },
+    ]); // experiments
+
+    const store = createCatalogStore(sql);
+    const out = await store.listSurfaces({}); // no fingerprint
+    expect(out.map((s) => s.pattern_id)).toEqual(["agent_homepage"]);
+  });
+
+  it("with an explicit { exposure: 'reserve' } filter returns only reserve surfaces", async () => {
+    sql.enqueue([
+      surfaceRow({ pattern_id: "agent_homepage", exposure: "live" }),
+      surfaceRow({ pattern_id: "service_directory", exposure: "reserve" }),
+    ]);
+    sql.enqueue([
+      accessRow({ pattern_id: "service_directory", access_key: "header_nav", exposure: "reserve" }),
+    ]);
+    sql.enqueue([]); // modifiers
+
+    const store = createCatalogStore(sql);
+    const out = await store.listSurfaces({ exposure: "reserve" });
+    expect(out.map((s) => s.pattern_id)).toEqual(["service_directory"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // getSurface
 // ---------------------------------------------------------------------------
 

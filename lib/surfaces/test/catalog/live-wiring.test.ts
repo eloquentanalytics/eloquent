@@ -119,8 +119,14 @@ describe("surfaceToRegisterArgs — fleet -> register_surface payload", () => {
       standard_refs: ["RFC 9309"],
       active: true,
     });
-    // exposure is NOT supplied — the store defaults new rows to reserve.
-    expect(args.exposure).toBeUndefined();
+    // The site's own builtins are MOUNTED and SERVING — they register at
+    // exposure 'live', not held back in reserve.
+    expect(args.exposure).toBe("live");
+  });
+
+  it("registers a mounted builtin at exposure 'live' (it is shipping, not held back)", () => {
+    const args = surfaceToRegisterArgs(sampleSurface, "surfaces");
+    expect(args.exposure).toBe("live");
   });
 
   it("marks a mount-less surface declaration-only (active:false)", () => {
@@ -149,6 +155,17 @@ describe("registerSelfCatalog — fire-and-retry, idempotent, non-blocking", () 
     await registerSelfCatalog(store, [sampleSurface, declOnlySurface], { service: "surfaces" });
     const inserts = sql.calls.filter((c) => /insert into surfaces\.surface/i.test(c.strings.join("?")));
     expect(inserts).toHaveLength(2);
+  });
+
+  it("registers each self/builtin surface at exposure 'live' (mounted + serving, not held back)", async () => {
+    await registerSelfCatalog(store, [sampleSurface, declOnlySurface], { service: "surfaces" });
+    const inserts = sql.calls.filter((c) => /insert into surfaces\.surface/i.test(c.strings.join("?")));
+    expect(inserts).toHaveLength(2);
+    // The insert leg binds the exposure value; every self-registration is 'live'.
+    for (const ins of inserts) {
+      expect(ins.values).toContain("live");
+      expect(ins.values).not.toContain("reserve");
+    }
   });
 
   it("retries on failure and gives up after maxAttempts without throwing", async () => {
