@@ -127,7 +127,7 @@ function sleep(ms: number): Promise<void> {
  */
 function getClient(): OpenAI {
   return new OpenAI({
-    baseURL: `${config.COMPLETE_BASE_URL}/v1/queue`,
+    baseURL: `${config.JOBS_BASE_URL}/v1/queue`,
     apiKey: config.ELOQUENT_API_KEY,
   });
 }
@@ -200,7 +200,7 @@ export async function awaitJobCompletion(
     }
 
     // Poll status endpoint
-    const statusUrl = `${config.COMPLETE_BASE_URL}/v1/queue/status/${jobId}`;
+    const statusUrl = `${config.JOBS_BASE_URL}/v1/queue/status/${jobId}`;
     const response = await fetch(statusUrl, { headers });
 
     // 200 = Job completed successfully

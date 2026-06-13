@@ -35,10 +35,33 @@ export const config = {
   /** Comma-separated additional origins that may serve the site (e.g. "https://polls.eloquentanalytics.com"). */
   ADDITIONAL_ORIGINS: optional("ADDITIONAL_ORIGINS"),
 
-  // AI Inference (complete service)
-  /** Base URL for the complete service (queue-based LLM inference + model registry) */
-  COMPLETE_BASE_URL: required("COMPLETE_BASE_URL"),
-  /** API key this service presents when calling sibling services (e.g. complete).
+  // AI Inference (jobs service — formerly "complete")
+  /** Base URL for the jobs service (queue-based LLM inference + model registry).
+   *  Reads JOBS_BASE_URL; falls back to the deprecated COMPLETE_BASE_URL with a
+   *  warning during the compat window. SPEC §3. */
+  JOBS_BASE_URL: (() => {
+    const v = process.env.JOBS_BASE_URL || process.env.COMPLETE_BASE_URL;
+    if (!v) {
+      throw new Error(
+        "Missing required environment variable: JOBS_BASE_URL (or the deprecated COMPLETE_BASE_URL)"
+      );
+    }
+    if (!process.env.JOBS_BASE_URL && process.env.COMPLETE_BASE_URL) {
+      // Log at next-tick so the logger is not yet wired; use stderr to ensure
+      // visibility regardless of LOG_LEVEL in case a caller suppresses stdout.
+      process.nextTick(() => {
+        process.stderr.write(
+          JSON.stringify({
+            level: "warn",
+            msg: "COMPLETE_BASE_URL is deprecated; set JOBS_BASE_URL instead",
+            env_var: "COMPLETE_BASE_URL",
+          }) + "\n"
+        );
+      });
+    }
+    return v;
+  })(),
+  /** API key this service presents when calling sibling services (e.g. jobs).
    *  Reads ELOQUENT_API_KEY — in the single-box deploy docker-compose injects this
    *  from the per-service secret ELOQUENT_API_KEY__INJECT_FOR_USE_BY_POLLS_SERVICE.
    *  For local dev you can set either name; ELOQUENT_API_KEY wins if both are present. */
