@@ -22,22 +22,28 @@
  *
  * The current path is preserved across the OAuth round trip via the
  * `oauth_return_to` cookie set inside the auth-routes login handler.
+ *
+ * SPEC §16.6: the session cookie name is __Host-eq_account_session in
+ * production (secureCookies=true) and eq_account_session in local dev.
  */
 
 import type { MiddlewareHandler } from "hono";
 import type postgres from "postgres";
 import { lookupApiKey } from "../lib/api-keys.js";
-import { unsealSession, SESSION_COOKIE_NAME, getCookie } from "../lib/session.js";
+import { unsealSession, sessionCookieName, getCookie } from "../lib/session.js";
 
 const GATED_PATHS = new Set(["/", "/app", "/app/"]);
 
 export interface WebGateOptions {
   db: postgres.Sql;
   auth0Secret: string;
+  /** When true (production), reads the __Host-eq_account_session cookie. */
+  secureCookies?: boolean;
 }
 
 export function createWebGateMiddleware(opts: WebGateOptions): MiddlewareHandler {
-  const { db, auth0Secret } = opts;
+  const { db, auth0Secret, secureCookies = false } = opts;
+  const cookieName = sessionCookieName(secureCookies);
 
   return async (c, next) => {
     const path = c.req.path;
@@ -63,7 +69,7 @@ export function createWebGateMiddleware(opts: WebGateOptions): MiddlewareHandler
     }
 
     // Session cookie path (browser users who completed OAuth).
-    const sessionCookie = getCookie(c, SESSION_COOKIE_NAME);
+    const sessionCookie = getCookie(c, cookieName);
     if (sessionCookie) {
       const session = await unsealSession(sessionCookie, auth0Secret);
       if (session) {

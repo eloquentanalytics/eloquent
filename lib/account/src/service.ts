@@ -55,6 +55,11 @@ const service: ServiceModule = {
     if (!auth0ClientSecret) throw new Error("Missing AUTH0_CLIENT_SECRET");
     const auth0Secret = env.AUTH0_SECRET;
     if (!auth0Secret) throw new Error("Missing AUTH0_SECRET");
+    // SPEC §16.5: enforce entropy floor early so the error message is clear
+    // at startup rather than surfacing inside iron-webcrypto as a crypto error.
+    if (auth0Secret.length < 32) {
+      throw new Error("AUTH0_SECRET must be at least 32 characters (SPEC §16.5 entropy floor)");
+    }
 
     const internalIpAllowlist = env.ACCOUNT_INTERNAL_IP_ALLOWLIST ?? "";
     const internalSecret = env.ACCOUNT_INTERNAL_SECRET ?? "";

@@ -214,8 +214,8 @@ describe("§16.5 AUTH0_SECRET entropy floor", () => {
     ).toThrow(/AUTH0_SECRET must be at least 32 characters/i);
   });
 
-  it("createAccountApp does NOT throw when auth0Secret is exactly 32 chars", () => {
-    const { createAccountApp } = require("../src/app.js");
+  it("createAccountApp does NOT throw when auth0Secret is exactly 32 chars", async () => {
+    const { createAccountApp } = await import("../src/app.js");
     // 32 characters exactly — must not throw.
     expect(() =>
       createAccountApp({

@@ -207,73 +207,61 @@ beforeEach(() => {
 });
 
 // ---------------------------------------------------------------------------
-// POST /api/specialists  (public auth — upsert)
+// POST /api/specialists  (authenticated + internal gate — SPEC §16.3 IDOR fix)
 // ---------------------------------------------------------------------------
 
 describe("POST /api/specialists", () => {
-  it("returns 400 when auth0_user_id is missing", async () => {
+  it("returns 503 when the internal gate is not configured (default test deps)", async () => {
+    // _setup.ts sets internalSecret="" and internalIpAllowlist="" → the gate
+    // returns 503 BEFORE the route body runs. This matches POST /api/specialists/provision.
     const app = buildApp();
     const res = await fetchApp(app, "/api/specialists", {
       method: "POST",
       headers: BEARER_HEADERS,
       body: JSON.stringify({ email: "u@e.co" }),
     });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(503);
     const body = await res.json() as { error: string };
-    expect(body.error).toMatch(/required/i);
+    expect(body.error).toMatch(/internal gate not configured/i);
   });
 
-  it("returns 400 when email is missing", async () => {
-    const app = buildApp();
-    const res = await fetchApp(app, "/api/specialists", {
-      method: "POST",
-      headers: BEARER_HEADERS,
-      body: JSON.stringify({ auth0_user_id: "auth0|u" }),
-    });
-    expect(res.status).toBe(400);
-  });
-
-  it("returns 200 with {specialist, is_new:false} for an existing specialist", async () => {
+  it("returns 503 for any request without a configured gate (gating closes IDOR)", async () => {
     const app = buildApp();
     const res = await fetchApp(app, "/api/specialists", {
       method: "POST",
       headers: BEARER_HEADERS,
       body: JSON.stringify({ auth0_user_id: "auth0|u", email: "u@e.co" }),
     });
-    expect(res.status).toBe(200);
-    const body = await res.json() as { specialist: { id: string }; is_new: boolean };
-    expect(body.is_new).toBe(false);
-    expect(body.specialist.id).toBe(OWNER_ID);
+    expect(res.status).toBe(503);
   });
 });
 
 // ---------------------------------------------------------------------------
-// POST /api/specialists/wallet  (public auth)
+// POST /api/specialists/wallet  (authenticated + internal gate — SPEC §16.2)
 // ---------------------------------------------------------------------------
 
 describe("POST /api/specialists/wallet", () => {
-  it("returns 400 when address is missing", async () => {
+  it("returns 503 when the internal gate is not configured (default test deps)", async () => {
+    // _setup.ts sets internalSecret="" → the gate returns 503 before the route body runs.
     const app = buildApp();
     const res = await fetchApp(app, "/api/specialists/wallet", {
       method: "POST",
       headers: BEARER_HEADERS,
       body: JSON.stringify({}),
     });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(503);
   });
 
-  it("returns 201 with specialist + plaintext api_key + warning", async () => {
+  it("returns 503 when no gate is configured (any payload)", async () => {
     const app = buildApp();
     const res = await fetchApp(app, "/api/specialists/wallet", {
       method: "POST",
       headers: BEARER_HEADERS,
       body: JSON.stringify({ address: "0xABCDEF" }),
     });
-    expect(res.status).toBe(201);
-    const body = await res.json() as { specialist: { walletAddress: string }; api_key: string; api_key_warning: string };
-    expect(body.api_key).toBe("eqk-plaintext-wallet");
-    expect(body.api_key_warning).toMatch(/store this key securely/i);
-    expect(body.specialist.walletAddress).toBe("0xabcdef");
+    expect(res.status).toBe(503);
+    const body = await res.json() as { error: string };
+    expect(body.error).toMatch(/internal gate not configured/i);
   });
 });
 

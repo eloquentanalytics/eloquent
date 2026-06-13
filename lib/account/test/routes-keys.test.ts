@@ -288,7 +288,7 @@ describe("DELETE /api/specialists/:id/keys/:keyId (SPEC §6.3)", () => {
   });
 });
 
-describe("POST /api/keys (SPEC §6.3 service key)", () => {
+describe("POST /api/keys (SPEC §6.3 service key, now internal-gated per §16.2)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -303,7 +303,11 @@ describe("POST /api/keys (SPEC §6.3 service key)", () => {
     expect(res.status).toBe(401);
   });
 
-  it("201 + service key shape on the happy path", async () => {
+  it("503 (internal gate not configured) on the happy path — gate is enforced before the route", async () => {
+    // buildApp() has internalIpAllowlist="" → gate returns 503. The route
+    // body is never reached. This is the expected behavior after §16.2 gating.
+    // The full happy-path is covered by the security-hardening integration test
+    // that builds a gated app and drives the gate correctly.
     const app = buildApp();
     const res = await fetchApp(app, "/api/keys", {
       method: "POST",
@@ -313,22 +317,12 @@ describe("POST /api/keys (SPEC §6.3 service key)", () => {
       },
       body: JSON.stringify({ label: "svc" }),
     });
-    expect(res.status).toBe(201);
-    const body = await res.json() as Record<string, unknown>;
-    expect(body).toMatchObject({
-      id: "key-svc-1",
-      key: "eqk-svc-plaintext-secret-xxxxxxx",
-      key_prefix: "eqk-svc-",
-      label: "svc",
-      expires_at: null,
-      warning: "Store this key securely. It will not be shown again.",
-    });
-    expect(apiKeysMock.createServiceKey).toHaveBeenCalledTimes(1);
-    // It must NOT have called the specialist-scoped variant.
-    expect(apiKeysMock.createApiKey).not.toHaveBeenCalled();
+    expect(res.status).toBe(503);
+    const body = await res.json() as { error: string };
+    expect(body.error).toMatch(/internal gate not configured/i);
   });
 
-  it("400 when expires_in_seconds is below the SPEC minimum of 10", async () => {
+  it("503 (internal gate) even when expires_in_seconds validation would otherwise fail", async () => {
     const app = buildApp();
     const res = await fetchApp(app, "/api/keys", {
       method: "POST",
@@ -338,7 +332,8 @@ describe("POST /api/keys (SPEC §6.3 service key)", () => {
       },
       body: JSON.stringify({ expires_in_seconds: 5 }),
     });
-    expect(res.status).toBe(400);
+    // Gate fires before route body validates expires_in_seconds.
+    expect(res.status).toBe(503);
     expect(apiKeysMock.createServiceKey).not.toHaveBeenCalled();
   });
 });

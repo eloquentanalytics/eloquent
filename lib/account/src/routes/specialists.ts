@@ -24,8 +24,12 @@ export function createSpecialistRoutes(deps: SpecialistRouteDeps): Hono {
   const { db, internalGate, requireOwner } = deps;
   const app = new Hono();
 
-  // Upsert specialist (authenticated). SPEC §6.2.
-  app.post("/api/specialists", async (c) => {
+  // Upsert specialist (authenticated + internal gate). SPEC §6.2, §16.3.
+  // Internal gate closes an IDOR: any authenticated caller could previously
+  // overwrite another specialist's email by supplying their auth0_user_id.
+  // The Auth0 callback invokes upsertSpecialist in-process (not via HTTP),
+  // so this gate does not affect the normal OAuth sign-in flow.
+  app.post("/api/specialists", internalGate, async (c) => {
     const body = await c.req.json<{ auth0_user_id: string; email: string }>();
     if (!body.auth0_user_id || !body.email) {
       return c.json({ error: "auth0_user_id and email are required" }, 400);
@@ -37,8 +41,10 @@ export function createSpecialistRoutes(deps: SpecialistRouteDeps): Hono {
     return c.json({ specialist, is_new: isNew }, isNew ? 201 : 200);
   });
 
-  // Create wallet specialist (authenticated).
-  app.post("/api/specialists/wallet", async (c) => {
+  // Create wallet specialist (authenticated + internal gate). SPEC §6.2, §16.2.
+  // Gated so arbitrary authenticated callers cannot create wallet specialists.
+  // Wallet provisioning is an internal flow; only trusted services may drive it.
+  app.post("/api/specialists/wallet", internalGate, async (c) => {
     const body = await c.req.json<{ address: string }>();
     if (!body.address) return c.json({ error: "address is required" }, 400);
     const { specialist, apiKey } = await createWalletSpecialist(db, body.address);

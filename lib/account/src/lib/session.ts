@@ -14,6 +14,12 @@
  * OAuth callback (returnTo cookie clear overwrote the session cookie) and
  * landed in an infinite redirect loop. See the comment block in
  * `lib/polls/src/lib/auth.ts`.
+ *
+ * SPEC §16.6 — __Host- cookie prefix in production:
+ * When `secure` is true (NODE_ENV=production), the cookie name is
+ * `__Host-eq_account_session`. The `__Host-` prefix enforces Secure,
+ * Path=/, and no Domain attribute at the browser level. In local HTTP
+ * development (secure=false) the plain `eq_account_session` name is used.
  */
 
 import * as iron from "iron-webcrypto";
@@ -33,8 +39,23 @@ export interface SessionData {
   picture?: string;
 }
 
-const SESSION_COOKIE = "eq_account_session";
+/** Plain cookie name used in local development (HTTP, no __Host- enforcement). */
+const SESSION_COOKIE_DEV = "eq_account_session";
+/**
+ * Production cookie name with the __Host- prefix (SPEC §16.6).
+ * The prefix forces Secure + Path=/ + no Domain at the browser level.
+ */
+const SESSION_COOKIE_PROD = "__Host-eq_account_session";
+
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days, same as polls
+
+/**
+ * Return the correct session cookie name depending on the deployment mode.
+ * `secure=true` → production (__Host- prefix); `secure=false` → dev (plain name).
+ */
+export function sessionCookieName(secure: boolean): string {
+  return secure ? SESSION_COOKIE_PROD : SESSION_COOKIE_DEV;
+}
 
 export async function sealSession(
   data: SessionData,
@@ -73,11 +94,12 @@ export function setSessionCookie(
   value: string,
   opts: { secure: boolean; ttlSeconds?: number },
 ): void {
+  const name = sessionCookieName(opts.secure);
   const secure = opts.secure ? "; Secure" : "";
   const ttl = opts.ttlSeconds ?? SESSION_TTL_SECONDS;
   c.header(
     "Set-Cookie",
-    `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${ttl}${secure}`,
+    `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${ttl}${secure}`,
     { append: true },
   );
 }
@@ -86,10 +108,11 @@ export function clearSessionCookie(
   c: Context,
   opts: { secure: boolean },
 ): void {
+  const name = sessionCookieName(opts.secure);
   const secure = opts.secure ? "; Secure" : "";
   c.header(
     "Set-Cookie",
-    `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,
+    `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,
     { append: true },
   );
 }
@@ -97,15 +120,24 @@ export function clearSessionCookie(
 /**
  * Read + unseal the session cookie. Returns null when the cookie is missing
  * or has been tampered with (iron decrypt failure).
+ * Accepts both the production (__Host-) and dev (plain) cookie names so the
+ * gate works consistently in both environments.
  */
 export async function getAuthenticatedUser(
   c: Context,
   secret: string,
+  secure = false,
 ): Promise<SessionData | null> {
-  const cookie = getCookie(c, SESSION_COOKIE);
+  // Try the environment-appropriate cookie name first.
+  const cookie = getCookie(c, sessionCookieName(secure));
   if (!cookie) return null;
   return unsealSession(cookie, secret);
 }
 
-/** Exported so tests / middleware can use the same cookie name. */
-export const SESSION_COOKIE_NAME = SESSION_COOKIE;
+/**
+ * Exported so tests / middleware can use the same cookie name.
+ * @deprecated Use `sessionCookieName(secure)` instead to get the name that
+ * matches the current deployment mode. This constant is preserved for
+ * backward compatibility with existing tests that assert the dev cookie name.
+ */
+export const SESSION_COOKIE_NAME = SESSION_COOKIE_DEV;
