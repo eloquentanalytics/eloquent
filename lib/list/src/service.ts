@@ -7,7 +7,7 @@ import { createListApp } from "./app.js";
 import { ensureSchema } from "./schema.js";
 import { log } from "./lib/logger.js";
 import { createPostgresListStore } from "./lib/store-postgres.js";
-import { createCompleteClient } from "./lib/complete-client.js";
+import { createJobsClient } from "./lib/jobs-client.js";
 import { createPollsClient } from "./lib/polls-client.js";
 import { createDiscoverer } from "./lib/discover.js";
 import { createDeduper } from "./lib/dedup.js";
@@ -75,7 +75,7 @@ const service: ServiceModule = {
     const store = createPostgresListStore(sql);
 
     // Pipeline knobs (SPEC §7). All are optional — defaults make the
-    // service runnable out of the box once complete/polls are configured.
+    // service runnable out of the box once jobs/polls are configured.
     const discoveryModel = env.LIST_DISCOVERY_MODEL ?? "claude-sonnet-4";
     const dedupModel = env.LIST_DEDUP_MODEL ?? "claude-sonnet-4";
     const judgeModels = (env.LIST_JUDGE_MODELS ?? "claude-sonnet-4,gpt-4o,gemini-2-flash")
@@ -93,24 +93,37 @@ const service: ServiceModule = {
     const charBudget = intEnv(env, "LIST_PROMPT_EXAMPLES_CHAR_BUDGET", 2000);
     const maxRunCostUsd = floatEnv(env, "LIST_MAX_RUN_COST_USD", 5);
 
-    // Complete + polls client construction. When complete env is absent
+    // Resolve jobs env vars. JOBS_* are canonical; COMPLETE_* accepted as a
+    // logged-deprecation fallback during the compat window (RENAME.md §2.4,
+    // SPEC §7). When both are set, JOBS_* wins.
+    const jobsBaseUrl = env.JOBS_BASE_URL ?? (env.COMPLETE_BASE_URL
+      ? (log.warn({ deprecated_var: "COMPLETE_BASE_URL" }, "list_deprecated_env_var_use_JOBS_BASE_URL"), env.COMPLETE_BASE_URL)
+      : undefined);
+    const jobsApiKey = env.JOBS_API_KEY ?? (env.COMPLETE_API_KEY
+      ? (log.warn({ deprecated_var: "COMPLETE_API_KEY" }, "list_deprecated_env_var_use_JOBS_API_KEY"), env.COMPLETE_API_KEY)
+      : undefined);
+    const jobsSpecialistId = env.JOBS_SPECIALIST_ID ?? (env.COMPLETE_SPECIALIST_ID
+      ? (log.warn({ deprecated_var: "COMPLETE_SPECIALIST_ID" }, "list_deprecated_env_var_use_JOBS_SPECIALIST_ID"), env.COMPLETE_SPECIALIST_ID)
+      : undefined);
+
+    // Jobs + polls client construction. When jobs env is absent
     // the runner is never built; routes that need it return 503 (SPEC §7
-    // wording: "when complete env not configured: store still wired").
+    // wording: "when jobs env not configured: store still wired").
     let runner;
-    if (env.COMPLETE_BASE_URL && env.COMPLETE_API_KEY && env.COMPLETE_SPECIALIST_ID) {
-      const complete = createCompleteClient({
-        baseUrl: env.COMPLETE_BASE_URL,
-        apiKey: env.COMPLETE_API_KEY,
-        specialistId: env.COMPLETE_SPECIALIST_ID,
+    if (jobsBaseUrl && jobsApiKey && jobsSpecialistId) {
+      const jobs = createJobsClient({
+        baseUrl: jobsBaseUrl,
+        apiKey: jobsApiKey,
+        specialistId: jobsSpecialistId,
       });
       const polls = createPollsClient({
-        complete,
+        complete: jobs,
         models: judgeModels,
         logger: { warn: (msg, meta) => log.warn({ meta }, msg) },
       });
       const discoverer = createDiscoverer({
         store,
-        complete,
+        complete: jobs,
         model: discoveryModel,
         positiveLimit,
         negativeLimit,
@@ -119,7 +132,7 @@ const service: ServiceModule = {
       });
       const deduper = createDeduper({
         store,
-        complete,
+        complete: jobs,
         model: dedupModel,
         confidenceThreshold: dedupConfidenceThreshold,
         maxPairsPerCandidate: 5,
@@ -157,11 +170,11 @@ const service: ServiceModule = {
     } else {
       log.warn(
         {
-          have_complete_base_url: !!env.COMPLETE_BASE_URL,
-          have_complete_api_key: !!env.COMPLETE_API_KEY,
-          have_complete_specialist_id: !!env.COMPLETE_SPECIALIST_ID,
+          have_jobs_base_url: !!jobsBaseUrl,
+          have_jobs_api_key: !!jobsApiKey,
+          have_jobs_specialist_id: !!jobsSpecialistId,
         },
-        "list_pipeline_disabled_missing_complete_env",
+        "list_pipeline_disabled_missing_jobs_env",
       );
     }
 
@@ -171,9 +184,9 @@ const service: ServiceModule = {
       accountClient,
       store,
       runner,
-      completeBaseUrl: env.COMPLETE_BASE_URL,
-      completeApiKey: env.COMPLETE_API_KEY,
-      completeSpecialistId: env.COMPLETE_SPECIALIST_ID,
+      jobsBaseUrl,
+      jobsApiKey,
+      jobsSpecialistId,
       discoveryModel,
       dedupModel,
       judgeModels,
@@ -218,7 +231,7 @@ const service: ServiceModule = {
     }
 
     // Background scheduler. Disabled when no runner is configured —
-    // without complete it has nothing to do anyway, and the scheduler
+    // without jobs it has nothing to do anyway, and the scheduler
     // would just churn against an empty due-list.
     const schedulerEnabled = (env.LIST_SCHEDULER_ENABLED ?? "true") !== "false";
     const intervalMs = intEnv(env, "LIST_SCHEDULER_INTERVAL_MS", 60000);

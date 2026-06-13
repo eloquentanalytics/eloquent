@@ -12,7 +12,7 @@ import { createHealthRoutes } from "./routes/health.js";
 import { createListRoutes } from "./routes/list.js";
 import { createAdminRoutes } from "./routes/admin.js";
 import { createPostgresListStore } from "./lib/store-postgres.js";
-import { createCompleteClient } from "./lib/complete-client.js";
+import { createJobsClient } from "./lib/jobs-client.js";
 import { createPollsClient } from "./lib/polls-client.js";
 import { createDiscoverer } from "./lib/discover.js";
 import { createDeduper } from "./lib/dedup.js";
@@ -41,14 +41,14 @@ export interface AppDeps {
   store?: ListStore;
   /**
    * Optional pre-built runner — tests pass a fake directly. In production
-   * the runner is composed from `completeBaseUrl` + `completeApiKey` +
+   * the runner is composed from `jobsBaseUrl` + `jobsApiKey` +
    * `judgeModels`. Omit and `POST /api/list/:slug/refresh` returns 503
    * while every other route still functions.
    */
   runner?: Runner;
-  completeBaseUrl?: string;
-  completeApiKey?: string;
-  completeSpecialistId?: string;
+  jobsBaseUrl?: string;
+  jobsApiKey?: string;
+  jobsSpecialistId?: string;
   /** LIST_DISCOVERY_MODEL. */
   discoveryModel?: string;
   /** LIST_DEDUP_MODEL. */
@@ -85,7 +85,7 @@ export interface AppDeps {
  *   - gate /api/* on bearer auth
  *   - mount list + admin route groups
  *
- * When complete is not configured, the store is still wired (read
+ * When jobs is not configured, the store is still wired (read
  * routes work) but `POST /api/list/:slug/refresh` returns 503. This is
  * the same optional-pipeline shape lookup uses for its `assessor`.
  */
@@ -114,14 +114,14 @@ export function createListApp(deps: AppDeps): Hono {
   let runner: Runner | undefined = deps.runner;
   if (
     !runner &&
-    deps.completeBaseUrl &&
-    deps.completeApiKey &&
-    deps.completeSpecialistId
+    deps.jobsBaseUrl &&
+    deps.jobsApiKey &&
+    deps.jobsSpecialistId
   ) {
-    const complete = createCompleteClient({
-      baseUrl: deps.completeBaseUrl,
-      apiKey: deps.completeApiKey,
-      specialistId: deps.completeSpecialistId,
+    const complete = createJobsClient({
+      baseUrl: deps.jobsBaseUrl,
+      apiKey: deps.jobsApiKey,
+      specialistId: deps.jobsSpecialistId,
     });
     const polls = createPollsClient({
       complete,
