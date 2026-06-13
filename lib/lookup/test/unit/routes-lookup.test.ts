@@ -5,7 +5,7 @@ import { createAssessor } from "../../src/lib/assess.js";
 import type { Assessor } from "../../src/lib/assess.js";
 import type { KeyStore } from "../../src/lib/store.js";
 import { createMemoryKeyStore } from "../_memory-store.js";
-import { createFakeCompleteClient } from "../_fake-complete.js";
+import { createFakeJobsClient } from "../_fake-jobs.js";
 import { EQ_AUTH_KEY } from "eloquentsurfaces/auth";
 
 const BASE = "http://localhost";
@@ -313,7 +313,7 @@ describe("GET /api/lookup", () => {
 describe("GET /api/lookup/:key with assessor (trigger logic)", () => {
   it("triggers a sync assessment when the key is new and a prompt is provided", async () => {
     const store = createMemoryKeyStore();
-    const complete = createFakeCompleteClient(
+    const complete = createFakeJobsClient(
       '{"value":"new-llm-value","confidence":0.9,"reasoning":"r"}',
     );
     const assessor = createAssessor({ store, complete });
@@ -338,7 +338,7 @@ describe("GET /api/lookup/:key with assessor (trigger logic)", () => {
       confidence: 0.9,
       source: "llm",
     });
-    const complete = createFakeCompleteClient();
+    const complete = createFakeJobsClient();
     const assessor = createAssessor({ store, complete });
     const app = buildApp(store, { assessor });
 
@@ -356,7 +356,7 @@ describe("GET /api/lookup/:key with assessor (trigger logic)", () => {
       confidence: 0.3,
       source: "llm",
     });
-    const complete = createFakeCompleteClient(
+    const complete = createFakeJobsClient(
       '{"value":"strong","confidence":0.95,"reasoning":"r"}',
     );
     const assessor = createAssessor({ store, complete });
@@ -379,7 +379,7 @@ describe("GET /api/lookup/:key with assessor (trigger logic)", () => {
       source: "llm",
       assessedAt: new Date(Date.now() - 48 * 3_600_000),
     });
-    const complete = createFakeCompleteClient(
+    const complete = createFakeJobsClient(
       '{"value":"fresh","confidence":0.9,"reasoning":"r"}',
     );
     const assessor = createAssessor({ store, complete });
@@ -400,7 +400,7 @@ describe("GET /api/lookup/:key with assessor (trigger logic)", () => {
   it("returns current state immediately when sync=false (assessment runs in the background)", async () => {
     const store = createMemoryKeyStore();
     await store.recordPrompt("k", "p", "h1");
-    const complete = createFakeCompleteClient(
+    const complete = createFakeJobsClient(
       '{"value":"bg","confidence":0.9,"reasoning":"r"}',
     );
     const assessor = createAssessor({ store, complete });
@@ -431,7 +431,7 @@ describe("POST /api/lookup/:key/assess", () => {
 
   it("returns 400 when no prompt is available", async () => {
     const store = createMemoryKeyStore();
-    const complete = createFakeCompleteClient();
+    const complete = createFakeJobsClient();
     const assessor = createAssessor({ store, complete });
     const app = buildApp(store, { assessor });
     const { status } = await jsonRequest(app, "POST", "/api/lookup/k/assess");
@@ -440,7 +440,7 @@ describe("POST /api/lookup/:key/assess", () => {
 
   it("runs a fresh assessment with an explicit prompt", async () => {
     const store = createMemoryKeyStore();
-    const complete = createFakeCompleteClient(
+    const complete = createFakeJobsClient(
       '{"value":"v","confidence":0.7,"reasoning":"r"}',
     );
     const assessor = createAssessor({ store, complete });
@@ -458,7 +458,7 @@ describe("POST /api/lookup/:key/assess", () => {
   it("reuses the stored prompt when none is provided", async () => {
     const store = createMemoryKeyStore();
     await store.recordPrompt("k", "stored", "h1");
-    const complete = createFakeCompleteClient(
+    const complete = createFakeJobsClient(
       '{"value":"v","confidence":0.7,"reasoning":"r"}',
     );
     const assessor = createAssessor({ store, complete });
@@ -470,7 +470,7 @@ describe("POST /api/lookup/:key/assess", () => {
 
   it("returns 502 when the assess pipeline fails", async () => {
     const store = createMemoryKeyStore();
-    const complete = createFakeCompleteClient();
+    const complete = createFakeJobsClient();
     complete.enqueueError("upstream gone");
     const assessor = createAssessor({ store, complete });
     const app = buildApp(store, { assessor });

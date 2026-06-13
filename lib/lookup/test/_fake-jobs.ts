@@ -1,20 +1,20 @@
-import type { CompleteCallInput, CompleteCallOutput, CompleteClient } from "../src/lib/complete-client.js";
+import type { JobsCallInput, JobsCallOutput, JobsClient } from "../src/lib/jobs-client.js";
 
-export interface FakeCompleteClient extends CompleteClient {
-  calls: CompleteCallInput[];
+export interface FakeJobsClient extends JobsClient {
+  calls: JobsCallInput[];
   /** Replace the next response in the queue. */
-  enqueue(response: Partial<CompleteCallOutput> & { content: string }): void;
+  enqueue(response: Partial<JobsCallOutput> & { content: string }): void;
   /** Replace the next response with a throw. */
   enqueueError(message: string): void;
 }
 
-export function createFakeCompleteClient(
+export function createFakeJobsClient(
   defaultContent = '{"value":"42","confidence":0.8,"reasoning":"because"}',
-): FakeCompleteClient {
-  const calls: CompleteCallInput[] = [];
-  const queue: Array<{ ok: true; response: CompleteCallOutput } | { ok: false; error: string }> = [];
+): FakeJobsClient {
+  const calls: JobsCallInput[] = [];
+  const queue: Array<{ ok: true; response: JobsCallOutput } | { ok: false; error: string }> = [];
 
-  const client: FakeCompleteClient = {
+  const client: FakeJobsClient = {
     calls,
     enqueue(response) {
       queue.push({

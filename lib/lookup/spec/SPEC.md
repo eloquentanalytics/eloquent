@@ -42,7 +42,7 @@ below the requested threshold.
 
 ### 1.2 What it does NOT own
 
-- **Inference dispatch.** It calls `complete` when it needs an LLM.
+- **Inference dispatch.** It calls the `jobs` service when it needs an LLM.
 - **Identity or billing.** Account.
 - **Domain semantics.** Lookup doesn't know what the keys mean. A key
   could be a channel's CPC benchmark, a model's parameter count, or the
@@ -462,8 +462,9 @@ assessments when someone actually needs the value.
 | Variable | Required | Default | Purpose |
 |----------|----------|---------|---------|
 | `DATABASE_URL` | yes | — | Postgres connection (`lookup` role). |
-| `COMPLETE_BASE_URL` | no | — | Origin of complete for LLM calls. Required when LLM assessment is needed; omit to disable the assessment pipeline (routes/assess returns 503). |
-| `COMPLETE_API_KEY` | no | — | Bearer token for complete. Required alongside `COMPLETE_BASE_URL`. |
+| `JOBS_BASE_URL` | no | — | Origin of the jobs service for LLM calls. Required when LLM assessment is needed; omit to disable the assessment pipeline (routes/assess returns 503). Accepts the deprecated `COMPLETE_BASE_URL` as a fallback (logged at warn level) during the compat window. |
+| `JOBS_API_KEY` | no | — | Bearer token for the jobs service. Required alongside `JOBS_BASE_URL`. Accepts `COMPLETE_API_KEY` as a fallback (logged at warn level). |
+| `JOBS_SPECIALIST_ID` | no | — | Specialist UUID stamped on every chat-completions call. Accepts `COMPLETE_SPECIALIST_ID` as a fallback (logged at warn level). |
 | `ELOQUENT_API_KEY` | yes | — | Master key for admin routes. |
 | `APP_BASE_URL` | no | `http://localhost:3000` | Public origin. |
 | `PORT` | no | `3000` | HTTP listen port. |
@@ -595,7 +596,7 @@ const lookupServiceProfile: ServiceProfile = {
     "You need to store operational data with a single authoritative value.",
     "You need a cache with TTL semantics.",
     "You need vector similarity search.",
-    "You need to run inference directly (use complete).",
+    "You need to run inference directly (use jobs).",
   ],
   inputs: [
     "A key (any string, often a hash).",
@@ -678,7 +679,7 @@ Items 1–7 are complete. Item 8 (Docker/Caddy) is pending infra wiring.
 
 ## 13. References
 
-- `lib/complete/spec/SPEC.md` — inference API (used for LLM assessments).
+- `lib/jobs/spec/SPEC.md` — inference API (used for LLM assessments).
 - `lib/ads/spec/SPEC.md` — example consumer; evolving-knowledge columns.
 - `lib/models/spec/SPEC.md` — ServiceModule pattern, auth pattern.
 - `dev/SERVICE_ACTIVATION.md` — ServiceModule contract.

@@ -1,11 +1,11 @@
-export interface CompleteCallInput {
+export interface JobsCallInput {
   model: string;
   systemPrompt: string;
   userPrompt: string;
   requestId?: string;
 }
 
-export interface CompleteCallOutput {
+export interface JobsCallOutput {
   content: string;
   inputTokens: number;
   outputTokens: number;
@@ -14,18 +14,18 @@ export interface CompleteCallOutput {
   modelReported: string | null;
 }
 
-export interface CompleteClient {
-  chat(input: CompleteCallInput): Promise<CompleteCallOutput>;
+export interface JobsClient {
+  chat(input: JobsCallInput): Promise<JobsCallOutput>;
 }
 
-export interface CompleteClientOptions {
+export interface JobsClientOptions {
   baseUrl: string;
   apiKey: string;
   /**
-   * Specialist UUID stamped on every chat-completions call. Complete's
-   * `/v1/chat/completions` Zod schema requires `specialist_id` (the
-   * worker-specialist binding from its §5.3.2). For lookup's
-   * service-to-service calls, the droplet ships
+   * Specialist UUID stamped on every chat-completions call. The jobs
+   * service's `/v1/chat/completions` Zod schema requires `specialist_id`
+   * (the worker-specialist binding from lib/jobs/spec/SPEC.md §5.3.2).
+   * For lookup's service-to-service calls, the droplet ships
    * `MASTER_CALLER_SPECIALIST_ID` for this purpose.
    */
   specialistId: string;
@@ -33,11 +33,11 @@ export interface CompleteClientOptions {
 }
 
 /**
- * Thin OpenAI-compatible client for `complete`. The lookup service only ever
- * issues plain text chat completions (no tools, no streaming); keeping the
- * client narrow lets the contract here stay small.
+ * Thin OpenAI-compatible client for the `jobs` service. The lookup service
+ * only ever issues plain text chat completions (no tools, no streaming);
+ * keeping the client narrow lets the contract here stay small.
  */
-export function createCompleteClient(opts: CompleteClientOptions): CompleteClient {
+export function createJobsClient(opts: JobsClientOptions): JobsClient {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const endpoint = `${opts.baseUrl.replace(/\/$/, "")}/v1/chat/completions`;
 
@@ -68,7 +68,7 @@ export function createCompleteClient(opts: CompleteClientOptions): CompleteClien
 
       if (!res.ok) {
         const text = await res.text().catch(() => "");
-        throw new Error(`complete returned ${res.status}: ${text.slice(0, 500)}`);
+        throw new Error(`jobs returned ${res.status}: ${text.slice(0, 500)}`);
       }
       const json = (await res.json()) as {
         model?: string;
@@ -77,7 +77,7 @@ export function createCompleteClient(opts: CompleteClientOptions): CompleteClien
       };
       const content = json.choices?.[0]?.message?.content;
       if (typeof content !== "string" || content.length === 0) {
-        throw new Error("complete returned an empty content");
+        throw new Error("jobs returned an empty content");
       }
       return {
         content,

@@ -23,8 +23,11 @@ export const config = {
   DATABASE_URL: required("DATABASE_URL"),
   ELOQUENT_API_KEY: required("ELOQUENT_API_KEY"),
 
-  COMPLETE_BASE_URL: optional("COMPLETE_BASE_URL"),
-  COMPLETE_API_KEY: optional("COMPLETE_API_KEY"),
+  // Primary env vars (SPEC §6). Deprecated COMPLETE_* fallback is handled
+  // in service.ts via resolveJobsEnv — not surfaced here to keep config.ts clean.
+  JOBS_BASE_URL: optional("JOBS_BASE_URL"),
+  JOBS_API_KEY: optional("JOBS_API_KEY"),
+  JOBS_SPECIALIST_ID: optional("JOBS_SPECIALIST_ID"),
 
   APP_BASE_URL: optional("APP_BASE_URL", "http://localhost:3000"),
   PORT: parseInt(optional("PORT", "3000"), 10),
