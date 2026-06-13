@@ -16,9 +16,10 @@ Approved interface for automation at `GET /`. Optimized per
 - Verifiability over persuasion
 - No build step, no framework — plain ESM + inline CSS
 - Self-describing through its own catalog (the site dogfoods the framework):
-  the catalog the console browses is the **persisted** `surfaces.catalog` table
-  (SPEC.md `catalog_schema`), served by the `list_surfaces` / `get_surface` read
-  tools (SPEC.md `catalog_tools`), not an in-process snapshot.
+  the catalog the console browses is the **persisted** `surfaces` schema —
+  `surface` ⊇ `access_pattern`, plus `modifier` and `experiment` (SPEC.md
+  `catalog_schema`) — served by the `list_surfaces` / `list_modifiers` /
+  `get_surface` read tools (SPEC.md `catalog_tools`), not an in-process snapshot.
 
 ## 2. The four questions
 
@@ -78,18 +79,31 @@ body {
 
 ## 4. Page structure
 
+The page is a **projection of the catalog**, not a hand-authored document. It is
+the rendered result of `list_surfaces` + `list_modifiers` filtered to
+`exposure = live ∪ (experiment patterns whose cohort matches this visitor's
+fingerprint)`. `reserve` rows never render; `experiment` rows render only for
+their assigned cohort. Three tiers, top to bottom:
+
 ```
-header  — h1, tagline, view toggle link to /app/
-nav     — in-page anchors: List surfaces, Get surface, Discovery
+header    — h1, tagline, view toggle link to /app/
+modifiers — ONE cross-cutting band: the live modifiers (content negotiation,
+            dry-run, cost headers), stated once, "works on every surface below"
+nav       — in-page anchors, one per surface
 main
-  section: List surfaces       — form (category select) → table
-  section: Get surface         — form (pattern_id) → definition list
-  section: Capabilities        — static table of all endpoints this page calls
-  section: Discovery           — links to /llms.txt, /api/surfaces,
-                                 /.well-known/agent.json, /.well-known/mcp.json,
-                                 /.well-known/oauth-protected-resource, /sitemap.xml
-footer  — service name, link to /app/
+  per surface (umbrella card):
+    h2 + description + when_to_use + maturity badge (standard|emerging|speculative)
+    access_patterns[]  — one row each: how to invoke (path/method/header/tag),
+                         + live | in-trial badge. This is the "color on the nuance."
+  section: Discovery — the out-of-page sibling surfaces (llms.txt, /api/surfaces,
+                       /.well-known/agent.json|mcp.json|oauth-protected-resource,
+                       /sitemap.xml) — "use these instead of driving the page"
+footer    — service name, link to /app/, count of reserve surfaces held back
 ```
+
+The old per-page "Capabilities" table is gone: the endpoint list is now the
+`access_patterns[]` rendered under each surface, derived from the catalog rather
+than hand-maintained, so it cannot drift from what the service actually exposes.
 
 ## 5. Sections in detail
 
