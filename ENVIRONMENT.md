@@ -195,8 +195,8 @@ journald-only), `OPENROUTER_API_TOKEN`, `LITELLM_MASTER_KEY`,
 and remember a stale reference only *warns* at compose-interpolation time
 (see below).
 
-**`BRAVE_API_KEY` is NOT in that list** — keep it. It belongs to complete's
-synthetic web-search pipeline (spec §5.4/§5.5, `lib/complete/dev/SEARCH.md`),
+**`BRAVE_API_KEY` is NOT in that list** — keep it. It belongs to the jobs
+service's synthetic web-search pipeline (spec §5.4/§5.5, `lib/jobs/dev/SEARCH.md`),
 whose `src/search/` implementation existed at the monorepo's establishment
 but was dropped in the job-board restructure (`24c7bc4`) while the spec
 still documents it as landed. Restore-or-retire is tracked in Taskwarrior;

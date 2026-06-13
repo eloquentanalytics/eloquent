@@ -8,9 +8,9 @@ A mono micro repo of independently deployable services that together provide AI-
 
 User-facing API for creating and running polls. Accepts poll definitions, fans out inference requests to the complete service via its async queue, tallies results, and serves them over REST and MCP. Built on Hono and Drizzle ORM, backed by Postgres (`polls` schema). Handles Auth0 login, Stripe billing, and Cloudflare R2 file storage.
 
-### complete
+### jobs
 
-OpenAI-compatible completion API. Exposes both a synchronous `/v1/chat/completions` endpoint and a Redis-backed async queue at `/v1/queue/*`. Validates requests against an in-memory model registry, synthesizes capabilities (search, reasoning, tools) across heterogeneous providers, and dispatches to an upstream provider. Authenticates requests via API keys stored in the `account` service (read via the documented hot-path exception, written through account's HTTP API). Integrates Brave Search for web-search-augmented completions. A migration toward a sync-only DB-polled job-board model with external claimer agents is in progress (see `dev/AGENT_ORCHESTRATION_IMPLEMENTATION_PLAN.md`).
+Inference job board (formerly `lib/complete`; the `complete` name is being freed for a future synthesis orchestrator). Exposes an OpenAI-compatible synchronous `/v1/chat/completions` facade and an async job board at `/v1/jobs/*`. Callers submit jobs; workers (any LLM client, anywhere) poll, claim with a lease, run inference, and post results back. Authenticates requests via API keys stored in the `account` service (read via the documented hot-path exception, written through account's HTTP API). See `dev/AGENT_ORCHESTRATION_IMPLEMENTATION_PLAN.md` for the broader orchestration roadmap.
 
 ### surfaces
 
@@ -32,22 +32,22 @@ Framework-neutral library that turns inbound HTTP requests into tool calls route
   chat/completions        │              │  status/{jobId}
                           ▼              ▼
                    ┌──────────────────────────────────────┐
-                   │          complete service             │
+                   │            jobs service               │
                    │                                      │
-                   │  Redis queue → worker → upstream     │
+                   │  DB-polled job board                  │
                    │       ↓                              │
-                   │  Anthropic / OpenAI / Google / …     │
+                   │  workers claim + fulfill externally  │
                    └──────────────────────────────────────┘
 
                    ┌──────────────────────────────────────┐
                    │         surfaces library              │
                    │                                      │
-                   │  Imported by both polls and complete  │
+                   │  Imported by both polls and jobs      │
                    │  as middleware for tool-call routing  │
                    └──────────────────────────────────────┘
 ```
 
-Polls never calls LLM providers directly. It submits jobs to complete's async queue (`POST /v1/queue/chat/completions`), then polls for results (`GET /v1/queue/status/{jobId}`) with a 5 s initial interval that backs off to 10 s after 60 s, timing out at 300 s. Both polls and complete import the surfaces library. Polls registers its own surfaces and backend handlers. Complete does the same, adding its `complete_chat` tool to the shared surface routing.
+Polls fans out inference requests to the jobs service. Both polls and jobs import the surfaces library. Polls registers its own surfaces and backend handlers. Jobs does the same, adding its `complete_chat` tool to the shared surface routing.
 
 ## Deployment model
 
@@ -55,7 +55,7 @@ One Docker image contains all three services. The environment variable `ELOQUENT
 
 ```
 ELOQUENT_SERVICE=polls    → node dist/index.js        (lib/polls)
-ELOQUENT_SERVICE=complete → node --import tsx src/main.ts  (lib/complete)
+ELOQUENT_SERVICE=jobs     → node --import tsx src/main.ts  (lib/jobs)
 ELOQUENT_SERVICE=surfaces → npm start                  (lib/surfaces/site)
 ```
 
@@ -67,7 +67,7 @@ A single DigitalOcean Droplet runs `docker-compose.yml`. Caddy sits in front as 
 |-----------|-----------|------|
 | `polls.eloquentanalytics.com` | polls | 3000 |
 | `poll.eloquentanalytics.com` | polls | 3000 |
-| `complete.eloquentanalytics.com` | complete | 3000 |
+| `jobs.eloquentanalytics.com` | jobs | 3000 |
 | `surfaces.eloquentanalytics.com` | surfaces | 3000 |
 | `account.eloquentanalytics.com` | account | 3000 |
 
@@ -80,18 +80,18 @@ All services share a single Postgres database (`eloquent`). Each service owns a 
 | Service | Schema | Key tables |
 |---------|--------|------------|
 | polls | `polls` | `users`, `ep_inputs`, `ep_results`, `poll_sessions`, `poll_feedback`, `api_keys`, `siwe_nonces` |
-| complete | `complete` | (none currently — see `dev/DATA_MODEL.md`) |
+| jobs | `jobs` | `jobs`, `audit_events` |
 | account | `account` | `specialists`, `api_keys`, `processed_events` |
 
 Write isolation is enforced at the database layer with per-service roles. Each role has full read+write on its own schema and `SELECT`-only on every other schema. Cross-schema reads are granted only for the documented exceptions in `dev/DATA_MODEL.md`. Cross-schema writes are never granted; services delegate mutations through the owning service's HTTP API.
 
 ```sql
-CREATE SCHEMA complete AUTHORIZATION complete;
-ALTER ROLE complete SET search_path = complete, public;
+CREATE SCHEMA jobs AUTHORIZATION jobs;
+ALTER ROLE jobs SET search_path = jobs, public;
 
 -- Cross-schema SELECT (documented exception (a): hot auth path)
-GRANT USAGE ON SCHEMA account TO complete;
-GRANT SELECT ON ALL TABLES IN SCHEMA account TO complete;
+GRANT USAGE ON SCHEMA account TO jobs;
+GRANT SELECT ON ALL TABLES IN SCHEMA account TO jobs;
 ```
 
 The `db/bootstrap.sql` file provisions roles, schemas, and grants. A bug in one service cannot write another service's data.
@@ -100,9 +100,9 @@ The `db/bootstrap.sql` file provisions roles, schemas, and grants. A bug in one 
 
 ### Service-to-service
 
-Polls authenticates with complete using a bearer token (`ELOQUENT_API_KEY`, prefixed `eqk-`). The key is injected into each container's environment. Complete validates it by reading `account.api_keys` directly under the documented hot-path exception, with an in-memory TTL cache in front.
+Polls authenticates with the jobs service using a bearer token (`ELOQUENT_API_KEY`, prefixed `eqk-`). The key is injected into each container's environment. The jobs service validates it by reading `account.api_keys` directly under the documented hot-path exception, with an in-memory TTL cache in front.
 
-Issued keys (for external consumers of complete) are generated via `POST /v1/admin/keys`, stored as SHA-256 hashes, and validated through the same auth middleware.
+Issued keys (for external consumers of the jobs service) are generated via `POST /v1/admin/keys`, stored as SHA-256 hashes, and validated through the same auth middleware.
 
 ### User authentication (polls)
 
@@ -115,26 +115,23 @@ Auth0 handles human login (session cookies). Optional SIWE (Sign-In with Ethereu
 | Variable | Purpose |
 |----------|---------|
 | `DATABASE_URL` | Postgres connection (`polls` role, `sslmode=require`) |
-| `COMPLETE_BASE_URL` | Complete service origin (e.g. `http://complete:3000`) |
-| `ELOQUENT_API_KEY` | Bearer token for complete API |
+| `JOBS_BASE_URL` | Jobs service origin (e.g. `http://jobs:3000`) |
+| `ELOQUENT_API_KEY` | Bearer token for jobs API |
 | `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_SECRET` | Auth0 tenant config |
 | `APP_BASE_URL` | Canonical origin for callbacks |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_METER_ID`, `STRIPE_PRICE_ID` | Billing |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | File storage |
 | `SENTRY_DSN`, `AXIOM_TOKEN`, `AXIOM_DATASET` | Observability (optional) |
 
-### complete
+### jobs
 
 | Variable | Purpose |
 |----------|---------|
 | `ELOQUENT_API_KEY` | Master key for this service's auth middleware |
-| `REDIS_URL` | Redis connection (async queue + key cache) |
-| `DATABASE_URL` | Postgres connection (`complete` role) for cross-schema reads from `account` |
+| `DATABASE_URL` | Postgres connection (`jobs` role) for cross-schema reads from `account` |
 | `ACCOUNT_BASE_URL` | Account service origin for delegated key writes |
 | `ACCOUNT_API_KEY` | Bearer token for the account service |
-| `LITELLM_BASE_URL` | Upstream provider proxy origin (used by `handler.ts` today; slated for replacement) |
-| `LITELLM_MASTER_KEY` | Upstream provider proxy auth key |
-| `BRAVE_API_KEY` | Brave Search (optional, enables web search) |
+| `BASE_URL` / `JOBS_BASE_URL` | Canonical public origin for surfaces |
 | `KEY_CACHE_TTL_MS` | In-memory key cache TTL (default `60000`) |
 
 ### surfaces
@@ -170,7 +167,7 @@ cd lib/polls
 npm install
 npm run dev          # tsx watch
 
-cd lib/complete
+cd lib/jobs
 npm install
 npm start            # node --import tsx src/main.ts
 
@@ -207,16 +204,15 @@ eloquent/
 │   │   ├── .env.example
 │   │   └── package.json
 │   │
-│   ├── complete/             # completion service
+│   ├── jobs/                 # inference job board (formerly complete)
 │   │   ├── src/
 │   │   │   ├── main.ts       # entry point
-│   │   │   ├── server.ts     # Hono app + /v1/chat/completions
-│   │   │   ├── handler.ts    # request normalization + provider dispatch
-│   │   │   ├── models.ts     # default model profiles
-│   │   │   ├── queue/        # Redis-backed async job queue
+│   │   │   ├── server.ts     # Hono app + /v1/chat/completions facade
+│   │   │   ├── handler.ts    # sync facade orchestration
+│   │   │   ├── jobs.ts       # job board core (post/claim/heartbeat/result)
+│   │   │   ├── jobs-routes.ts # /v1/jobs/* routes
 │   │   │   ├── auth/         # API key management + middleware
-│   │   │   ├── litellm/      # upstream provider client
-│   │   │   └── search/       # Brave Search integration
+│   │   │   └── worker-sdk.ts # reference worker client
 │   │   └── package.json
 │   │
 │   └── surfaces/             # surface library + catalog site
