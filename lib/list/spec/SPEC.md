@@ -261,11 +261,16 @@ The "Check again" button. Kicks off a discovery → dedup → judge pass.
 ```
 
 All fields optional. `sync=true` blocks until the run completes and
-returns the full result; `sync=false` (the default) enqueues the run and
-returns a run id the caller can poll. `include_removal_sweep` also
-re-checks existing confirmed members against the removal prompt in the
-same run. `max_candidates` caps how many candidates the discovery step
-is permitted to surface (default `20`, max `100`).
+returns the full result; `sync=false` (the default) creates the `runs`
+row first, returns its `run_id` **synchronously** — before the discovery
+→ dedup → judge work runs — and then performs that work asynchronously.
+The returned `run_id` is therefore immediately pollable: a `GET
+/api/list/:slug/runs/:run_id` issued right after the response resolves
+the run (it will read `completed_at: null` until the async work
+finishes). `include_removal_sweep` also re-checks existing confirmed
+members against the removal prompt in the same run. `max_candidates`
+caps how many candidates the discovery step is permitted to surface
+(default `20`, max `100`).
 
 **Response (sync):**
 
@@ -293,7 +298,8 @@ is permitted to surface (default `20`, max `100`).
 }
 ```
 
-Poll `GET /api/list/:slug/runs/:run_id` for status.
+`run_id` is a real, persisted run id (never `null`). Poll `GET
+/api/list/:slug/runs/:run_id` for status.
 
 ### 2.5 Disposition a candidate: `POST /api/list/:slug/items/:id/decision`
 
