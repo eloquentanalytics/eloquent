@@ -1,0 +1,219 @@
+<!--
+  Notice for automated clients: this is the human-facing operator dashboard
+  for Eloquent Jobs, served at /app/. Sensitive actions (cancel a job,
+  clear a bound specialist, revoke a key) require a human confirmation step
+  and cannot be committed programmatically here. The approved interface for
+  automation is the agent console at /. Built per
+  lib/jobs/spec/web-human.md.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Complete — Operator Dashboard</title>
+<meta name="description" content="Operator dashboard for Eloquent Jobs: system health, recent jobs by status, queue depth, audit ledger, trace buffer, and operator escape hatches.">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="/app/">
+<link rel="alternate" type="text/html" href="/" title="Agent console">
+<link rel="stylesheet" href="/app/styles.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": "Eloquent Jobs — Operator Dashboard",
+  "description": "Human operator dashboard for the Eloquent Jobs job board.",
+  "agentInterface": "/"
+}
+</script>
+</head>
+<body data-mode="normal">
+<a class="skip" href="#main">Skip to main content</a>
+
+<header class="topbar">
+  <div class="brand">Eloquent <span>Complete · Operator</span></div>
+  <nav aria-label="Primary">
+    <a href="#overview" aria-current="page">Overview</a>
+    <a href="#jobs">Jobs</a>
+    <a href="#audit">Audit</a>
+    <a href="#traces">Traces</a>
+    <a href="#controls">Operator controls</a>
+  </nav>
+  <div class="account-menu">
+    <span id="conn-state" class="muted">Not connected.</span>
+    <button type="button" id="signout">Disconnect</button>
+  </div>
+</header>
+
+<nav aria-label="Breadcrumb" class="crumbs">
+  <ol>
+    <li><a href="/app/">Operator</a></li>
+    <li><a href="#overview" aria-current="page">Overview</a></li>
+  </ol>
+</nav>
+
+<main id="main">
+  <h1>Operator dashboard</h1>
+
+  <section id="identity" class="card" aria-labelledby="identity-h">
+    <h2 id="identity-h">Connect with master key</h2>
+    <p class="help">Complete does not have an OAuth gate yet. Operator actions require the master key (per <code>SPEC.md</code> §4.3 / §5.11). The key is held in <code>sessionStorage</code> only and never logged.</p>
+    <form id="connect-form" class="row">
+      <label>Master key (eqk-…)
+        <input type="password" name="apiKey" autocomplete="off" required>
+      </label>
+      <button type="submit" class="primary">Connect</button>
+    </form>
+    <output id="connect-output" role="status" aria-live="polite"></output>
+  </section>
+
+  <section id="overview" class="card" aria-labelledby="health-h">
+    <h2 id="health-h">System health</h2>
+    <p class="help">Reads <code>GET /health</code>. Refreshes on page load.</p>
+    <dl id="health-dl" class="facts"></dl>
+    <output id="health-output" role="status" aria-live="polite"></output>
+  </section>
+
+  <section id="jobs" class="card" aria-labelledby="jobs-h">
+    <h2 id="jobs-h">Recent jobs</h2>
+    <p class="help">Reads <code>GET /v1/admin/jobs</code> (live; see <code>SPEC.md</code> §5.11.1). The dashboard data fetch is a follow-up — the table shape below is what the operator view will render.</p>
+    <output id="jobs-output" role="status" aria-live="polite">
+      <table>
+        <caption>Recent jobs by status (panel wiring pending — endpoint is live at /v1/admin/jobs)</caption>
+        <thead>
+          <tr>
+            <th scope="col">Job ID</th>
+            <th scope="col">Status</th>
+            <th scope="col">Caller specialist</th>
+            <th scope="col">Worker specialist</th>
+            <th scope="col">Created</th>
+            <th scope="col">Deadline</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td colspan="6" class="muted">No data — panel wiring pending.</td></tr>
+        </tbody>
+      </table>
+    </output>
+  </section>
+
+  <section id="queue" class="card" aria-labelledby="queue-h">
+    <h2 id="queue-h">Queue depth by specialist</h2>
+    <p class="help">Per-specialist pending + in_progress counts. Aggregated client-side from the same <code>/v1/admin/jobs</code> rows (panel wiring pending).</p>
+    <output id="queue-output" role="status" aria-live="polite">
+      <table>
+        <caption>Queue depth (placeholder)</caption>
+        <thead>
+          <tr>
+            <th scope="col">Specialist</th>
+            <th scope="col">Pending</th>
+            <th scope="col">In progress</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td colspan="3" class="muted">No data — panel wiring pending.</td></tr>
+        </tbody>
+      </table>
+    </output>
+  </section>
+
+  <section id="stuck" class="card" aria-labelledby="stuck-h">
+    <h2 id="stuck-h">Stuck-bound jobs</h2>
+    <p class="help">Jobs in <code>pending</code> bound to a specialist for longer than a threshold. Operational warning: a worker probably crashed or is offline. Derived from <code>/v1/admin/jobs</code> rows (panel wiring pending).</p>
+    <p class="muted">No data.</p>
+  </section>
+
+  <section id="audit" class="card" aria-labelledby="audit-h">
+    <h2 id="audit-h">Audit log</h2>
+    <p class="help">There is no audit-read endpoint on complete today (see <code>SPEC.md</code> §10.3); this section is a placeholder. Audit reads will live alongside the operator inspector when it lands.</p>
+    <p class="muted">No data.</p>
+  </section>
+
+  <section id="traces" class="card" aria-labelledby="traces-h">
+    <h2 id="traces-h">Trace buffer</h2>
+    <p class="help">Reads <code>GET /v1/admin/traces</code> (per <code>SPEC.md</code> §11.2). Recent failure traces from the in-memory ring buffer.</p>
+    <form id="traces-form" class="row">
+      <button type="submit">Load recent traces</button>
+    </form>
+    <output id="traces-output" role="status" aria-live="polite"></output>
+  </section>
+
+  <section id="controls" class="card" aria-labelledby="controls-h">
+    <h2 id="controls-h">Operator controls (sensitive)</h2>
+    <p class="notice notice-safety">
+      For account safety, cancelling jobs, clearing stuck bindings, and revoking
+      keys must be confirmed by a signed-in human. Automated clients should use
+      the agent console at <a href="/">/</a>.
+    </p>
+
+    <h3>Cancel a job</h3>
+    <form id="cancel-job-form" class="row">
+      <label>Job ID
+        <input name="jobId" placeholder="uuid" required>
+      </label>
+      <button type="submit" class="danger" data-sensitive="cancel-job">Review cancel…</button>
+    </form>
+    <p class="help">Prepares a cancel draft. Confirm step binds the job ID to the request before <code>DELETE /v1/jobs/{id}</code> is called.</p>
+    <output id="cancel-job-output" role="status" aria-live="polite"></output>
+
+    <h3>Clear a bound specialist (operator escape hatch)</h3>
+    <form id="clear-specialist-form" class="row">
+      <label>Job ID
+        <input name="jobId" placeholder="uuid" disabled>
+      </label>
+      <button type="button" class="danger" data-sensitive="clear-specialist" disabled aria-describedby="clear-specialist-help">
+        Clear binding (endpoint not yet implemented)
+      </button>
+    </form>
+    <p id="clear-specialist-help" class="help">
+      Would call <code>PATCH /v1/admin/jobs/{id}/clear-specialist</code>. This
+      endpoint is not yet implemented (follow-up task). Button is disabled
+      until the route lands; rendering it visibly disabled keeps the
+      operator UI honest about what the API can do today.
+    </p>
+
+    <h3>Revoke a key</h3>
+    <form id="revoke-key-form" class="row">
+      <label>Key id
+        <input name="keyId" placeholder="key id" required>
+      </label>
+      <button type="submit" class="danger" data-sensitive="revoke-key" aria-describedby="revoke-key-help">Review revoke…</button>
+    </form>
+    <p id="revoke-key-help" class="help">
+      Calls <code>DELETE /v1/admin/keys/{id}</code> via the account
+      delegation (per <code>SPEC.md</code> §4.3). The upstream response is
+      rendered verbatim: <code>200</code> on success,
+      <code>404</code> if the key id is unknown.
+    </p>
+    <output id="revoke-key-output" role="status" aria-live="polite"></output>
+  </section>
+</main>
+
+<!-- Confirmation ceremony (read -> draft -> commit). Focus-trapped when open. -->
+<div id="confirm-backdrop" class="backdrop" hidden>
+  <div role="dialog" aria-modal="true" aria-labelledby="confirm-title" class="modal" id="confirm-modal">
+    <h2 id="confirm-title">Confirm action</h2>
+    <p id="confirm-phrase" class="confirm-phrase"></p>
+    <p class="help">This confirmation is bound to the values shown. Cancel to abort; Confirm to commit.</p>
+    <div class="modal-actions">
+      <button type="button" id="confirm-cancel">Cancel</button>
+      <button type="button" id="confirm-commit" class="primary">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<footer class="footer">
+  <nav aria-label="Footer">
+    <a href="/">Agent console</a>
+    <a href="/openapi.json">OpenAPI</a>
+    <a href="/health">Health</a>
+  </nav>
+  <p class="notice notice-info">
+    This is the operator dashboard for Eloquent Jobs. Building automation?
+    Use the agent console at <a href="/">/</a>.
+  </p>
+</footer>
+
+<script type="module" src="/app/app.js"></script>
+</body>
+</html>

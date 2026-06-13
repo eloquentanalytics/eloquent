@@ -9,7 +9,7 @@
 # Logging: every container ships stdout/stderr to the host's systemd journal via
 # Docker's journald driver. On the droplet, tail all services with:
 #   journalctl -f CONTAINER_NAME=eloquent-account-1 CONTAINER_NAME=eloquent-polls-1 \
-#               CONTAINER_NAME=eloquent-complete-1 CONTAINER_NAME=eloquent-surfaces-1 \
+#               CONTAINER_NAME=eloquent-jobs-1 CONTAINER_NAME=eloquent-surfaces-1 \
 #               CONTAINER_NAME=eloquent-agents-1 CONTAINER_NAME=eloquent-caddy-1
 # Retention is governed by /etc/systemd/journald.conf on the host
 # (SystemMaxUse=, SystemMaxFileSize=), not by this file.
@@ -33,7 +33,7 @@ services:
       - caddy_config:/config
     depends_on:
       - surfaces
-      - complete
+      - jobs
       - polls
       - account
       - agents
@@ -52,7 +52,7 @@ services:
       PORT: "3000"
       BASE_URL: https://surfaces.eloquentanalytics.com
 
-  complete:
+  jobs:
     build: .
     image: eloquent:latest
     restart: unless-stopped
@@ -60,17 +60,17 @@ services:
     env_file:
       - .env
     environment:
-      ELOQUENT_SERVICE: complete
+      ELOQUENT_SERVICE: jobs
       PORT: "3000"
-      BASE_URL: https://complete.eloquentanalytics.com
-      DATABASE_URL: ${COMPLETE_DATABASE_URL}
-      ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__COMPLETE}
+      BASE_URL: https://jobs.eloquentanalytics.com
+      DATABASE_URL: ${JOBS_DATABASE_URL}
+      ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__JOBS}
       REDIS_URL: redis://redis:6379
-      # Account service is the owner of api_keys: complete's role has
+      # Account service is the owner of api_keys: jobs's role has
       # SELECT-only on account.api_keys (CLAUDE.md §Auth, SPEC §1.2),
       # so writes are delegated over HTTP to the sibling container.
       ACCOUNT_BASE_URL: http://account:3000
-      ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__COMPLETE}
+      ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__JOBS}
       # HMAC layer for gated account writes + last_used_at touches
       # (eloquentsurfaces/auth §6; optional — degrades to stale touches).
       ACCOUNT_INTERNAL_SECRET: ${ACCOUNT_INTERNAL_SECRET}
@@ -93,8 +93,12 @@ services:
       ADDITIONAL_ORIGINS: https://poll.eloquentanalytics.com
       SIWE_DOMAIN: polls.eloquentanalytics.com
       DATABASE_URL: ${POLLS_DATABASE_URL}
-      # polls delegates all LLM inference to the sibling complete container.
-      COMPLETE_BASE_URL: http://complete:3000
+      # polls delegates all LLM inference to the sibling jobs container
+      # (formerly `complete`). Both env-var names point at the same
+      # container during the rename compat window; polls drops the old
+      # COMPLETE_BASE_URL read in its own Phase 4 rename (RENAME.md §3.4).
+      COMPLETE_BASE_URL: http://jobs:3000
+      JOBS_BASE_URL: http://jobs:3000
       ELOQUENT_API_KEY: ${ELOQUENT_API_KEY__INJECT_FOR_USE_BY_POLLS_SERVICE}
       # Account service for user/key/billing writes
       ACCOUNT_BASE_URL: http://account:3000
@@ -251,24 +255,31 @@ services:
       ACCOUNT_BASE_URL: http://account:3000
       ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__LOOKUP}
       ACCOUNT_INTERNAL_SECRET: ${ACCOUNT_INTERNAL_SECRET}
-      # Lookup → complete is a local docker-network call. Complete's master
-      # key bypasses account.api_keys (same pattern polls uses), so reusing
-      # ELOQUENT_API_KEY__COMPLETE here keeps the wiring simple — no extra
-      # api_keys row, no inter-service onboarding. The specialist UUID is
-      # required by complete's /v1/chat/completions Zod schema (§5.3.2);
-      # MASTER_CALLER_SPECIALIST_ID already lives in .env for the same
-      # purpose in the production smoke harness. Unset any of the three
-      # to disable the LLM-assessment path (CRUD + picker still work).
-      COMPLETE_BASE_URL: http://complete:3000
-      COMPLETE_API_KEY: ${ELOQUENT_API_KEY__COMPLETE}
+      # Lookup → jobs (formerly `complete`) is a local docker-network call.
+      # The jobs master key bypasses account.api_keys (same pattern polls
+      # uses), so reusing ELOQUENT_API_KEY__JOBS here keeps the wiring
+      # simple — no extra api_keys row, no inter-service onboarding. The
+      # specialist UUID is required by the jobs /v1/chat/completions Zod
+      # schema (§5.3.2); MASTER_CALLER_SPECIALIST_ID already lives in .env
+      # for the same purpose in the production smoke harness. Unset to
+      # disable the LLM-assessment path (CRUD + picker still work).
+      #
+      # Both env-var names (COMPLETE_* and JOBS_*) are passed during the
+      # rename compat window; lookup drops the old reads in its own Phase 4
+      # rename (RENAME.md §3.4).
+      COMPLETE_BASE_URL: http://jobs:3000
+      COMPLETE_API_KEY: ${ELOQUENT_API_KEY__JOBS}
       COMPLETE_SPECIALIST_ID: ${MASTER_CALLER_SPECIALIST_ID}
+      JOBS_BASE_URL: http://jobs:3000
+      JOBS_API_KEY: ${ELOQUENT_API_KEY__JOBS}
+      JOBS_SPECIALIST_ID: ${MASTER_CALLER_SPECIALIST_ID}
       LOOKUP_DEFAULT_MODEL: ${LOOKUP_DEFAULT_MODEL:-claude-sonnet-4}
       LOOKUP_SCHEDULER_ENABLED: ${LOOKUP_SCHEDULER_ENABLED:-true}
       LOOKUP_SCHEDULER_INTERVAL_MS: ${LOOKUP_SCHEDULER_INTERVAL_MS:-60000}
       LOOKUP_SCHEDULER_BATCH_SIZE: ${LOOKUP_SCHEDULER_BATCH_SIZE:-10}
     depends_on:
       - account
-      - complete
+      - jobs
 
   list:
     build: .
@@ -287,9 +298,14 @@ services:
       ACCOUNT_BASE_URL: http://account:3000
       ACCOUNT_API_KEY: ${ACCOUNT_API_KEY__LIST}
       ACCOUNT_INTERNAL_SECRET: ${ACCOUNT_INTERNAL_SECRET}
-      COMPLETE_BASE_URL: http://complete:3000
-      COMPLETE_API_KEY: ${ELOQUENT_API_KEY__COMPLETE}
+      # jobs (formerly `complete`); both env-var names passed during the
+      # rename compat window — list drops the old reads in Phase 4.
+      COMPLETE_BASE_URL: http://jobs:3000
+      COMPLETE_API_KEY: ${ELOQUENT_API_KEY__JOBS}
       COMPLETE_SPECIALIST_ID: ${MASTER_CALLER_SPECIALIST_ID}
+      JOBS_BASE_URL: http://jobs:3000
+      JOBS_API_KEY: ${ELOQUENT_API_KEY__JOBS}
+      JOBS_SPECIALIST_ID: ${MASTER_CALLER_SPECIALIST_ID}
       LIST_JUDGE_MODELS: ${LIST_JUDGE_MODELS:-claude-sonnet-4,gpt-4o,gemini-2-flash}
       LIST_DISCOVERY_MODEL: ${LIST_DISCOVERY_MODEL:-claude-sonnet-4}
       LIST_DEDUP_MODEL: ${LIST_DEDUP_MODEL:-claude-sonnet-4}
@@ -299,7 +315,7 @@ services:
       LIST_MAX_RUN_COST_USD: ${LIST_MAX_RUN_COST_USD:-5.00}
     depends_on:
       - account
-      - complete
+      - jobs
 
   redis:
     image: redis:7

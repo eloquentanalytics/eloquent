@@ -1,5 +1,9 @@
 -- Rename the eloquentcomplete role and schema to `complete`.
 --
+-- HISTORICAL: this script renamed `eloquentcomplete` → `complete` and is
+-- frozen as documented history. The subsequent `complete` → `jobs` rename
+-- lives in db/rename-complete-to-jobs.sql — run that for current deploys.
+--
 -- Safe to run because the eloquentcomplete schema currently holds no
 -- application tables (the previous eloquentcomplete.api_keys was retired
 -- when lib/complete/src/auth/pg-store.ts was deleted in favor of cross-schema

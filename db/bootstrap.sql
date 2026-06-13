@@ -11,14 +11,16 @@
 -- the `eloquent` database, passing each role's password as a psql variable:
 --
 --   psql "$ADMIN_URI/eloquent" \
---     -v polls_pw="'...'" -v complete_pw="'...'" -v account_pw="'...'" \
+--     -v polls_pw="'...'" -v jobs_pw="'...'" -v account_pw="'...'" \
 --     -v agents_pw="'...'" -v models_pw="'...'" -v tail_pw="'...'" \
 --     -v lookup_pw="'...'" -v list_pw="'...'" \
 --     -f db/bootstrap.sql
 --
 -- For environments provisioned before the `eloquentcomplete` → `complete`
--- rename, first run db/rename-complete.sql once as admin; this file is
--- otherwise idempotent.
+-- rename, first run db/rename-complete.sql once as admin. For environments
+-- provisioned before the `complete` → `jobs` rename, first run
+-- db/rename-complete-to-jobs.sql once as admin. This file is otherwise
+-- idempotent.
 --
 -- Surfaces is stateless (its catalog is code, not rows), so it gets no role or
 -- schema here. Add one with the same pattern if it ever persists data.
@@ -31,8 +33,8 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'polls') THEN
     CREATE ROLE polls LOGIN;
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'complete') THEN
-    CREATE ROLE complete LOGIN;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'jobs') THEN
+    CREATE ROLE jobs LOGIN;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'account') THEN
     CREATE ROLE account LOGIN;
@@ -56,7 +58,7 @@ END
 $$;
 
 ALTER ROLE polls    PASSWORD :polls_pw;
-ALTER ROLE complete PASSWORD :complete_pw;
+ALTER ROLE jobs     PASSWORD :jobs_pw;
 ALTER ROLE account  PASSWORD :account_pw;
 ALTER ROLE agents   PASSWORD :agents_pw;
 ALTER ROLE models   PASSWORD :models_pw;
@@ -66,7 +68,7 @@ ALTER ROLE list     PASSWORD :list_pw;
 
 -- 2. Each role owns its own schema (so it can create and alter its own tables).
 CREATE SCHEMA IF NOT EXISTS polls    AUTHORIZATION polls;
-CREATE SCHEMA IF NOT EXISTS complete AUTHORIZATION complete;
+CREATE SCHEMA IF NOT EXISTS jobs     AUTHORIZATION jobs;
 CREATE SCHEMA IF NOT EXISTS account  AUTHORIZATION account;
 CREATE SCHEMA IF NOT EXISTS agents   AUTHORIZATION agents;
 CREATE SCHEMA IF NOT EXISTS models   AUTHORIZATION models;
@@ -76,7 +78,7 @@ CREATE SCHEMA IF NOT EXISTS list     AUTHORIZATION list;
 
 -- 3. Unqualified table names resolve to the role's own schema first.
 ALTER ROLE polls    SET search_path = polls, public;
-ALTER ROLE complete SET search_path = complete, public;
+ALTER ROLE jobs     SET search_path = jobs, public;
 ALTER ROLE account  SET search_path = account, public;
 ALTER ROLE agents   SET search_path = agents, public;
 ALTER ROLE models   SET search_path = models, public;
@@ -100,7 +102,7 @@ ALTER ROLE list     SET search_path = list, public;
 -- idempotent for privilege grants that already exist).
 DO $$
 DECLARE
-  roles  text[] := ARRAY['polls','complete','account','agents','models','tail','lookup','list'];
+  roles  text[] := ARRAY['polls','jobs','account','agents','models','tail','lookup','list'];
   reader text;
   owner  text;
 BEGIN
