@@ -50,7 +50,8 @@
     "iron-webcrypto": "^2.0.0",
     "jose": "^6.2.3",
     "nanoid": "^5.1.11",
-    "pino": "^9.14.0"
+    "pino": "^9.14.0",
+    "postgres": "^3.4.9"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

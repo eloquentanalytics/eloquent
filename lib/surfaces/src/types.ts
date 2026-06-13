@@ -259,6 +259,18 @@ export interface SurfacesConfig {
    * the library only knows the path. Default: `"/app"`.
    */
   humanAppPath?: string;
+  /**
+   * Catalog-driven agent homepage resolver (Part 2 `web_shells`). When the site
+   * is wired to a live catalog store, the deployable sets this to render `GET /`
+   * (agent view) from the PERSISTED cross-service catalog instead of this
+   * process's in-memory registry. Async because it queries the store; takes the
+   * visitor fingerprint so the exposure filter can gate experiment patterns.
+   *
+   * Resolution order on the agent view becomes: prebuilt distribution ->
+   * `catalogHomepage` (when set) -> `overrides.agent_homepage` -> stock. When
+   * unset the registry renderer remains the agent view (the migration fallback).
+   */
+  catalogHomepage?: (fingerprint: string | undefined) => Promise<string>;
 }
 
 /** A single prebuilt front-end distribution (the served index document). */
@@ -368,6 +380,16 @@ export interface SurfaceActivationEvent {
   visitor_fingerprint: string;
   /** Which canonical tool the surface produced (unset for document/pass-through surfaces). */
   tool?: string;
+  /**
+   * The differentiable request signature within a surface, 1:1 with
+   * `surfaces.access_pattern.tag` (the catalog's unit of MEASUREMENT). Carries
+   * the value an affordance stamps to make two requests that hit the same
+   * endpoint separable in telemetry — sourced from a request-scoped marker, a
+   * `?via=…` query param, or an `X-Eloquent-Access-Pattern` header. Unset when
+   * the request carries no such discriminator. See SPEC.md catalog_schema →
+   * access_pattern and spec/probe.md §6.
+   */
+  access_pattern?: string;
   /** "terminal" served/handled the request; "passthrough" decorated another surface's request. */
   surface_role: "terminal" | "passthrough";
   /** Coarse result class. rejected = client/4xx, error = server/5xx. */

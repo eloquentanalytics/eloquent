@@ -47,10 +47,16 @@ services:
     image: eloquent:latest
     restart: unless-stopped
     logging: *default-logging
+    env_file:
+      - .env
     environment:
       ELOQUENT_SERVICE: surfaces
       PORT: "3000"
       BASE_URL: https://surfaces.eloquentanalytics.com
+      # Persisted surfaces catalog (surfaces schema). When unset, the service
+      # falls back to the in-process registry — so a missing value cannot crash
+      # the container, only disable catalog persistence.
+      SURFACES_DATABASE_URL: ${SURFACES_DATABASE_URL}
 
   jobs:
     build: .

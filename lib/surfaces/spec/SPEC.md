@@ -1200,32 +1200,74 @@ user-facing login.
 
 ## catalog_schema
 
-`spec-leads`. The catalog site owns a `surfaces` Postgres schema, provisioned in
-`db/bootstrap.sql` alongside the other per-service schemas (one schema per
-service; the `surfaces` role owns it, siblings get SELECT-only grants).
+`spec-leads`. Surfaces persists its catalog now — it is the **9th** stateful role
++ schema, provisioned in `db/bootstrap.sql` alongside the per-service schemas (the
+`surfaces` role owns the schema; every sibling holds SELECT-only via the blanket
+read matrix; writes stay own-schema, the same isolation invariant as every other
+service). The DDL is `db/surfaces-catalog.sql`.
 
-One table, `surfaces.catalog`, one row per registered surface/pattern entry per
-service:
+The catalog is cut along **four axes**, one table each, at a finer grain than the
+old flat `surfaces.catalog` sketch. Two of the axes are independent lifecycle
+states and must not be conflated (the old `category` + `deprecated_at` pair did):
 
-| column | type | notes |
-|---|---|---|
-| `pattern_id` | `text` | The surface's `pattern_id` (e.g. `a2a_delegation_surface`). |
-| `service` | `text` | Registering service name (`SurfacesConfig.serviceName` / `site_id`), e.g. `complete`, `models`. |
-| `category` | `text` | `standard` \| `emerging` \| `speculative` (the `SurfaceMetadata.category`). |
-| `metadata` | `jsonb` | The full `SurfaceMetadata` blob — `description`, `user_story`, `user_types`, `artifacts`, `detection_rule`, `standard_refs`, plus the active/declaration-only marker and any `tools[]`/`openapi` the registrant sent. |
-| `registered_at` | `timestamptz` | First insert time. Not bumped on re-registration upsert. |
-| `updated_at` | `timestamptz` | Last upsert time. Bumped on every re-registration. |
-| `deprecated_at` | `timestamptz null` | Set by `deprecate_surface`; `null` = live. A deprecated row stays queryable (deprecation is a state, not a delete). |
-| `registered_by` | `text` | The principal that registered the entry — the calling service's identity as carried on the internal-gated write (the service key / internal-call identity), not an end user. |
+- **`category` (maturity)** — `standard | emerging | speculative`. How settled the
+  underlying standard is. Description only.
+- **`exposure` (deployment)** — `reserve | experiment | live | deprecated`. Whether
+  and where the entry is served; the gate the catalog-driven page filters on. A
+  `speculative` pattern can be `live`; a `standard` one can sit in `reserve`.
 
-**Primary key: `(service, pattern_id)`.** The same `pattern_id` may legitimately
-exist for more than one service (every service ships `robots_txt`, `llms_txt`,
-the a2a card, etc.), so identity is the pair, not the `pattern_id` alone. This is
-what makes re-registration an upsert (`boot_registration`) and lets
-`list_surfaces` return the cross-service union.
+### `surface` — the umbrella capability (unit of presentation)
 
-Indexes: a btree on `category` (filter path for `list_surfaces(category)`) and a
-partial index on `deprecated_at IS NULL` (the common "live surfaces only" read).
+One row per `(service, pattern_id)`; what an agent READS about. Columns: `category`
+(maturity), `exposure` (default `reserve`), `metadata jsonb` (the full
+`SurfaceMetadata` blob — description, user_story, user_types, when_to_use,
+artifacts, detection_rule, standard_refs, the active/declaration-only marker, any
+`tools[]`/`openapi`), `registered_at`, `updated_at`, `exposure_since`,
+`registered_by`. **PK `(service, pattern_id)`** — the same `pattern_id` exists once
+per service (every service ships `robots_txt`, the a2a card…), so identity is the
+pair; this is what makes re-registration an upsert (`boot_registration`) and lets
+`list_surfaces` return the cross-service union. Deprecation is
+`exposure = 'deprecated'` — a state, not a delete; the row stays queryable.
+
+### `access_pattern` — a differentiable request signature (unit of measurement)
+
+Child of `surface`, **PK `(service, pattern_id, access_key)`**, FK → `surface`. The
+TRACKED unit, 1:1 with `surface_activation.access_pattern`. Columns:
+`detection_rule` (the observable signature — path / method / header / tag), `tag`
+(the value stamped into the activation event — the `?via=…` param or
+`X-Eloquent-Access-Pattern` header the affordance carries, which is what makes two
+affordances that hit the same endpoint separable in telemetry), `exposure` (gated
+at this grain too), `experiment_id` (set while in trial), `metadata`. Two
+affordances that funnel to the same request and carry no distinguishing `tag` are
+ONE access pattern — not two rows; their difference is an experiment variant, not
+a catalogued pattern.
+
+### `modifier` — a cross-cutting aspect
+
+**PK `(service, modifier_id)`**. An aspect that rides across many surfaces, stated
+ONCE on the page (content negotiation, dry-run, cost headers). Columns:
+`description`, `applies_to jsonb` (`"all"` or an array of `pattern_id`s),
+`detection_rule`, `exposure`, `metadata`. `markdown_negotiation` is a modifier, not
+a peer surface — this is what "the markdown header can come on any surface" means
+structurally, and it keeps a markdown fetch of a page attributed to the surface it
+hit (with `modifier` recorded) rather than to a phantom "markdown surface".
+
+### `experiment` — a cohort-gated trial
+
+**PK `id`**. The home for distinctions passive tracking cannot separate
+(annotated-vs-plain forms, header-vs-footer nav, REST-vs-MCP transport). Columns:
+`hypothesis`, `cohort_rule jsonb` (assigns a visitor to a bucket off the
+`visitor_fingerprint` telemetry already computes — no account coupling),
+`variants jsonb`, `status` (`draft | running | concluded`), `decision`
+(`promote | retire`), `started_at`, `concluded_at`. `access_pattern.experiment_id`
+soft-references it (no FK, so a concluded experiment can be pruned without
+cascading into the live catalog); a concluded experiment's `decision` drives the
+exposure change that promotes a reserve pattern to `live` or retires it.
+
+Indexes: btree on `surface.category` and `surface.exposure`, a partial index on
+`surface (exposure = 'live')` (the hot "render for a normal visitor" read),
+`access_pattern` by surface / exposure / experiment, and `modifier` / `experiment`
+by their lifecycle column.
 
 ## catalog_tools
 
@@ -1238,8 +1280,9 @@ the change is the data source, see `migration`).
 
 | Tool | Args | Returns | Notes |
 |---|---|---|---|
-| `list_surfaces` | `{ category? }` | `SurfaceMetadata[]` | SELECT from `surfaces.catalog`; optional `category` filter; live rows (`deprecated_at IS NULL`) by default, with `{ includeDeprecated: true }` to include deprecated entries. Cross-service union. |
-| `get_surface` | `{ pattern_id, service? }` | `SurfaceMetadata` (or array if ambiguous) | Finds by `pattern_id`; when `service` is omitted and the `pattern_id` exists for multiple services, returns all matches. Throws `ValidationError` (400 problem+json) when `pattern_id` is missing or no row matches. |
+| `list_surfaces` | `{ category?, exposure?, fingerprint? }` | `Surface[]` (each with its `access_patterns[]` + applicable `modifiers[]`) | SELECT from `surfaces.surface` joined to `access_pattern` / `modifier`. Optional `category` (maturity) filter. **Exposure filter defaults to `live ∪ (experiment patterns whose `cohort_rule` matches `fingerprint`)`** — `reserve` rows never returned without `{ exposure: 'all' }`. This is the query the catalog-driven page renders. Cross-service union. |
+| `get_surface` | `{ pattern_id, service? }` | `Surface` with `access_patterns[]` + `exposure` (or array if ambiguous) | Finds by `pattern_id`; when `service` is omitted and the `pattern_id` exists for multiple services, returns all matches. Throws `ValidationError` (400 problem+json) when `pattern_id` is missing or no row matches. |
+| `list_modifiers` | `{ exposure? }` | `Modifier[]` | The cross-cutting aspects, stated once on the page. Default `live`. |
 
 Both descriptors carry `readOnlyHint: true`, `openWorldHint: false`, and are the
 source of truth for the MCP card's tool listing and the A2A card's skills array
@@ -1251,9 +1294,12 @@ may import the handlers and run them in-process against the shared connection
 
 | Tool | Args | Effect | Idempotency |
 |---|---|---|---|
-| `register_surface` | `{ service, pattern_id, category, metadata, ... }` | **Upsert** one catalog row keyed by `(service, pattern_id)`. | Idempotent: re-registering the same `(service, pattern_id)` overwrites `category`/`metadata`/`updated_at` and clears `deprecated_at` (re-registration revives a deprecated entry). `registered_at` is preserved. |
-| `update_surface` | `{ service, pattern_id, patch }` | Partial update of an existing row's `metadata`/`category`; 404 if the row is absent. | Idempotent on identical patches. |
-| `deprecate_surface` | `{ service, pattern_id }` | Set `deprecated_at = now()` on the row. | Idempotent: deprecating an already-deprecated row is a no-op success; the row stays queryable. |
+| `register_surface` | `{ service, pattern_id, category, exposure?, metadata, ... }` | **Upsert** one `surface` row keyed by `(service, pattern_id)`. `exposure` defaults to `reserve` on first insert (new capabilities land held back); a re-register preserves the current `exposure` unless one is supplied. | Idempotent: re-registering overwrites `category`/`metadata`/`updated_at`. `registered_at` preserved. |
+| `register_access_pattern` | `{ service, pattern_id, access_key, detection_rule, tag?, exposure?, experiment_id?, ... }` | **Upsert** one `access_pattern` row under its surface. | Idempotent on `(service, pattern_id, access_key)`. |
+| `register_modifier` | `{ service, modifier_id, description, applies_to, detection_rule, exposure?, ... }` | **Upsert** one `modifier` row. | Idempotent on `(service, modifier_id)`. |
+| `set_exposure` | `{ service, pattern_id, access_key?, exposure }` | Move a surface (or one access pattern) along `reserve → experiment → live → deprecated`; stamps `exposure_since`. The promote/retire lever. `deprecate_surface` is sugar for `set_exposure(…, 'deprecated')`. | Idempotent: setting the current exposure is a no-op success; a deprecated row stays queryable. |
+| `update_surface` | `{ service, pattern_id, patch }` | Partial update of `metadata`/`category`; 404 if absent. | Idempotent on identical patches. |
+| `upsert_experiment` | `{ id, hypothesis, cohort_rule, variants, status?, decision? }` | **Upsert** an `experiment`; concluding one (`status: concluded` + `decision`) is what authorizes the matching `set_exposure` promote/retire. | Idempotent on `id`. |
 
 All three are reachable **only** over HTTP behind the internal HMAC gate
 (`X-Account-Internal-Auth: t=…,sig=…`, ±300 s skew, IP allowlist, constant-time
@@ -1463,15 +1509,17 @@ surface-registration change, not an export change — no consumer import breaks.
 
 The catalog *site* is greenfield against today's running behavior:
 
-1. **Schema.** Add the `surfaces` schema + `surfaces.catalog` table to
-   `db/bootstrap.sql` (`catalog_schema`); grant the `surfaces` role ownership and
-   siblings SELECT-only.
-2. **Mutate tools + gate.** Build `register_surface` / `update_surface` /
-   `deprecate_surface` behind the internal HMAC gate reused from the auth module
-   (`catalog_tools`).
-3. **Catalog-backed read tools.** Re-point `list_surfaces` / `get_surface` at
-   `surfaces.catalog` (they exist today against the in-process registry; the
-   shape is unchanged, the data source moves).
+1. **Schema.** Add `surfaces` as the 9th role + schema in `db/bootstrap.sql`
+   (own-schema write, SELECT on all others) — **done** — and create the four
+   catalog tables (`surface`, `access_pattern`, `modifier`, `experiment`) via
+   `db/surfaces-catalog.sql` (`catalog_schema`). Surfaces is no longer stateless.
+2. **Mutate tools + gate.** Build `register_surface` / `register_access_pattern` /
+   `register_modifier` / `set_exposure` / `update_surface` / `upsert_experiment`
+   behind the internal HMAC gate reused from the auth module (`catalog_tools`).
+3. **Catalog-backed read tools.** Re-point `list_surfaces` / `get_surface` (and add
+   `list_modifiers`) at the catalog tables (they exist today against the in-process
+   registry; the data source moves and the shape gains nested `access_patterns[]` +
+   the exposure/cohort filter).
 4. **Boot registration.** Add the fire-and-retry boot POST to each service
    (`boot_registration`). This is per-service work, rolled out incrementally;
    because registration is non-blocking and idempotent, services can adopt it one

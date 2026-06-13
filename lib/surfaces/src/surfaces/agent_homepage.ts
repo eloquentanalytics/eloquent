@@ -15,6 +15,7 @@
  */
 
 import { collectTools, listSurfaces } from "../registry.js";
+import { computeVisitorFingerprint } from "../telemetry.js";
 import type {
   RequestContext,
   SurfaceRegistration,
@@ -188,10 +189,24 @@ export const agentHomepageSurface: SurfaceRegistration = {
     detection_rule: "GET request to /",
   },
   mount(router, { config }) {
-    router.get("/", (ctx) => {
+    router.get("/", async (ctx) => {
       const view = resolveHomepageView(ctx);
       // Content negotiation on / varies by user-agent; keep caches honest.
       ctx.setHeader("Vary", "User-Agent");
+
+      // Catalog-driven agent view: when a live catalog resolver is wired and no
+      // prebuilt distribution overrides it, render `/` from the persisted
+      // cross-service catalog (Part 2 web_shells). Falls through to the registry
+      // renderer on any store error so a catalog outage never blanks the page.
+      if (view === "agent" && config.catalogHomepage && !config.distributions?.agent) {
+        try {
+          const fingerprint = computeVisitorFingerprint(ctx.clientIp, ctx.header("user-agent") ?? "");
+          return ctx.html(await config.catalogHomepage(fingerprint));
+        } catch {
+          // fall through to the registry/stock renderer below
+        }
+      }
+
       return ctx.html(resolveHomepageHtml(view, config));
     });
   },
