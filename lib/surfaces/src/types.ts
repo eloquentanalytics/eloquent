@@ -368,6 +368,16 @@ export interface SurfaceActivationEvent {
   visitor_fingerprint: string;
   /** Which canonical tool the surface produced (unset for document/pass-through surfaces). */
   tool?: string;
+  /**
+   * The differentiable request signature within a surface, 1:1 with
+   * `surfaces.access_pattern.tag` (the catalog's unit of MEASUREMENT). Carries
+   * the value an affordance stamps to make two requests that hit the same
+   * endpoint separable in telemetry — sourced from a request-scoped marker, a
+   * `?via=…` query param, or an `X-Eloquent-Access-Pattern` header. Unset when
+   * the request carries no such discriminator. See SPEC.md catalog_schema →
+   * access_pattern and spec/probe.md §6.
+   */
+  access_pattern?: string;
   /** "terminal" served/handled the request; "passthrough" decorated another surface's request. */
   surface_role: "terminal" | "passthrough";
   /** Coarse result class. rejected = client/4xx, error = server/5xx. */

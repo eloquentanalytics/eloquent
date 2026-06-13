@@ -136,6 +136,16 @@ export function buildActivationEvent(opts: {
   const ip = ctx.clientIp;
   const status = ctx.res.status;
   const tool = ctx.get<string>("tool");
+  // access_pattern is read back exactly the way `tool` is — from a request-scoped
+  // marker a surface stamps (ctx.set("access_pattern", …)) — falling back to the
+  // request signal an affordance carries: a `?via=…` query param, then an
+  // `X-Eloquent-Access-Pattern` header. The catalog's unit of measurement, 1:1
+  // with surfaces.access_pattern.tag (SPEC.md catalog_schema; spec/probe.md §6).
+  const accessPattern =
+    ctx.get<string>("access_pattern") ||
+    ctx.query("via") ||
+    ctx.header("x-eloquent-access-pattern") ||
+    undefined;
   const outcome = ctx.get<SurfaceActivationEvent["outcome"]>("outcome") ?? deriveOutcome(status);
 
   return {
@@ -155,6 +165,7 @@ export function buildActivationEvent(opts: {
     user_id: ctx.principal.id,
     visitor_fingerprint: computeVisitorFingerprint(ip, ua),
     tool: tool || undefined,
+    access_pattern: accessPattern || undefined,
     surface_role: role,
     outcome,
     site_id: siteId,
