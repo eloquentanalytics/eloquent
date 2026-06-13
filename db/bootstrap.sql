@@ -13,7 +13,7 @@
 --   psql "$ADMIN_URI/eloquent" \
 --     -v polls_pw="'...'" -v jobs_pw="'...'" -v account_pw="'...'" \
 --     -v agents_pw="'...'" -v models_pw="'...'" -v tail_pw="'...'" \
---     -v lookup_pw="'...'" -v list_pw="'...'" \
+--     -v lookup_pw="'...'" -v list_pw="'...'" -v surfaces_pw="'...'" \
 --     -f db/bootstrap.sql
 --
 -- For environments provisioned before the `eloquentcomplete` → `complete`
@@ -22,8 +22,10 @@
 -- db/rename-complete-to-jobs.sql once as admin. This file is otherwise
 -- idempotent.
 --
--- Surfaces is stateless (its catalog is code, not rows), so it gets no role or
--- schema here. Add one with the same pattern if it ever persists data.
+-- Surfaces persists its catalog now (see db/surfaces-catalog.sql): the
+-- cross-service surface/access_pattern/modifier/experiment registry the
+-- agent-facing catalog page renders from. So `surfaces` is a full role + schema
+-- here like every other service — own-schema write, SELECT on all others.
 
 \set ON_ERROR_STOP on
 
@@ -54,6 +56,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'list') THEN
     CREATE ROLE list LOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'surfaces') THEN
+    CREATE ROLE surfaces LOGIN;
+  END IF;
 END
 $$;
 
@@ -65,6 +70,7 @@ ALTER ROLE models   PASSWORD :models_pw;
 ALTER ROLE tail     PASSWORD :tail_pw;
 ALTER ROLE lookup   PASSWORD :lookup_pw;
 ALTER ROLE list     PASSWORD :list_pw;
+ALTER ROLE surfaces PASSWORD :surfaces_pw;
 
 -- 2. Each role owns its own schema (so it can create and alter its own tables).
 CREATE SCHEMA IF NOT EXISTS polls    AUTHORIZATION polls;
@@ -75,6 +81,7 @@ CREATE SCHEMA IF NOT EXISTS models   AUTHORIZATION models;
 CREATE SCHEMA IF NOT EXISTS tail     AUTHORIZATION tail;
 CREATE SCHEMA IF NOT EXISTS lookup   AUTHORIZATION lookup;
 CREATE SCHEMA IF NOT EXISTS list     AUTHORIZATION list;
+CREATE SCHEMA IF NOT EXISTS surfaces AUTHORIZATION surfaces;
 
 -- 3. Unqualified table names resolve to the role's own schema first.
 ALTER ROLE polls    SET search_path = polls, public;
@@ -85,6 +92,7 @@ ALTER ROLE models   SET search_path = models, public;
 ALTER ROLE tail     SET search_path = tail, public;
 ALTER ROLE lookup   SET search_path = lookup, public;
 ALTER ROLE list     SET search_path = list, public;
+ALTER ROLE surfaces SET search_path = surfaces, public;
 
 -- 4. Blanket cross-schema reads (full matrix).
 --
@@ -97,12 +105,12 @@ ALTER ROLE list     SET search_path = list, public;
 --   SELECT ON ALL TABLES IN SCHEMA <owner> TO <reader>
 --   ALTER DEFAULT PRIVILEGES FOR ROLE <owner> IN SCHEMA <owner>
 --     GRANT SELECT ON TABLES TO <reader>
--- The DO block below generates all 8×7 = 56 such pairs idempotently.
+-- The DO block below generates all 9×8 = 72 such pairs idempotently.
 -- GRANT/ALTER DEFAULT PRIVILEGES are harmless on rerun (Postgres is
 -- idempotent for privilege grants that already exist).
 DO $$
 DECLARE
-  roles  text[] := ARRAY['polls','jobs','account','agents','models','tail','lookup','list'];
+  roles  text[] := ARRAY['polls','jobs','account','agents','models','tail','lookup','list','surfaces'];
   reader text;
   owner  text;
 BEGIN
