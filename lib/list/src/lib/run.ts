@@ -45,6 +45,14 @@ export interface RunInput {
   includeRemovalSweep: boolean;
   maxCandidates: number;
   requestId?: string;
+  /**
+   * Pre-created run id (SPEC §2.4, async refresh). When the caller has
+   * already inserted the `runs` row — so it can return a pollable
+   * `run_id` synchronously — it passes that id here and the runner
+   * adopts it instead of inserting its own. Omit (the scheduler path
+   * and sync refresh) and the runner inserts the row itself.
+   */
+  runId?: string;
 }
 
 export interface RunLogger {
@@ -105,33 +113,41 @@ export function createRunner(deps: RunDeps): Runner {
   return {
     async run(input: RunInput): Promise<RunResult> {
       // 1. Open the runs row up-front so failures still have somewhere
-      //    to land. If insertRun itself fails there is no recovery —
-      //    return a synthetic result with the error.
+      //    to land. The async-refresh route (SPEC §2.4) inserts the row
+      //    itself so it can hand the caller a pollable run_id
+      //    synchronously, then passes that id in via input.runId — we
+      //    adopt it and skip the insert. Otherwise (scheduler + sync
+      //    refresh) we insert here. If insertRun itself fails there is
+      //    no recovery — return a synthetic result with the error.
       let runId: string;
-      try {
-        const row = await store.insertRun({
-          slug: input.slug,
-          trigger: input.trigger,
-        });
-        runId = row.id;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        log?.error?.(
-          { slug: input.slug, err: msg, requestId: input.requestId },
-          "list.run: insertRun failed",
-        );
-        return {
-          runId: "",
-          discovered: 0,
-          deduped: 0,
-          judgedAccepted: 0,
-          judgedPending: 0,
-          judgedRejected: 0,
-          removed: 0,
-          costUsd: 0,
-          completedAt: new Date(),
-          error: msg,
-        };
+      if (input.runId) {
+        runId = input.runId;
+      } else {
+        try {
+          const row = await store.insertRun({
+            slug: input.slug,
+            trigger: input.trigger,
+          });
+          runId = row.id;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          log?.error?.(
+            { slug: input.slug, err: msg, requestId: input.requestId },
+            "list.run: insertRun failed",
+          );
+          return {
+            runId: "",
+            discovered: 0,
+            deduped: 0,
+            judgedAccepted: 0,
+            judgedPending: 0,
+            judgedRejected: 0,
+            removed: 0,
+            costUsd: 0,
+            completedAt: new Date(),
+            error: msg,
+          };
+        }
       }
 
       let discovered = 0;
