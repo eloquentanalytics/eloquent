@@ -114,14 +114,14 @@ export const completeServiceProfile: ServiceProfile = {
       request:
         "curl -s -H 'authorization: Bearer eqk-…' -H 'content-type: application/json' \\\n" +
         "  -d '{\"specialist_id\":\"<uuid>\",\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}' \\\n" +
-        "  https://complete.eloquentanalytics.com/v1/chat/completions",
+        "  https://jobs.eloquentanalytics.com/v1/chat/completions",
     },
     {
       title: "Async submit",
       request:
         "curl -s -H 'authorization: Bearer eqk-…' -H 'content-type: application/json' \\\n" +
         "  -d '{\"specialist_id\":\"<uuid>\",\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}' \\\n" +
-        "  https://complete.eloquentanalytics.com/v1/jobs",
+        "  https://jobs.eloquentanalytics.com/v1/jobs",
       response: '{ "id": "<uuid>", "object": "chat.completion.pending", "status": "pending", "status_url": "/v1/jobs/<uuid>" }',
     },
   ],
@@ -406,7 +406,7 @@ export function mountCompleteSurfaces(
   };
 
   const config: SurfacesConfig = {
-    serviceName: opts.serviceName ?? "Eloquent Complete",
+    serviceName: opts.serviceName ?? "Eloquent Jobs",
     baseUrl: opts.baseUrl,
     ...(opts.contact ? { contact: opts.contact } : {}),
     humanAppPath: "/app",
@@ -415,7 +415,7 @@ export function mountCompleteSurfaces(
   };
 
   // The `eloquentsurfaces` package pins hono ^4.6 in its own deps tree,
-  // while `eloquentcomplete` is on hono ^4.12 (a newer minor that added
+  // while `eloquentjobs` is on hono ^4.12 (a newer minor that added
   // `bytes` + GET_MATCH_RESULT to HonoRequest). The two copies of the
   // Hono types are structurally compatible at runtime — the adapter only
   // calls verbs that exist on both — but TS sees them as distinct,

@@ -3,7 +3,7 @@
  * task-42 1:1 collapse.
  *
  *   const worker = new CompleteWorker({
- *     baseUrl: "https://complete.eloquentanalytics.com",
+ *     baseUrl: "https://jobs.eloquentanalytics.com",
  *     apiKey: process.env.ELOQUENT_API_KEY!,
  *     workerSpecialistId: "<uuid>",
  *   });

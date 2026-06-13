@@ -7,7 +7,7 @@
  * SELECT-only, so the database itself enforces read-only access.
  *
  * Canonical implementations live in ./jobs.ts; this module is the
- * stable read-side entry point (`eloquentcomplete/read-tools`).
+ * stable read-side entry point (`eloquentjobs/read-tools`).
  */
 export { getJob, waitForTerminal, hashRequest } from "./jobs.js";
 export type { JobRow, JobStatus } from "./jobs.js";

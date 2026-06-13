@@ -8,7 +8,7 @@ export interface InteractionTrace {
   correlationId: string;
   timestamp: string;
   model: string;
-  /** The original request as received by Eloquent Complete */
+  /** The original request as received by Eloquent Jobs */
   originalRequest: ChatCompletionRequest;
   /** Capability flags resolved for this model */
   capabilities?: {

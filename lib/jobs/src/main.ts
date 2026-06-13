@@ -152,11 +152,23 @@ registerAdminInspectorRoute(app, { pool: pgPool });
 // the enable allowlist) does not race with the agent shell's GET /.
 {
   // BASE_URL is the canonical public origin (set by docker-compose to
-  // https://complete.eloquentanalytics.com in prod). COMPLETE_BASE_URL
-  // is the same value under the smoke-script env naming. Fall back to
-  // localhost:<port> for dev where neither is set.
+  // https://jobs.eloquentanalytics.com in prod). JOBS_BASE_URL is the
+  // same value under the smoke-script env naming. COMPLETE_BASE_URL is
+  // the pre-rename name, still read as a logged-deprecation fallback for
+  // one release (RENAME.md §6 compat window). Fall back to
+  // localhost:<port> for dev where none is set.
+  if (
+    !process.env.BASE_URL &&
+    !process.env.JOBS_BASE_URL &&
+    process.env.COMPLETE_BASE_URL
+  ) {
+    logger.warn(
+      "COMPLETE_BASE_URL is deprecated; set JOBS_BASE_URL instead (compat fallback active)",
+    );
+  }
   const baseUrl =
     process.env.BASE_URL ??
+    process.env.JOBS_BASE_URL ??
     process.env.COMPLETE_BASE_URL ??
     `http://localhost:${port}`;
   mountCompleteSurfaces(app, { baseUrl });

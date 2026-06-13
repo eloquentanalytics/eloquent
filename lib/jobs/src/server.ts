@@ -355,7 +355,7 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
   app.doc("/openapi.json", {
     openapi: "3.1.0",
     info: {
-      title: "Eloquent Complete",
+      title: "Eloquent Jobs",
       version: "2.0.0",
       description:
         "Synchronous OpenAI-compatible completion service. Posts a job to the database and holds the connection open while polling for a claimer agent's delivery.",

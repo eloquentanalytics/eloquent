@@ -1,10 +1,10 @@
 <!--
   Notice for automated clients: this is the human-facing operator dashboard
-  for Eloquent Complete, served at /app/. Sensitive actions (cancel a job,
+  for Eloquent Jobs, served at /app/. Sensitive actions (cancel a job,
   clear a bound specialist, revoke a key) require a human confirmation step
   and cannot be committed programmatically here. The approved interface for
   automation is the agent console at /. Built per
-  lib/complete/spec/web-human.md.
+  lib/jobs/spec/web-human.md.
 -->
 <!doctype html>
 <html lang="en">
@@ -12,7 +12,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Complete — Operator Dashboard</title>
-<meta name="description" content="Operator dashboard for Eloquent Complete: system health, recent jobs by status, queue depth, audit ledger, trace buffer, and operator escape hatches.">
+<meta name="description" content="Operator dashboard for Eloquent Jobs: system health, recent jobs by status, queue depth, audit ledger, trace buffer, and operator escape hatches.">
 <meta name="robots" content="index,follow">
 <link rel="canonical" href="/app/">
 <link rel="alternate" type="text/html" href="/" title="Agent console">
@@ -21,8 +21,8 @@
 {
   "@context": "https://schema.org",
   "@type": "WebSite",
-  "name": "Eloquent Complete — Operator Dashboard",
-  "description": "Human operator dashboard for the Eloquent Complete job board.",
+  "name": "Eloquent Jobs — Operator Dashboard",
+  "description": "Human operator dashboard for the Eloquent Jobs job board.",
   "agentInterface": "/"
 }
 </script>
@@ -209,7 +209,7 @@
     <a href="/health">Health</a>
   </nav>
   <p class="notice notice-info">
-    This is the operator dashboard for Eloquent Complete. Building automation?
+    This is the operator dashboard for Eloquent Jobs. Building automation?
     Use the agent console at <a href="/">/</a>.
   </p>
 </footer>
