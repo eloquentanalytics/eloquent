@@ -39,7 +39,7 @@ Before deploying, verify:
    - `lib/models` — `npm test` (vitest, 65 tests)
    - `lib/agents` — `npx tsc --noEmit` (no test suite yet)
    - `lib/account` — `npm test` (vitest)
-   - `lib/complete` — `npm test` (vitest)
+   - `lib/jobs` — `npm test` (vitest)
    - `lib/polls` — `npm test` (vitest)
    - `lib/tail` — `npm test` (vitest)
    - `lib/surfaces` — `npm test` (vitest)
@@ -63,7 +63,7 @@ ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
   "cd /opt/eloquent && docker compose build --no-cache"
 ```
 
-This rebuilds all 7 service images (surfaces, polls, complete, account,
+This rebuilds all 7 service images (surfaces, polls, jobs, account,
 agents, models, tail) from one Dockerfile. Takes 2-5 minutes.
 
 ### 3. Restart containers
@@ -166,14 +166,14 @@ Checks: `/health` with `journal:"following"`, WebSocket upgrade +
 connection, real-time log frame delivery (sends marker requests, waits
 for them to appear on the stream).
 
-### Complete (run from service dir — imports worker-sdk)
+### Jobs (run from service dir — imports worker-sdk)
 
 ```bash
 ELOQUENT_API_KEY=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
-  "grep ELOQUENT_API_KEY__COMPLETE /opt/eloquent/.env | cut -d= -f2") \
+  "grep ELOQUENT_API_KEY__JOBS /opt/eloquent/.env | cut -d= -f2") \
 MASTER_CALLER_SPECIALIST_ID=$(ssh -i ~/.ssh/eloquent_do -o BatchMode=yes root@161.35.130.140 \
   "grep MASTER_CALLER_SPECIALIST_ID /opt/eloquent/.env | cut -d= -f2") \
-  node lib/complete/scripts/smoke-job-board.mjs
+  node lib/jobs/scripts/smoke-job-board.mjs
 ```
 
 Checks: `/health`, full async job lifecycle (submit, worker fetch,
@@ -232,7 +232,7 @@ There is no automated rollback. To revert:
 | Service | Subdomain | Container | Port |
 |---------|-----------|-----------|------|
 | surfaces | surfaces.eloquentanalytics.com | eloquent-surfaces-1 | 3000 |
-| complete | complete.eloquentanalytics.com | eloquent-complete-1 | 3000 |
+| jobs | jobs.eloquentanalytics.com | eloquent-jobs-1 | 3000 |
 | polls | polls.eloquentanalytics.com | eloquent-polls-1 | 3000 |
 | account | account.eloquentanalytics.com | eloquent-account-1 | 3000 |
 | agents | agents.eloquentanalytics.com | eloquent-agents-1 | 3000 |

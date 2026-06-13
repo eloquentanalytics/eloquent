@@ -81,7 +81,7 @@ locally against this Postgres first. Most of the time you can.
 ### Bootstrap the schemas once
 
 The monorepo uses one Postgres database (`dial` locally; managed PG in
-prod) with one schema per service (`account`, `complete`, `polls`,
+prod) with one schema per service (`account`, `jobs`, `polls`,
 `agents`, `models`, `tail`, `lookup`, `list`). Provisioning is
 [`db/bootstrap.sql`](db/bootstrap.sql) — run once as superuser, idempotent
 on reruns:
@@ -89,7 +89,7 @@ on reruns:
 ```bash
 PATH="/opt/homebrew/opt/postgresql@16/bin:$PATH" \
 psql -U philipodonnell dial \
-  -v polls_pw="'smsbot'" -v complete_pw="'smsbot'" -v account_pw="'smsbot'" \
+  -v polls_pw="'smsbot'" -v jobs_pw="'smsbot'" -v account_pw="'smsbot'" \
   -v agents_pw="'smsbot'" -v models_pw="'smsbot'" -v tail_pw="'smsbot'" \
   -v lookup_pw="'smsbot'" -v list_pw="'smsbot'" \
   -f db/bootstrap.sql
@@ -97,7 +97,7 @@ psql -U philipodonnell dial \
 
 After that every per-service role exists with password `smsbot` and
 its own schema, and the documented cross-schema reads
-(complete→account, polls→account, etc.) are granted. Verify with
+(jobs→account, polls→account, etc.) are granted. Verify with
 `psql -U philipodonnell dial -c "\dn"` — you should see all eight
 schemas.
 
@@ -108,12 +108,12 @@ its own role. Patterns:
 
 - **`lib/account`** — `npm run dev --prefix lib/account` starts the
   account server on `:3000` against `account.*` tables in `dial`.
-- **`lib/complete`** — `cd lib/complete && npm install && npm start`
-  brings up complete on `:3000`. Needs `ELOQUENT_API_KEY` (master) and
+- **`lib/jobs`** — `cd lib/jobs && npm install && npm start`
+  brings up the jobs service on `:3000`. Needs `ELOQUENT_API_KEY` (master) and
   `MASTER_CALLER_SPECIALIST_ID` in env. For pure-master-key smoke
-  flows complete does not require the account container — the master
+  flows the jobs service does not require the account container — the master
   key path bypasses `account.api_keys`. See
-  `lib/complete/scripts/smoke-job-board.mjs` for the canonical
+  `lib/jobs/scripts/smoke-job-board.mjs` for the canonical
   end-to-end smoke shape.
 - **Other services** — same pattern: `.env.local` should set
   `DATABASE_URL=postgresql://<service>:smsbot@localhost:5432/dial`.
@@ -122,10 +122,11 @@ its own role. Patterns:
 
 - **Default to local** for any iteration that touches schema, server
   code, or wire-level behavior. Faster, no production blast radius.
-- **Use production complete (`complete.eloquentanalytics.com`)** only
+- **Use production jobs (`jobs.eloquentanalytics.com`)** only
   when you specifically want to validate against the live deployed
-  service. The droplet's `.env` holds the master keys; grab them via
-  SSH (see `push-to-production` skill).
+  service (`complete.eloquentanalytics.com` remains aliased to the same
+  container during the compat window). The droplet's `.env` holds the
+  master keys; grab them via SSH (see `push-to-production` skill).
 - **Mocks** are a last resort. The real Postgres + real service is
   almost always reachable in a few minutes of setup.
 

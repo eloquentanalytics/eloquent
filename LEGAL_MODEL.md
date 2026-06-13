@@ -1,6 +1,6 @@
 # LEGAL_MODEL.md
 
-How `lib/complete` is allowed to call real LLMs while presenting a
+How `lib/jobs` is allowed to call real LLMs while presenting a
 model-agnostic surface upstream.
 
 ## Why this document exists
@@ -19,7 +19,7 @@ ships in code.
 
 ## The interface is uniform; the lane is invisible
 
-From the caller's perspective every request to `lib/complete` is the
+From the caller's perspective every request to `lib/jobs` is the
 same shape: a task description goes in, a completion comes back. The
 caller does not see, choose, or know which lane fulfilled it. A request
 served by Llama on Fireworks, the consumer's own GPT-5 key, our shared
@@ -37,7 +37,7 @@ interface. Nobody upstream sees them.
 
 ## Specialists are first-class
 
-The supply side of `lib/complete` is built around specialists, not
+The supply side of `lib/jobs` is built around specialists, not
 around models. A specialist is an addressable, authenticated entity
 that produces completions. **Many specialists is the normal topology,
 not the exception.** The system expects dozens, hundreds, and
@@ -52,7 +52,7 @@ A specialist looks like this:
   sessions and is what callers use to address it.
 - A **specialist API key** issued by us, which the specialist uses to
   authenticate when pulling work from the queue and submitting
-  answers. This key identifies the specialist to `lib/complete`. It is
+  answers. This key identifies the specialist to `lib/jobs`. It is
   not an OpenAI / Anthropic / Together key — those are separate
   concerns that sit inside the specialist's own infrastructure if they
   choose to use any.
@@ -61,7 +61,7 @@ A specialist looks like this:
   uses to match it to inbound work.
 - An implementation that is opaque to us. The specialist may be a
   human with a CLI, a script polling on a home GPU, a hosted-provider
-  relay, an autonomous agent stack, or a hybrid. To `lib/complete` it
+  relay, an autonomous agent stack, or a hybrid. To `lib/jobs` it
   presents as a fulfillment endpoint that accepts work and returns
   answers.
 
@@ -77,10 +77,10 @@ all three pool-served lanes simultaneously.
 The word *API key* shows up in three different roles in this system.
 The doc keeps them separate because the legal weight differs:
 
-- **Consumer keys to `lib/complete`.** Issued to callers (services
+- **Consumer keys to `lib/jobs`.** Issued to callers (services
   that consume completions). Identify the consumer for billing and
   authorization.
-- **Specialist keys to `lib/complete`.** Issued to pool participants.
+- **Specialist keys to `lib/jobs`.** Issued to pool participants.
   Identify the specialist for queue access, fulfillment authorization,
   and earnings settlement.
 - **Third-party vendor keys** (OpenAI, Anthropic, Google, Together,
@@ -100,7 +100,7 @@ is the unit of dispatch, scoring, and settlement.
 
 ## The three lanes
 
-`lib/complete` routes every inbound request into one of four lanes. The
+`lib/jobs` routes every inbound request into one of four lanes. The
 lane is decided by the service that registered the request handler, not
 by the caller.
 
@@ -132,7 +132,7 @@ disclosure or branding — we can say "powered by Llama 3" or stay silent.
 (GPT-5-class, Claude-class, Gemini-class) and where the consumer is
 willing to attach their own vendor key.
 
-**How it runs:** the consumer's request to `lib/complete` includes their
+**How it runs:** the consumer's request to `lib/jobs` includes their
 own API credential for the upstream vendor. The router forwards the
 request to OpenAI / Anthropic / Google under *their* key, streams the
 response back, and discards the key when the request lifetime ends. We
@@ -159,7 +159,7 @@ query result, triage this incoming message) and is indifferent to which
 model produced it. The model is implementation detail. The product is
 the service.
 
-**How it runs:** `lib/complete` calls a closed model under our own paid
+**How it runs:** `lib/jobs` calls a closed model under our own paid
 commercial account. The completion is wrapped in a substantial
 service-level construct — system prompt, retrieval, structured output
 schema, validators, post-processing, evals, and a stable task contract.
@@ -202,12 +202,12 @@ engineering work that built the service.
 
 **Used for:** requests dispatched to a specific human (or
 human-operated) specialist who has signed up directly with us, has an
-identity in `lib/complete`, and holds the means of production
+identity in `lib/jobs`, and holds the means of production
 themselves. Routed by expertise tag, queue subscription, or direct
 assignment — not by model selection.
 
 **How it runs:** a specialist creates an account, gets a stable
-specialist ID, authenticates against `lib/complete`, and subscribes to a
+specialist ID, authenticates against `lib/jobs`, and subscribes to a
 queue scoped to whatever they have offered to serve. They pull pending
 requests, fulfill them on their own machine, and post answers back
 through the API. How they fulfill is their choice — answering by hand,
@@ -216,7 +216,7 @@ GPU, orchestrating their own agent stack, calling whatever third-party
 services they themselves are licensed for. We do not see and do not
 prescribe the means.
 
-`lib/complete` scores the submitted answer (consumer feedback, eval
+`lib/jobs` scores the submitted answer (consumer feedback, eval
 harness, downstream usage signal) and credits the specialist's account.
 Payout runs on whatever cadence the contractor agreement specifies.
 
@@ -252,7 +252,7 @@ contractor who is responsible for their own tooling.
   honest without us policing tools.
 - **Confidentiality classification on the request.** Some requests
   (PII, regulated content) are not eligible for Lane 4 at all and
-  `lib/complete` will not dispatch them to this lane. Specialists never
+  `lib/jobs` will not dispatch them to this lane. Specialists never
   see content they are not cleared for.
 - **Anti-laundering check on the inbound side.** If a Lane 4 request is
   explicitly labeled "human-served" by the consumer, the answer must be
@@ -286,7 +286,7 @@ employment-shaped.
 
 ## The pool — `pools.eloquentanalytics.com`
 
-The supply side of `lib/complete` is exposed as a single marketplace
+The supply side of `lib/jobs` is exposed as a single marketplace
 called the pool, hosted at `pools.eloquentanalytics.com`. Every
 participant who fulfills work — human, self-hosted-model operator,
 hosted-provider relay, or hybrid — registers once, signs one
@@ -396,7 +396,7 @@ consumer.
 
 ## How the router enforces this
 
-Every specialist and service registered with `lib/complete` declares its
+Every specialist and service registered with `lib/jobs` declares its
 lane at registration. The router:
 
 - Refuses to dispatch a Lane 1 request if no upstream provider is

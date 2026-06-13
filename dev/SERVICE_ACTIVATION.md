@@ -1,6 +1,6 @@
 # Service activation
 
-One build, one start command, and an environment variable that decides which service wakes up. Every deployed service runs the identical monorepo artifact. What differs between the polls box, the complete box, and the surfaces box is the value of `ELOQUENT_SERVICE`. This document specifies the activation contract and shows how surfaces is consumed two different ways: as a standalone website, and as the agent/discovery face that a service container exposes alongside its API and its own human SPA — all three served from one process on one origin.
+One build, one start command, and an environment variable that decides which service wakes up. Every deployed service runs the identical monorepo artifact. What differs between the polls box, the jobs box, and the surfaces box is the value of `ELOQUENT_SERVICE`. This document specifies the activation contract and shows how surfaces is consumed two different ways: as a standalone website, and as the agent/discovery face that a service container exposes alongside its API and its own human SPA — all three served from one process on one origin.
 
 This refines the composition root sketched in `MONOREPO_SPEC.md`. That document allowed a deployment to merge several backends and proxy across boxes. The model here is narrower and is the one we are building first. A deployment activates exactly one service.
 
@@ -13,7 +13,7 @@ Each service exposes a factory with the same shape. The factory builds a ready-t
 import type { Hono } from "hono";
 
 export interface ServiceModule {
-  name: "polls" | "complete" | "surfaces";
+  name: "polls" | "jobs" | "surfaces";
   createApp(env: NodeJS.ProcessEnv): Promise<Hono> | Hono;
 }
 
@@ -37,7 +37,7 @@ const port = parseInt(process.env.PORT ?? "3000", 10);
 
 const registry: Record<string, () => Promise<{ default: ServiceModule }>> = {
   polls:    () => import("../lib/polls/src/service.js"),
-  complete: () => import("../lib/complete/src/service.js"),
+  jobs:     () => import("../lib/jobs/src/service.js"),
   surfaces: () => import("../lib/surfaces/src/service.js"),
 };
 
@@ -51,7 +51,7 @@ const app = await mod.createApp(process.env);
 serve({ fetch: app.fetch, port }, () => console.log(`${mod.name} listening on :${port}`));
 ```
 
-The dynamic import is the activation mechanism. Selecting `complete` pulls in the completion code and the surfaces library it depends on, and nothing from polls. Selecting `surfaces` pulls in only the surfaces site. A typo in `ELOQUENT_SERVICE` fails loudly at boot rather than serving the wrong thing.
+The dynamic import is the activation mechanism. Selecting `jobs` pulls in the job board code and the surfaces library it depends on, and nothing from polls. Selecting `surfaces` pulls in only the surfaces site. A typo in `ELOQUENT_SERVICE` fails loudly at boot rather than serving the wrong thing.
 
 ## Surfaces as a standalone service
 
@@ -74,12 +74,12 @@ export default {
 
 This is the human-facing product. It registers `builtinSurfaces`, serves the human and agent homepages, exposes `robots.txt`, `sitemap.xml`, the agent and MCP cards, and the `list_surfaces` and `get_surface` tools against the catalog backend.
 
-## Complete consuming surfaces
+## Jobs consuming surfaces
 
-Complete is a different service that imports the same surfaces library and registers its own `complete` tool into the backend. It is the single process that listens on the service host, and it wears three faces from that one process: the agent/discovery surfaces from the library (the stock agent homepage at `/`, the discovery endpoints, the catalog tools), the completion API under `/v1/*`, and its own human web app — a static SPA — served under `/app`. Surfaces here is plumbing, not a separate deployment, and neither is the app.
+The jobs service is a different service that imports the same surfaces library and registers its own `complete_chat` tool into the backend. It is the single process that listens on the service host, and it wears three faces from that one process: the agent/discovery surfaces from the library (the stock agent homepage at `/`, the discovery endpoints, the catalog tools), the job board API under `/v1/*`, and its own human web app — a static SPA — served under `/app`. Surfaces here is plumbing, not a separate deployment, and neither is the app.
 
 ```ts
-// lib/complete/src/service.ts
+// lib/jobs/src/service.ts
 import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { honoAdapter } from "eloquentsurfaces/hono";
@@ -87,10 +87,10 @@ import {
   builtinSurfaces, mountAll, registerSurface, resetSurfaces, defaultSink,
 } from "eloquentsurfaces";
 import type { Backend, Principal, SurfacesConfig } from "eloquentsurfaces";
-import { createCompleteBackend } from "./complete-backend.js";   // wraps the existing handler
+import { createJobsBackend } from "./jobs-backend.js";   // wraps the existing handler
 
 export default {
-  name: "complete" as const,
+  name: "jobs" as const,
   async createApp(env: NodeJS.ProcessEnv): Promise<Hono> {
     resetSurfaces();
     for (const s of builtinSurfaces) registerSurface(s);
@@ -100,13 +100,13 @@ export default {
     // string; it is a static SPA this same process serves under /app (below).
     // The agent homepage's "switch to human view" link points at that path.
     const config: SurfacesConfig = {
-      serviceName: "Eloquent Complete",
-      baseUrl: env.BASE_URL ?? "https://complete.eloquentanalytics.com",
+      serviceName: "Eloquent Jobs",
+      baseUrl: env.BASE_URL ?? env.JOBS_BASE_URL ?? "https://jobs.eloquentanalytics.com",
       humanAppPath: "/app",
     };
 
-    // The backend carries the surface catalog tools AND complete's own tool.
-    const backend: Backend = createCompleteBackend(env);
+    // The backend carries the surface catalog tools AND the jobs service's own tool.
+    const backend: Backend = createJobsBackend(env);
 
     const app = new Hono();
 
@@ -129,7 +129,7 @@ export default {
 
 Putting the `complete` handler into the backend's `handlers` map (with a matching descriptor) is how the new tool joins the surface routing, so an agent that hits the completion surface gets dispatched to complete's logic while the catalog and discovery surfaces keep working. Everything else complete inherits from the library.
 
-What complete does **not** do is render a human product UI as an HTML string. An earlier draft of this spec swapped the human website by overriding `human_homepage` through `config.overrides` with a `renderCompleteHome` page built on the server. That is superseded: the human app is a real client-rendered frontend with its own build, so the process serves its static `/dist` rather than returning a string.
+What the jobs service does **not** do is render a human product UI as an HTML string. An earlier draft of this spec swapped the human website by overriding `human_homepage` through `config.overrides` with a server-rendered page. That is superseded: the human app is a real client-rendered frontend with its own build, so the process serves its static `/dist` rather than returning a string.
 
 ## The human app rides in the service container
 
@@ -143,7 +143,7 @@ One constraint follows from serving the app under a sub-path: the SPA must be **
 
 For the surfaces box, a browser hits `/` and gets the catalog homepage, while an agent hits `/api/tools/list_surfaces` and gets the surface database.
 
-For the complete box there is no user-agent sniffing at `/`. Every visitor — human or agent — that hits `/` gets the same stock agent homepage; the surfaces homepage decides content on the request path and query, not on the client. An agent that triggers the completion surface is dispatched to the `complete` handler in the backend. A human reads the agent homepage, follows the "I'm a human" link to `/app`, and the **same** process serves the SPA from its static `/dist`. The SPA then calls `/v1/*` on the same origin. One host, one container, one origin — three faces.
+For the jobs box there is no user-agent sniffing at `/`. Every visitor — human or agent — that hits `/` gets the same stock agent homepage; the surfaces homepage decides content on the request path and query, not on the client. An agent that triggers the completion surface is dispatched to the `complete_chat` handler in the backend. A human reads the agent homepage, follows the "I'm a human" link to `/app`, and the **same** process serves the SPA from its static `/dist`. The SPA then calls `/v1/*` on the same origin. One host, one container, one origin — three faces.
 
 ## Service mapping
 
@@ -152,7 +152,7 @@ Every container shares one build and one start command. They differ only by `ELO
 ```
 container   ELOQUENT_SERVICE   host                                faces on this one origin
 surfaces    surfaces           surfaces.eloquentanalytics.com      / (catalog), tools
-complete    complete           complete.eloquentanalytics.com      / (agent), /v1 (API), /app (SPA)
+jobs        jobs               jobs.eloquentanalytics.com          / (agent), /v1 (API), /app (SPA)
 polls       polls              polls + poll.eloquentanalytics.com  / (agent), API, /app (SPA)
 account     account            account.eloquentanalytics.com       / (agent), API, /app (SPA)
 ```
@@ -165,7 +165,7 @@ Because the artifact is identical, promoting a build that passed on one containe
 
 The contract above needs three small files plus a root entry and a root build that ties the workspaces together.
 
-- Add `lib/polls/src/service.ts`, `lib/surfaces/src/service.ts`, and `lib/complete/src/service.ts`, each default-exporting a `ServiceModule`. Polls and surfaces are thin wrappers over code that already exists. Complete needs its `createCompleteBackend`. It does not need a `renderCompleteHome` page — the human product is a static SPA served from `web/dist`, not a server-rendered string.
+- Add `lib/polls/src/service.ts`, `lib/surfaces/src/service.ts`, and `lib/jobs/src/service.ts`, each default-exporting a `ServiceModule`. Polls and surfaces are thin wrappers over code that already exists. Jobs needs its `createJobsBackend`. It does not need a server-rendered page — the human product is a static SPA served from `web/dist`.
 - Add the root `src/main.ts` selector and a `src/types.ts` holding `ServiceModule`.
 - Add a root `package.json` with npm workspaces over `lib/*` so one `npm ci && npm run build` installs and builds every service, and so complete can resolve `eloquentsurfaces` as a workspace dependency. This is the point where workspaces start paying for themselves, because there is now a single artifact that imports across service boundaries.
 

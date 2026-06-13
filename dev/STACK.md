@@ -34,7 +34,7 @@ These appear in `.env.example` or documentation but have zero code integration t
 The original document (written for the "eloquentcitations.com" new-site playbook) assumed a different stack (Neon for Postgres, a different upstream provider arrangement, a different hosting platform). The actual deployment diverged:
 
 - **Database**: Neon replaced by DigitalOcean managed Postgres. Per-service schemas with least-privilege roles (`db/bootstrap.sql`). Eliminates Neon's per-project model; one shared DB with schema isolation.
-- **LLM inference**: The `complete` service owns the inference path. It exposes an OpenAI-compatible `/v1/chat/completions` (sync) and a Redis-backed async queue at `/v1/queue/*`. Polls submits work to the queue and polls for results. Upstream provider routing and synthetic capability synthesis (search, reasoning, tools) live inside complete today; a migration toward a sync-only DB-polled job-board model with separate claimer agents is in progress (see `dev/AGENT_ORCHESTRATION_IMPLEMENTATION_PLAN.md`).
+- **LLM inference**: The `jobs` service (formerly `complete`) owns the inference path. It exposes an OpenAI-compatible `/v1/chat/completions` facade (sync) and a DB-polled async job board at `/v1/jobs/*`. Workers poll, claim jobs with a lease, run inference externally, and post results back. See `dev/AGENT_ORCHESTRATION_IMPLEMENTATION_PLAN.md` for the broader orchestration roadmap.
 - **Hosting**: Single DO Droplet running Docker Compose (Caddy + service containers + Redis). One image, differentiated by `ELOQUENT_SERVICE`.
 - **New additions**: Caddy (TLS termination), Redis (in-container queue + cache), Brave Search (web search in complete), SIWE (wallet auth), CDP/Coinbase (x402 facilitator auth), account service (identity, keys, Stripe-backed balances).
 
@@ -49,17 +49,17 @@ Single path, single image, single DO Droplet. See `dev/SERVICE_ACTIVATION.md` an
 One Droplet runs `docker-compose.yml`, which starts:
 - **Caddy** — terminates TLS via Let's Encrypt, routes subdomains to service containers
 - **surfaces** (`ELOQUENT_SERVICE=surfaces`) — catalog website
-- **complete** (`ELOQUENT_SERVICE=complete`) — OpenAI-compatible completion API (sync + async queue)
+- **jobs** (`ELOQUENT_SERVICE=jobs`) — inference job board (formerly `complete`)
 - **polls** (`ELOQUENT_SERVICE=polls`) — poll creation, voting, billing
 - **account** (`ELOQUENT_SERVICE=account`) — identity, keys, Stripe billing
-- **Redis** — async job queue for complete + API key caching
+- **Redis** — API key caching (job queue is now DB-backed in `jobs`)
 
 Postgres is a separate DO managed database cluster. Per-service connection strings with least-privilege roles are set in `.env` (see `deploy/env.example`).
 
 ```
   Caddy (ports 80/443, auto TLS)
     ├── surfaces.eloquentanalytics.com  →  surfaces:3000
-    ├── complete.eloquentanalytics.com  →  complete:3000
+    ├── jobs.eloquentanalytics.com      →  jobs:3000
     ├── polls.eloquentanalytics.com     →  polls:3000
     └── account.eloquentanalytics.com   →  account:3000
 
@@ -87,21 +87,21 @@ Single account, metadata-isolated per app. Stripe Billing Credits for prepaid ba
 
 HTTP 402 payment protocol for AI agents. Agents pay per API call with USDC on Base (no signup required). CDP (Coinbase Developer Platform) provides facilitator authentication via Ed25519 JWT signing. Stripe remains the primary billing rail; x402 is a parallel rail for anonymous agent callers.
 
-### complete service — OpenAI-compatible completion API
+### jobs service — inference job board
 
-The `complete` service exposes `/v1/chat/completions` (sync) and `/v1/queue/*` (async). Requests are validated against an in-memory model registry, transformed for capability synthesis (search, reasoning, tools), and dispatched to an upstream provider. The async queue is Redis-backed (sorted set + claim/processing set + Lua dequeue, see `lib/complete/src/queue/`). Polls calls complete via the queue endpoints with adaptive polling.
+The `jobs` service (formerly `complete`) exposes `/v1/chat/completions` (sync facade) and `/v1/jobs/*` (async job board). Workers poll for pending jobs, claim them with a lease, run inference, and post results back. Polls submits work via the jobs service.
 
 ### Axiom — Logging
 
-`@axiomhq/js` middleware in polls buffers and ingests request/response logs every 10s. `@axiomhq/pino` transport in complete (optional, production only). Browser-side log proxy at `/api/log`. Free tier (500 GB/mo) is sufficient.
+`@axiomhq/js` middleware in polls buffers and ingests request/response logs every 10s. Browser-side log proxy at `/api/log`. Free tier (500 GB/mo) is sufficient.
 
-### Brave Search (via complete service)
+### Brave Search (via jobs service)
 
-Conditionally enabled if `BRAVE_API_KEY` is set. Used by the complete service for web search augmentation.
+Conditionally enabled if `BRAVE_API_KEY` is set. Used by the jobs service for web search augmentation (spec §5.4/§5.5; restore-or-retire tracked in Taskwarrior).
 
-### Redis — Async queue + cache
+### Redis — Key cache
 
-In-container Redis (Docker Compose). Used by complete for the async chat-completion job queue (`eq:queue:pending` sorted set, `eq:job:{id}` hash, `eq:set:processing`, Lua atomic dequeue). Also used for API key caching on the auth hot path.
+In-container Redis (Docker Compose). Used for API key caching on the auth hot path. The async job queue is now DB-backed in `jobs`.
 
 ### SIWE — Wallet Authentication
 
@@ -109,7 +109,7 @@ Optional Sign-In with Ethereum for wallet-based auth. Configured via `SIWE_DOMAI
 
 ### PostgreSQL (DO Managed)
 
-Single `eloquent` database with per-service schemas (`polls`, `account`, `complete`). Each role has full read+write on its own schema and `SELECT`-only on every other schema. Cross-schema reads exist only as documented exceptions (see `dev/DATA_MODEL.md`); cross-schema writes are never granted. Bootstrap script at `db/bootstrap.sql`. The `complete` schema was renamed from `eloquentcomplete` via `db/rename-complete.sql`; environments provisioned before the rename must run that script once before re-running `bootstrap.sql`. Polls uses Drizzle ORM; account and complete use postgres.js / node-postgres directly.
+Single `eloquent` database with per-service schemas (`polls`, `account`, `jobs`, and others). Each role has full read+write on its own schema and `SELECT`-only on every other schema. Cross-schema reads exist only as documented exceptions (see `dev/DATA_MODEL.md`); cross-schema writes are never granted. Bootstrap script at `db/bootstrap.sql`. Rename history: the schema was first named `eloquentcomplete` (renamed to `complete` via `db/rename-complete.sql`), then renamed from `complete` to `jobs` via `db/rename-complete-to-jobs.sql`; environments provisioned before either rename must run the relevant script(s) before re-running `bootstrap.sql`. Polls uses Drizzle ORM; account and jobs use postgres.js / node-postgres directly.
 
 ---
 
