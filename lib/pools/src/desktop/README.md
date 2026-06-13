@@ -35,7 +35,7 @@ if you want to understand *why* the app is shaped this way.
   account (OpenRouter, Together, Fireworks, Groq, Cerebras,
   DeepInfra). Credentials live in your macOS Keychain and are sent
   only to the relevant provider.
-- **Polls** the Eloquent Complete job board for work bound to your
+- **Polls** the Eloquent Jobs job board for work bound to your
   registered specialists.
 - **Runs inference** locally (or via hosted relay) and posts the
   result back, accompanied by a hardware-attested envelope

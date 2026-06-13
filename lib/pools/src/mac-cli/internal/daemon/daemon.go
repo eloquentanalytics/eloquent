@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/eloquentanalytics/eloquent-pool/internal/attestation"
-	"github.com/eloquentanalytics/eloquent-pool/internal/complete"
 	"github.com/eloquentanalytics/eloquent-pool/internal/config"
+	"github.com/eloquentanalytics/eloquent-pool/internal/jobs"
 	"github.com/eloquentanalytics/eloquent-pool/internal/runtime"
 )
 
@@ -24,12 +24,12 @@ const (
 )
 
 type Daemon struct {
-	Logger   *slog.Logger
-	AppVer   string
-	AppHash  string
+	Logger  *slog.Logger
+	AppVer  string
+	AppHash string
 
-	complete *complete.Client
-	ollama   *runtime.OllamaClient
+	jobs   *jobs.Client
+	ollama *runtime.OllamaClient
 
 	mu    sync.Mutex
 	loops map[string]context.CancelFunc // keyed by enrollment.ID
@@ -42,15 +42,15 @@ type Daemon struct {
 // configuration.
 func New(
 	logger *slog.Logger,
-	completeBaseURL, appVer, appHash, ollamaEndpoint string,
+	jobsBaseURL, appVer, appHash, ollamaEndpoint string,
 ) *Daemon {
 	return &Daemon{
-		Logger:   logger,
-		AppVer:   appVer,
-		AppHash:  appHash,
-		complete: complete.New(completeBaseURL),
-		ollama:   runtime.NewOllamaClient(ollamaEndpoint),
-		loops:    make(map[string]context.CancelFunc),
+		Logger:  logger,
+		AppVer:  appVer,
+		AppHash: appHash,
+		jobs:    jobs.New(jobsBaseURL),
+		ollama:  runtime.NewOllamaClient(ollamaEndpoint),
+		loops:   make(map[string]context.CancelFunc),
 	}
 }
 
@@ -89,7 +89,7 @@ func (d *Daemon) run(ctx context.Context, e config.Enrollment, apiKey string) {
 		default:
 		}
 
-		job, err := d.complete.FetchNext(ctx, apiKey, longPollSeconds)
+		job, err := d.jobs.FetchNext(ctx, apiKey, longPollSeconds)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return
@@ -109,7 +109,7 @@ func (d *Daemon) run(ctx context.Context, e config.Enrollment, apiKey string) {
 
 		if err := d.processJob(ctx, e, apiKey, job, logger); err != nil {
 			heartbeatCancel()
-			_ = d.complete.Release(ctx, apiKey, job.ID, err.Error())
+			_ = d.jobs.Release(ctx, apiKey, job.ID, err.Error())
 			logger.Warn("job failed; released", "job", job.ID, "err", err)
 			d.sleepBackoff(ctx, &backoff)
 			continue
@@ -122,7 +122,7 @@ func (d *Daemon) processJob(
 	ctx context.Context,
 	e config.Enrollment,
 	apiKey string,
-	job *complete.PendingJob,
+	job *jobs.PendingJob,
 	logger *slog.Logger,
 ) error {
 	logger.Info("job started", "job", job.ID)
@@ -153,7 +153,7 @@ func (d *Daemon) processJob(
 		if err != nil {
 			return err
 		}
-		if err := d.complete.DeliverResult(
+		if err := d.jobs.DeliverResult(
 			ctx, apiKey, job.ID, envelopeBytes, []byte{}, responseJSON,
 		); err != nil {
 			return fmt.Errorf("deliver: %w", err)
@@ -177,7 +177,7 @@ func (d *Daemon) heartbeat(ctx context.Context, apiKey, jobID string, logger *sl
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := d.complete.Heartbeat(ctx, apiKey, jobID); err != nil {
+			if err := d.jobs.Heartbeat(ctx, apiKey, jobID); err != nil {
 				logger.Warn("heartbeat failed", "job", jobID, "err", err)
 				return
 			}
@@ -199,7 +199,7 @@ func (d *Daemon) sleepBackoff(ctx context.Context, backoff *time.Duration) {
 func buildEnvelope(
 	appVer, appHash string,
 	e config.Enrollment,
-	job *complete.PendingJob,
+	job *jobs.PendingJob,
 	weightsHash string,
 	responseJSON []byte,
 ) (*attestation.Envelope, error) {
@@ -242,7 +242,7 @@ func buildEnvelope(
 func (d *Daemon) dispatchSelfHosted(
 	ctx context.Context,
 	e config.Enrollment,
-	job *complete.PendingJob,
+	job *jobs.PendingJob,
 ) ([]byte, error) {
 	var req map[string]any
 	if err := json.Unmarshal(job.Request, &req); err != nil {

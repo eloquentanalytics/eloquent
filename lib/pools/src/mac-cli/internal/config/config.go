@@ -15,21 +15,30 @@ type Config struct {
 	Enrollments []Enrollment `json:"enrollments,omitempty"`
 	Relays      []RelaySlot  `json:"relays,omitempty"`
 	PoolBaseURL string       `json:"pool_base_url,omitempty"`
-	CompleteURL string       `json:"complete_base_url,omitempty"`
+	JobsURL     string       `json:"jobs_base_url,omitempty"`
+
+	// LegacyCompleteURL accepts the pre-rename `complete_base_url` key
+	// from configs written by older builds (the job board was renamed
+	// complete→jobs). Read-only backward compat: Load folds a non-empty
+	// value into JobsURL when the new key is absent, then clears it so
+	// Save (which omits empty) never re-emits the legacy key. Existing
+	// installs in the field keep working without a manual edit. See
+	// lib/jobs/spec/RENAME.md §7.
+	LegacyCompleteURL string `json:"complete_base_url,omitempty"`
 }
 
 // Enrollment is the local record of an enrollment registered with
 // the pool. The actual specialist API key lives in Keychain keyed by
 // the SpecialistID.
 type Enrollment struct {
-	ID               string `json:"id"`                          // pool-side uuid
-	Handle           string `json:"handle"`                      // addressable slug
-	SpecialistID     string `json:"specialist_id"`               // account.specialists.id
-	Mode             string `json:"mode"`                        // self_hosted, hosted_relay
-	ModelID          string `json:"model_id,omitempty"`          // self_hosted only
-	WeightsPath      string `json:"weights_path,omitempty"`      // self_hosted only
-	RelayProvider    string `json:"relay_provider,omitempty"`    // hosted_relay only
-	ContractVersion  string `json:"contract_version,omitempty"`
+	ID              string `json:"id"`                       // pool-side uuid
+	Handle          string `json:"handle"`                   // addressable slug
+	SpecialistID    string `json:"specialist_id"`            // account.specialists.id
+	Mode            string `json:"mode"`                     // self_hosted, hosted_relay
+	ModelID         string `json:"model_id,omitempty"`       // self_hosted only
+	WeightsPath     string `json:"weights_path,omitempty"`   // self_hosted only
+	RelayProvider   string `json:"relay_provider,omitempty"` // hosted_relay only
+	ContractVersion string `json:"contract_version,omitempty"`
 }
 
 // RelaySlot records that the participant has configured a hosted-
@@ -43,8 +52,8 @@ type RelaySlot struct {
 // defaultPoolURL is the production pool service. Overrides via
 // ELOQUENT_POOL_URL env var (useful for staging / local dev).
 const (
-	defaultPoolURL     = "https://pools.eloquentanalytics.com"
-	defaultCompleteURL = "https://complete.eloquentanalytics.com"
+	defaultPoolURL = "https://pools.eloquentanalytics.com"
+	defaultJobsURL = "https://jobs.eloquentanalytics.com"
 )
 
 var (
@@ -62,26 +71,37 @@ func Load(p Paths) (*Config, error) {
 		return cached, nil
 	}
 
-	cfg := &Config{
-		PoolBaseURL: defaultPoolURL,
-		CompleteURL: defaultCompleteURL,
-	}
+	cfg := &Config{}
 	bytes, err := os.ReadFile(p.ConfigFile)
 	if err != nil {
 		if os.IsNotExist(err) {
+			cfg.PoolBaseURL = defaultPoolURL
+			cfg.JobsURL = defaultJobsURL
 			cached = cfg
 			return cfg, nil
 		}
 		return nil, fmt.Errorf("read config: %w", err)
 	}
+	// Unmarshal into a zero-value cfg so an absent key leaves the field
+	// empty (not pre-seeded with a default). The empty-checks below then
+	// apply defaults and fold the legacy key only when truly absent.
 	if err := json.Unmarshal(bytes, cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	// Backward compat: a config written by a pre-rename build carries
+	// `complete_base_url` and no `jobs_base_url`. Fold the legacy value
+	// into JobsURL, then clear it so the next Save drops the old key.
+	if cfg.LegacyCompleteURL != "" {
+		if cfg.JobsURL == "" {
+			cfg.JobsURL = cfg.LegacyCompleteURL
+		}
+		cfg.LegacyCompleteURL = ""
 	}
 	if cfg.PoolBaseURL == "" {
 		cfg.PoolBaseURL = defaultPoolURL
 	}
-	if cfg.CompleteURL == "" {
-		cfg.CompleteURL = defaultCompleteURL
+	if cfg.JobsURL == "" {
+		cfg.JobsURL = defaultJobsURL
 	}
 	cached = cfg
 	return cfg, nil
