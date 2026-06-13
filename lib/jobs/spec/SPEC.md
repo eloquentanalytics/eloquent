@@ -235,7 +235,7 @@ each row has exactly one eligible reader on the worker pull path (§5.4).
 | `caller_specialist_id`    | `uuid`        | NOT NULL — billing root for this job, resolved from auth (§4)                                                                |
 | `specialist_id`           | `uuid`        | NOT NULL — the worker specialist bound to this row at INSERT. Sticky for life; sweeper repost does not clear it.              |
 | `idempotency_key`         | `text`        | nullable — caller-supplied `Idempotency-Key` header value                                                                    |
-| `request_hash`            | `text`        | NOT NULL — SHA-256 hex of the canonically-ordered request JSON                                                               |
+| `request_hash`            | `text`        | NOT NULL — SHA-256 hex of the canonically-ordered request JSON (§5.3.3)                                                      |
 | `request_json`            | `jsonb`       | NOT NULL — the validated request as a JSON document                                                                          |
 | `status`                  | `text`        | NOT NULL, default `'pending'`, CHECK in `('pending','in_progress','delivered','failed','expired','cancelled')`               |
 | `claimed_at`              | `timestamptz` | nullable — wall-clock of the most recent transition to `'in_progress'`                                                       |
@@ -716,7 +716,7 @@ service's role:
    with `specialist_id` as an additional required field. Reject unknown
    top-level keys conservatively (`422`); accept passthrough on nested
    provider-specific fields.
-3. Compute `request_hash` from the canonically-ordered request JSON.
+3. Compute `request_hash` from the canonically-ordered request JSON (§5.3.3).
 4. Look up `(caller_specialist_id, Idempotency-Key)` in `jobs`:
    - Match with same hash → return the cached row's lifecycle as below.
    - Match with different hash → `409 conflict`.
@@ -904,6 +904,53 @@ account's idempotency model in `lib/account/spec/SPEC.md` §6):
 - Keys are **per-caller**, not global.
 - Keys have no TTL; an idempotency replay works as long as the original
   `jobs` row exists.
+
+#### 5.3.3 `request_hash` canonicalization
+
+`request_hash` is the SHA-256 hex digest of the **canonically-ordered**
+JSON encoding of the validated request body. "Canonically ordered" means
+the following algorithm is applied before serialization:
+
+1. **Recursively sort object keys** at every nesting depth, using Unicode
+   code-point order (the default `Array.prototype.sort()` comparison for
+   strings). The sort is applied to every object encountered during the
+   traversal — top-level keys, keys inside message objects, keys inside
+   tool definitions, keys inside `web_search_options`, and so on.
+2. **Preserve array element order.** Array element order is semantically
+   meaningful (e.g. the `messages[]` order defines conversation history,
+   the `tools[]` order is caller-controlled). Arrays are traversed for
+   recursive key-sorting of their object elements, but the element sequence
+   is never reordered.
+3. **Primitive values are unchanged.** Strings, numbers, booleans, and null
+   pass through without modification.
+
+**Why recursive matters.** The pre-fix implementation passed
+`Object.keys(request).sort()` as JSON.stringify's REPLACER argument. A
+replacer array acts as a key *allowlist* applied at **every** level of the
+structure, not just the top level. Any key that does not appear in the
+top-level key set — including `role`, `content`, `name`, `function`, etc.
+inside nested objects — was silently dropped. Two consequences:
+
+- **False-positive collisions.** Different request bodies (e.g. two tool
+  definitions with different `function.name` values) produced the same hash
+  because nested content was erased before hashing. A worker would receive
+  job A while the idempotency check claimed job B had been seen before.
+- **False-negative splits.** Two encodings of the same request with
+  different nested key orders (e.g. `{ role, content }` vs `{ content,
+  role }` on the same message) would both canonicalize correctly to the
+  same empty nested object `{}` and hash identically — masking the real
+  ordering difference — but only because all nested content was lost.
+
+The fix is to produce a new object tree with all keys sorted at every
+level *before* calling JSON.stringify (no replacer argument), so no key
+is ever dropped.
+
+**Array element order is semantically significant** and must not be sorted.
+The idempotency contract guarantees that two callers sending the same
+request (including the same message order) get the same `request_hash`.
+Callers that send the same messages in a different order are sending a
+semantically different request; they receive different hashes and different
+job rows.
 
 ### 5.4 `POST /v1/jobs/next` — worker pull
 
