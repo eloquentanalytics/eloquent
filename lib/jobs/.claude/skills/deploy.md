@@ -1,6 +1,6 @@
 # /deploy
 
-Deploy the current branch of `complete` to production on the DigitalOcean Droplet and verify the new code is live.
+Deploy the current branch of `jobs` to production on the DigitalOcean Droplet and verify the new code is live.
 
 ## Prerequisites
 
@@ -33,8 +33,8 @@ SSH to the Droplet, then:
 
 ```bash
 cd /opt/eloquent
-docker compose pull complete
-docker compose up -d complete
+docker compose pull jobs
+docker compose up -d jobs
 ```
 
 Pull takes ~30–90s for a typical build, depending on layer reuse. Restart is near-instant.
@@ -51,7 +51,7 @@ Choose a verification strategy based on what changed:
 for i in $(seq 1 12); do
   status=$(curl -s -o /dev/null -w "%{http_code}" \
     -H "Authorization: Bearer eqk-REPLACE_WITH_PRODUCTION_KEY" \
-    "https://complete.eloquentanalytics.com/v1/models")
+    "https://jobs.eloquentanalytics.com/v1/models")
   echo "Attempt $i: HTTP $status"
   if [ "$status" = "200" ]; then
     echo "Production is live."
@@ -72,7 +72,7 @@ Once verified, report the result to the user:
 
 ## Key details
 
-- **Production URL**: `https://complete.eloquentanalytics.com`
+- **Production URL**: `https://jobs.eloquentanalytics.com` (the legacy `https://complete.eloquentanalytics.com` stays aliased to the same container during the rename compat window)
 - **Production API key**: `eqk-REPLACE_WITH_PRODUCTION_KEY`
 - **Deploy trigger**: manual `docker compose pull && docker compose up -d` on the Droplet after `git push`
 - **Typical pull+restart time**: 30–90 seconds

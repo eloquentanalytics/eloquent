@@ -2,7 +2,7 @@
 
 ## Project
 
-Complete is the platform's **inference job board**. Callers send OpenAI-compatible chat-completion requests; workers (any LLM client, anywhere — paid API proxies, vLLM nodes, local models) poll the service, claim jobs with a lease, run inference, and post results back. The synchronous endpoint `POST /v1/chat/completions` is a thin facade that posts a job and long-polls until the result is ready (or returns `202` once the wait budget expires). The async job board lives under `/v1/jobs/*`. See `spec/SPEC.md` §1 for the authoritative purpose statement.
+Jobs is the platform's **inference job board** (formerly `lib/complete`; the `complete` name is being freed for a future synthesis orchestrator). Callers send OpenAI-compatible chat-completion requests; workers (any LLM client, anywhere — paid API proxies, vLLM nodes, local models) poll the service, claim jobs with a lease, run inference, and post results back. The synchronous endpoint `POST /v1/chat/completions` is a thin facade that posts a job and long-polls until the result is ready (or returns `202` once the wait budget expires). The async job board lives under `/v1/jobs/*`. See `spec/SPEC.md` §1 for the authoritative purpose statement.
 
 **Stack:** TypeScript, Hono, `@hono/zod-openapi`, Node.js, Postgres. (No Redis. The dependency is still in `package.json` but no `src/` module imports it.)
 
@@ -27,12 +27,12 @@ What `src/main.ts` actually reads at boot:
 
 - `ELOQUENT_API_KEY` — master key (prefix `eqk-`) for `/v1/*` and admin routes
 - `MASTER_CALLER_SPECIALIST_ID` — specialist id the master-key caller path posts jobs under
-- `DATABASE_URL` — Postgres connection (`complete` role); required
+- `DATABASE_URL` — Postgres connection (`jobs` role); required
 - `ACCOUNT_BASE_URL`, `ACCOUNT_API_KEY` — delegated writes to the account service; required
 - `ACCOUNT_INTERNAL_SECRET` — optional HMAC secret for account's internal-gated endpoints (e.g. `POST /api/keys/touch`); without it `touchLastUsed` degrades to a logged no-op
 - `KEY_CACHE_TTL_MS` — in-memory key cache TTL (default `60000`)
 - `WAIT_BUDGET_MS`, `POLL_INTERVAL_MS`, `JOB_DEADLINE_MS`, `CLAIM_WINDOW_MS`, `SWEEP_INTERVAL_MS` — job board timing knobs
-- `PORT`, `NODE_ENV`, `BASE_URL` / `COMPLETE_BASE_URL` — bind port, env tag, canonical public origin for surfaces
+- `PORT`, `NODE_ENV`, `BASE_URL` / `JOBS_BASE_URL` (legacy `COMPLETE_BASE_URL` still read as a logged-deprecation fallback) — bind port, env tag, canonical public origin for surfaces
 - `LOG_LEVEL`, `TRACE_BUFFER_SIZE` — observability tuning
 
 `.env.local` is not auto-loaded; source it manually before `npm start`.
@@ -46,7 +46,7 @@ Auth is **delegated to `eloquentsurfaces/auth`** — there is no hand-rolled val
 
 ### Shared Postgres (schema-per-service)
 
-Complete owns the `complete` schema in the shared `dial`/`eloquent` Postgres instance and connects as the `complete` role. The only cross-schema reads are `SELECT` on `account.api_keys` and `account.specialists` (the hot-path auth exception). No cross-schema writes are ever attempted — account writes go through `AccountClient`. Provisioning lives in [`db/bootstrap.sql`](../../db/bootstrap.sql). `src/schema.ts` is idempotent and runs on boot.
+Jobs owns the `jobs` schema in the shared `dial`/`eloquent` Postgres instance and connects as the `jobs` role. The only cross-schema reads are `SELECT` on `account.api_keys` and `account.specialists` (the hot-path auth exception). No cross-schema writes are ever attempted — account writes go through `AccountClient`. Provisioning lives in [`db/bootstrap.sql`](../../db/bootstrap.sql). `src/schema.ts` is idempotent and runs on boot.
 
 ## Code style
 
@@ -62,7 +62,7 @@ Complete owns the `complete` schema in the shared `dial`/`eloquent` Postgres ins
 - `src/handler.ts` — sync facade orchestration (`postJob` + `waitForTerminal`)
 - `src/jobs.ts` — job board core: post, claim, heartbeat, result, release, `sweepStale`
 - `src/jobs-routes.ts` — `/v1/jobs/*` (client) and `/v1/jobs/next` + worker endpoints, plus the admin inspector route
-- `src/schema.ts` — Postgres DDL for the `complete` schema; idempotent
+- `src/schema.ts` — Postgres DDL for the `jobs` schema (schema-agnostic; resolves via the role search_path); idempotent
 - `src/audit.ts` — job lifecycle audit ledger
 - `src/auth/` — `routes.ts` (admin key APIs), `middleware.ts`, `pg-sql-adapter.ts` (pool → surfaces sql adapter)
 - `src/web/mount.ts` — agent console at `/`, operator dashboard at `/app/`
@@ -82,4 +82,4 @@ See `dev/TESTING.md` for the layer ownership table. Before adding a test, check 
 
 ## Trinity workflow
 
-This service follows the monorepo's spec → test → src three-commit cycle. `spec/`, `src/`, and `test/` are each **frozen units** — every commit touches exactly one of the three. CLAUDE.md is not part of the frozen triple and may be updated in standalone `docs(lib/complete): …` commits. See repo-root `CLAUDE.md` § Multi-agent development workflow.
+This service follows the monorepo's spec → test → src three-commit cycle. `spec/`, `src/`, and `test/` are each **frozen units** — every commit touches exactly one of the three. CLAUDE.md is not part of the frozen triple and may be updated in standalone `docs(lib/jobs): …` commits. See repo-root `CLAUDE.md` § Multi-agent development workflow.

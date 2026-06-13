@@ -10,7 +10,7 @@ Check the admin traces endpoint for recent failures:
 
 ```bash
 curl -s -H "Authorization: Bearer $ELOQUENT_API_KEY" \
-  https://complete.eloquentanalytics.com/v1/admin/traces | jq '.traces[0]'
+  https://jobs.eloquentanalytics.com/v1/admin/traces | jq '.traces[0]'
 ```
 
 Or for local dev:
@@ -30,11 +30,11 @@ npx tsx scripts/trace-to-fixture.ts ./traces/<filename>.json
 
 # From the admin endpoint:
 curl -s -H "Authorization: Bearer $ELOQUENT_API_KEY" \
-  https://complete.eloquentanalytics.com/v1/admin/traces/<correlationId> \
+  https://jobs.eloquentanalytics.com/v1/admin/traces/<correlationId> \
   | npx tsx scripts/trace-to-fixture.ts -
 
 # From admin endpoint directly:
-npx tsx scripts/trace-to-fixture.ts --url https://complete.eloquentanalytics.com/v1/admin/traces/<correlationId>
+npx tsx scripts/trace-to-fixture.ts --url https://jobs.eloquentanalytics.com/v1/admin/traces/<correlationId>
 ```
 
 This creates:
@@ -61,7 +61,7 @@ This creates:
 
 ```bash
 curl -s -H "Authorization: Bearer $ELOQUENT_API_KEY" \
-  https://complete.eloquentanalytics.com/v1/models | head -c 200
+  https://jobs.eloquentanalytics.com/v1/models | head -c 200
 ```
 
 ### 6. Monitor
