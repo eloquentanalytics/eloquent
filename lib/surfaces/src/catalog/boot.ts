@@ -25,10 +25,13 @@ import type { SurfaceMetadata, SurfaceRegistration } from "../types.js";
  * The whole `SurfaceMetadata` blob is preserved in `metadata` (description,
  * user_story, user_types, artifacts, detection_rule, standard_refs, the
  * active/declaration-only marker via `active`), matching what `catalog_schema`
- * stores. New rows land in `reserve` unless the registration already declares a
- * live exposure intent; the spec defaults boot rows held back, so we pass no
- * `exposure` and let the store default to `reserve` on first insert (a later
- * `set_exposure` promotes). `registered_by` records the registrant service.
+ * stores. These are the site's OWN builtins — they are mounted and SERVING, so
+ * they register at `exposure: 'live'`, not the store's `reserve` default.
+ * `reserve` is the held-back state for genuinely-NEW surfaces that are
+ * catalogued but not yet rendered (promoted later via `set_exposure`); a
+ * shipped builtin is live the moment it boots. Maturity (`category`) is
+ * orthogonal — a `speculative` builtin that is mounted is still `live`
+ * exposure. `registered_by` records the registrant service.
  */
 export function surfaceToRegisterArgs(
   reg: SurfaceRegistration,
@@ -39,6 +42,7 @@ export function surfaceToRegisterArgs(
     service,
     pattern_id: meta.pattern_id,
     category: meta.category,
+    exposure: "live",
     metadata: {
       description: meta.description,
       user_story: meta.user_story,

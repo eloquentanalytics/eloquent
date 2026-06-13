@@ -195,10 +195,28 @@ export function createCatalogStore(sql: Sql): CatalogStore {
   }
 
   /**
+   * Whether a single `experiment`-exposure access pattern is visible to this
+   * visitor: it must name an experiment whose cohort_rule matches the
+   * fingerprint. A pattern with no experiment_id, an unknown experiment, or a
+   * non-matching cohort fails closed.
+   */
+  function experimentPatternMatches(
+    ap: AccessPattern,
+    fingerprint: string | undefined,
+    experiments: Map<string, CohortRule>,
+  ): boolean {
+    if (!ap.experiment_id) return false;
+    const rule = experiments.get(ap.experiment_id);
+    if (!rule) return false;
+    return matchesCohort(rule, fingerprint);
+  }
+
+  /**
    * Reduce a surface's access patterns to the exposure/cohort gate. With
-   * `exposure: 'all'` everything passes; otherwise: live always, experiment
-   * only when its experiment's cohort_rule matches the fingerprint, reserve +
-   * deprecated never.
+   * `exposure: 'all'` everything passes; an explicit concrete exposure keeps
+   * only patterns at that exposure; otherwise (the default) live always,
+   * experiment only when its experiment's cohort_rule matches the fingerprint,
+   * reserve + deprecated never.
    */
   function gateAccessPatterns(
     all: AccessPattern[],
@@ -207,17 +225,46 @@ export function createCatalogStore(sql: Sql): CatalogStore {
     experiments: Map<string, CohortRule>,
   ): AccessPattern[] {
     if (exposure === "all") return all;
+    if (exposure) return all.filter((ap) => ap.exposure === exposure);
     return all.filter((ap) => {
       if (ap.exposure === "live") return true;
       if (ap.exposure === "experiment") {
-        if (!ap.experiment_id) return false;
-        const rule = experiments.get(ap.experiment_id);
-        if (!rule) return false;
-        return matchesCohort(rule, fingerprint);
+        return experimentPatternMatches(ap, fingerprint, experiments);
       }
       // reserve, deprecated
       return false;
     });
+  }
+
+  /**
+   * Whether the SURFACE ROW itself is visible under the exposure gate — the
+   * fix for the latent bug where `list_surfaces` filtered the nested access
+   * patterns but returned the surface row regardless. With `exposure: 'all'`
+   * every row passes; an explicit concrete exposure keeps only rows at that
+   * exposure; otherwise (the default) a `live` surface always shows, an
+   * `experiment` surface shows only when at least one of its experiment access
+   * patterns matches the visitor's cohort, and `reserve`/`deprecated` rows are
+   * never returned.
+   */
+  function surfaceVisible(
+    surface: CatalogSurface,
+    own: AccessPattern[],
+    exposure: ListSurfacesArgs["exposure"],
+    fingerprint: string | undefined,
+    experiments: Map<string, CohortRule>,
+  ): boolean {
+    if (exposure === "all") return true;
+    if (exposure) return surface.exposure === exposure;
+    if (surface.exposure === "live") return true;
+    if (surface.exposure === "experiment") {
+      return own.some(
+        (ap) =>
+          ap.exposure === "experiment" &&
+          experimentPatternMatches(ap, fingerprint, experiments),
+      );
+    }
+    // reserve, deprecated
+    return false;
   }
 
   async function attachChildren(
@@ -246,16 +293,24 @@ export function createCatalogStore(sql: Sql): CatalogStore {
       experiments = await fetchExperiments(expIds);
     }
 
+    const visible: CatalogSurface[] = [];
     for (const s of surfaces) {
       const own = accessPatterns.filter(
         (ap) => ap.service === s.service && ap.pattern_id === s.pattern_id,
       );
+      // Gate the SURFACE ROW first, against its raw (un-gated) access patterns —
+      // an experiment surface is shown only when one of its experiment patterns
+      // matches the visitor's cohort. Skip the row entirely when it fails.
+      if (!surfaceVisible(s, own, args.exposure, args.fingerprint, experiments)) {
+        continue;
+      }
       s.access_patterns = gateAccessPatterns(own, args.exposure, args.fingerprint, experiments);
       s.modifiers = modifiers.filter(
         (m) => m.service === s.service && modifierApplies(m, s.pattern_id),
       );
+      visible.push(s);
     }
-    return surfaces;
+    return visible;
   }
 
   async function fetchModifierRows(services: string[]): Promise<Modifier[]> {
