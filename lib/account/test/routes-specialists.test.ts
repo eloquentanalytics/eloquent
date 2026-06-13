@@ -187,7 +187,7 @@ vi.mock("../src/lib/billing.js", () => ({
   createCreditGrant: vi.fn(async () => ({ granted: true })),
 }));
 
-import { buildApp, fetchApp, VALID_BEARER } from "./_setup.js";
+import { buildApp, fetchApp, VALID_BEARER, buildGatedApp, internalAuthHeader, TEST_APP_BASE } from "./_setup.js";
 import { disableSpecialist, enableSpecialist, getSpecialistById } from "../src/lib/specialists.js";
 import { listAuditEvents } from "../src/lib/audit.js";
 
@@ -237,6 +237,74 @@ describe("POST /api/specialists", () => {
 });
 
 // ---------------------------------------------------------------------------
+// POST /api/specialists — behavioral coverage through satisfied §16.3 gate
+// ---------------------------------------------------------------------------
+
+describe("POST /api/specialists (behavioral coverage behind satisfied §16.3 gate)", () => {
+  it("400 when auth0_user_id is missing from the body", async () => {
+    const app = buildGatedApp();
+    const body = JSON.stringify({ email: "u@e.co" });
+    const now = Date.now();
+    const res = await app.fetch(
+      new Request(`${TEST_APP_BASE}/api/specialists`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${VALID_BEARER}`,
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "127.0.0.1",
+          "X-Account-Internal-Auth": internalAuthHeader("POST", "/api/specialists", body, now),
+        },
+        body,
+      }),
+    );
+    expect(res.status).toBe(400);
+    const json = await res.json() as { error: string };
+    expect(json.error).toMatch(/required/i);
+  });
+
+  it("400 when email is missing from the body", async () => {
+    const app = buildGatedApp();
+    const body = JSON.stringify({ auth0_user_id: "auth0|u" });
+    const now = Date.now();
+    const res = await app.fetch(
+      new Request(`${TEST_APP_BASE}/api/specialists`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${VALID_BEARER}`,
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "127.0.0.1",
+          "X-Account-Internal-Auth": internalAuthHeader("POST", "/api/specialists", body, now),
+        },
+        body,
+      }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("200 {is_new:false, specialist.id===OWNER_ID} on existing-specialist upsert", async () => {
+    const app = buildGatedApp();
+    const body = JSON.stringify({ auth0_user_id: "auth0|u", email: "u@e.co" });
+    const now = Date.now();
+    const res = await app.fetch(
+      new Request(`${TEST_APP_BASE}/api/specialists`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${VALID_BEARER}`,
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "127.0.0.1",
+          "X-Account-Internal-Auth": internalAuthHeader("POST", "/api/specialists", body, now),
+        },
+        body,
+      }),
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json() as { is_new: boolean; specialist: { id: string } };
+    expect(json.is_new).toBe(false);
+    expect(json.specialist.id).toBe(OWNER_ID);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // POST /api/specialists/wallet  (authenticated + internal gate — SPEC §16.2)
 // ---------------------------------------------------------------------------
 
@@ -262,6 +330,58 @@ describe("POST /api/specialists/wallet", () => {
     expect(res.status).toBe(503);
     const body = await res.json() as { error: string };
     expect(body.error).toMatch(/internal gate not configured/i);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/specialists/wallet — behavioral coverage through satisfied §16.2 gate
+// ---------------------------------------------------------------------------
+
+describe("POST /api/specialists/wallet (behavioral coverage behind satisfied §16.2 gate)", () => {
+  it("400 when address is missing from the body", async () => {
+    const app = buildGatedApp();
+    const body = JSON.stringify({});
+    const now = Date.now();
+    const res = await app.fetch(
+      new Request(`${TEST_APP_BASE}/api/specialists/wallet`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${VALID_BEARER}`,
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "127.0.0.1",
+          "X-Account-Internal-Auth": internalAuthHeader("POST", "/api/specialists/wallet", body, now),
+        },
+        body,
+      }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("201 with api_key, api_key_warning, and normalized walletAddress on happy path", async () => {
+    const app = buildGatedApp();
+    const body = JSON.stringify({ address: "0xABCDEF" });
+    const now = Date.now();
+    const res = await app.fetch(
+      new Request(`${TEST_APP_BASE}/api/specialists/wallet`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${VALID_BEARER}`,
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "127.0.0.1",
+          "X-Account-Internal-Auth": internalAuthHeader("POST", "/api/specialists/wallet", body, now),
+        },
+        body,
+      }),
+    );
+    expect(res.status).toBe(201);
+    const json = await res.json() as {
+      api_key: string;
+      api_key_warning: string;
+      specialist: { walletAddress: string };
+    };
+    expect(json.api_key).toBe("eqk-plaintext-wallet");
+    expect(json.api_key_warning).toMatch(/store this key securely/i);
+    expect(json.specialist.walletAddress).toBe("0xabcdef");
   });
 });
 

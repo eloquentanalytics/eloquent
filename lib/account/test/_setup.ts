@@ -12,6 +12,7 @@
 
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { createHash, createHmac } from "node:crypto";
 import type { Hono } from "hono";
 import type postgres from "postgres";
 import type Stripe from "stripe";
@@ -94,6 +95,48 @@ export function buildApp(overrides: Partial<AppDeps> = {}): Hono {
   };
 
   return createAccountApp({ ...base, ...overrides });
+}
+
+// ---------------------------------------------------------------------------
+// Internal-gate test helpers (shared across routes-keys, routes-specialists,
+// and security-hardening test files).
+// ---------------------------------------------------------------------------
+
+/** Secret + allowlist used by buildGatedApp() — must match internalAuthHeader(). */
+export const INTERNAL_SECRET = "test-internal-gate-secret-32bytes!";
+export const INTERNAL_ALLOWLIST = "127.0.0.1/32";
+
+/**
+ * Compute an X-Account-Internal-Auth header value for a request.
+ * Mirrors the signing in test/unit/internal-gate.test.ts and
+ * security-hardening.test.ts.
+ */
+export function internalAuthHeader(
+  method: string,
+  path: string,
+  body: string,
+  tMs: number,
+): string {
+  const bodyHash = createHash("sha256").update(body).digest("hex");
+  const canonical = `${method.toUpperCase()}\n${path}\n${bodyHash}\n${tMs}`;
+  const sig = createHmac("sha256", INTERNAL_SECRET).update(canonical).digest("hex");
+  return `t=${tMs},sig=${sig}`;
+}
+
+/**
+ * Build an account app with the internal gate fully configured so
+ * internal-gated routes can be exercised through a satisfied gate.
+ * Tests must send:
+ *   X-Forwarded-For: 127.0.0.1
+ *   X-Account-Internal-Auth: <internalAuthHeader(...)>
+ */
+export function buildGatedApp(overrides: Partial<AppDeps> = {}): Hono {
+  return buildApp({
+    internalIpAllowlist: INTERNAL_ALLOWLIST,
+    internalSecret: INTERNAL_SECRET,
+    internalTrustProxy: true,
+    ...overrides,
+  });
 }
 
 /** Wrap `sealSession` so callers can produce a Cookie header value directly. */
