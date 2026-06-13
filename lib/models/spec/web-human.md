@@ -51,3 +51,27 @@ web/human/
   app.js       — plain ESM with richer rendering
   styles.css   — external stylesheet with CSS custom properties
 ```
+
+## 7. Typography and contrast floor
+
+Hard gates on `styles.css` that ensure both shells read as one product
+across light and dark environments:
+
+- **0.875rem minimum.** No text smaller than `0.875rem` (14px at the
+  default root size) anywhere — including table headers, badge labels,
+  muted/secondary captions, and the agent-steering footer notice. No
+  "fine print" tier.
+- **Contrast floor — light mode.** Primary text `#222` or darker on
+  `#fff`. Secondary/muted text (hints, timestamps, captions)
+  `#444` or darker. WCAG AA 4.5:1 minimum. `--muted` must resolve to
+  `#444` or darker; `#5b6470` (current value) does not meet the floor
+  and must be replaced.
+- **Explicit dark-mode overrides.** `styles.css` ships a
+  `@media (prefers-color-scheme: dark)` block that re-declares all
+  light-mode color variables. Never rely on browser auto-inversion.
+  Dark background ~`#0d0d0d`/`#111`, primary text `#eee`, secondary
+  `#aaa`, links ~`#6ab0f5`, raised surfaces (inputs, `pre`, `th`)
+  ~`#1a1a1a`, danger ~`#f77`. All pairs must satisfy WCAG AA 4.5:1.
+- **`color-scheme: light dark`** declared in `:root` so the browser
+  uses native scroll-bar and form-control colors that complement the
+  palette.
