@@ -952,6 +952,10 @@ Implemented and frozen:
 2. ServiceModule (`lib/agents/src/service.ts`).
 3. API routes (CRUD, run history, trigger) — `src/routes/agents.ts`, `src/routes/runs.ts`.
 4. Sandbox runtime (QuickJS-in-WASM, fetch bridge) — `src/lib/sandbox.ts`, `src/lib/fetch-bridge.ts`.
+   - **§5.4 / §6.2 step 3 enforcement note:** `memoryLimit: WASM_MEMORY_LIMIT` must be
+     passed to `runSandboxed`. A prior implementation omitted this option, leaving the
+     64 MB cap unenforced. The fix is a one-liner in `sandbox.ts`; the constant
+     `WASM_MEMORY_LIMIT` was always exported from `config.ts` but unused at the call site.
 5. Scheduler (cron evaluator, at-most-once loop) — `src/lib/scheduler.ts`.
 6. Account integration via shared `AccountClient` from `eloquentsurfaces/auth`.
 7. Auth adoption: `eloquentsurfaces/auth` (bearer middleware, OIDC, web gate, AccountClient).
