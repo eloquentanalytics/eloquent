@@ -11,7 +11,7 @@ import {
 import { CapturingPool } from "./_pool.js";
 
 /**
- * §6 of lib/complete/spec/SPEC.md collapsed the status vocabulary:
+ * §6 of lib/jobs/spec/SPEC.md collapsed the status vocabulary:
  *
  *   'pending' → 'in_progress' (was 'claimed') via POST /v1/jobs/next
  *   'in_progress' → 'delivered' | 'failed' (via /result)

@@ -1,7 +1,7 @@
 /**
  * Task 45 — unit tests for the agent shell at GET /.
  *
- * Spec: lib/complete/spec/web-agent.md.
+ * Spec: lib/jobs/spec/web-agent.md.
  *
  * These tests are written against a `mountWeb(app, opts)` helper that the
  * src bucket will export from `src/web/mount.ts`. They fail against

@@ -6,7 +6,7 @@ import type { JobRow } from "../../../src/jobs.js";
 import { CapturingPool } from "./_pool.js";
 
 /**
- * §5.4–§5.7 of lib/complete/spec/SPEC.md — worker-pull HTTP surface
+ * §5.4–§5.7 of lib/jobs/spec/SPEC.md — worker-pull HTTP surface
  * AFTER the 1:1 collapse (task 42).
  *
  *   POST /v1/jobs/next                  — replaces /v1/jobs/claim; no body

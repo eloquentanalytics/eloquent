@@ -14,7 +14,7 @@ import { CapturingPool } from "./_pool.js";
  *
  *   error_json = '{"type":"timeout","message":"job deadline exceeded"}'::jsonb
  *
- * `lib/complete/src/jobs-routes.ts` GET /v1/jobs/:id/result currently
+ * `lib/jobs/src/jobs-routes.ts` GET /v1/jobs/:id/result currently
  * masks this bug by synthesizing the envelope at read time, but the
  * row itself is wrong. This test pins the source of truth: the
  * UPDATE statement that flips status to 'expired' must also write

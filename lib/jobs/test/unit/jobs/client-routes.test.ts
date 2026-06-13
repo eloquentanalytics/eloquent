@@ -6,7 +6,7 @@ import type { JobRow } from "../../../src/jobs.js";
 import { CapturingPool } from "./_pool.js";
 
 /**
- * §5.3, §5.8–§5.10 of lib/complete/spec/SPEC.md — caller-facing async
+ * §5.3, §5.8–§5.10 of lib/jobs/spec/SPEC.md — caller-facing async
  * surface AFTER the 1:1 collapse (task 42).
  *
  *   POST /v1/jobs                 — async submit; 202 + pending envelope.

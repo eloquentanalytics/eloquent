@@ -13,7 +13,7 @@ import {
 import { CapturingPool, type CapturedQuery } from "./_pool.js";
 
 /**
- * §10 of lib/complete/spec/SPEC.md — audit_events ledger AFTER the
+ * §10 of lib/jobs/spec/SPEC.md — audit_events ledger AFTER the
  * 1:1 collapse (task 42).
  *
  *   - job.claimed → job.started (worker beginning work; no claim race).

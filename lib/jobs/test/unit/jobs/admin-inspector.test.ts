@@ -6,7 +6,7 @@ import type { JobRow } from "../../../src/jobs.js";
 import { CapturingPool } from "./_pool.js";
 
 /**
- * §5.11.1 of lib/complete/spec/SPEC.md — GET /v1/admin/jobs operator
+ * §5.11.1 of lib/jobs/spec/SPEC.md — GET /v1/admin/jobs operator
  * job inspector. Master-key-only; broader than the caller-visible §5.8
  * status read because it includes request_json and result_json.
  *

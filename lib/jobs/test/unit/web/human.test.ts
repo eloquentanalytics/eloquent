@@ -1,7 +1,7 @@
 /**
  * Task 45 — unit tests for the human operator dashboard at GET /app/.
  *
- * Spec: lib/complete/spec/web-human.md.
+ * Spec: lib/jobs/spec/web-human.md.
  *
  * These tests are written against the same `mountWeb(app, opts)` helper
  * as `agent.test.ts` (src/web/mount.ts). They fail against current main

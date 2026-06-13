@@ -3,7 +3,7 @@ import { hashRequest } from "../../../src/jobs.js";
 import type { ChatCompletionRequest } from "../../../src/types.js";
 
 /**
- * §5.10 of lib/complete/spec/SPEC.md — `request_hash` is a sha256 over
+ * §5.10 of lib/jobs/spec/SPEC.md — `request_hash` is a sha256 over
  * the canonically-ordered request JSON. "Canonically ordered" means
  * key order does not affect the hash AT ANY NESTING DEPTH. The old
  * implementation passed `Object.keys(request).sort()` as the

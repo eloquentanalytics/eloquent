@@ -4,7 +4,7 @@ import { registerAdminRoutes } from "../../../src/observability/routes.js";
 import { TraceBuffer } from "../../../src/observability/buffer.js";
 
 /**
- * §11.2 of lib/complete/spec/SPEC.md — `/v1/admin/traces` and
+ * §11.2 of lib/jobs/spec/SPEC.md — `/v1/admin/traces` and
  * `/v1/admin/traces/{correlationId}` are master-key gated. Any non-master
  * issued key, and any unauthenticated request, must be rejected with the
  * complete OpenAI error envelope (§4.5 errorBody shape):

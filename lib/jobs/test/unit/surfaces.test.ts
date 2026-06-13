@@ -1,7 +1,7 @@
 /**
  * Task 46 — unit tests for the surfaces mount.
  *
- * Spec: lib/complete/spec/SPEC.md §9.
+ * Spec: lib/jobs/spec/SPEC.md §9.
  *
  * These tests build a Hono app via the same `createApp(...)` factory the
  * production entrypoint uses, then mount the surfaces library through the
