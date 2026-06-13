@@ -31,7 +31,7 @@ together form its **policy**:
    disqualification criteria.
 
 Every operation on the list — finding candidates, judging them, deciding
-they are duplicates, dropping stale members — is a call to `complete` or
+they are duplicates, dropping stale members — is a call to `jobs` or
 `polls` driven by one of these four prompts. The user iterates on the list
 by accepting or rejecting candidates; the accept/reject history is fed back
 into the prompts as paired positive/negative few-shot examples on the next
@@ -63,7 +63,7 @@ meaning; list owns the maintenance.
 
 ### 1.2 What it does NOT own
 
-- **Inference dispatch.** It calls `complete` for single-model work and
+- **Inference dispatch.** It calls `jobs` for single-model work and
   `polls` for multi-model votes. It never talks to a provider directly.
 - **Agent orchestration framework.** The discovery → dedup → judge loop
   is plain orchestration code inside this service. It does not depend on
@@ -78,7 +78,7 @@ meaning; list owns the maintenance.
 
 ### 1.3 The LLM cost principle
 
-Every refresh costs tokens — typically dozens to hundreds of `complete`
+Every refresh costs tokens — typically dozens to hundreds of `jobs`
 calls (discovery, dedup pairs) plus a `polls` fan-out per surviving
 candidate. The service tracks cumulative cost per list and per refresh
 run. A caller can also add or remove members directly at zero LLM cost
@@ -578,7 +578,7 @@ Indexes:
 
 The runtime loop. A refresh run is the composition of four phases:
 discover → dedup → judge → record. Each phase is plain orchestration
-code calling `complete` or `polls`.
+code calling `jobs` or `polls`.
 
 ### 4.1 Discovery
 
@@ -587,7 +587,7 @@ example block (§5.1):
 
 1. Compose the discovery prompt:
    `<discovery_prompt>\n\nThings already on the list (do not propose these):\n<top 20 confirmed labels>\n\nThings the user has rejected (do not propose these):\n<top 10 rejected labels with reasons>\n\nReturn up to <max_candidates> candidates as JSON: [{label, body, source_url}].`
-2. Call `complete` with `LIST_DISCOVERY_MODEL` (default
+2. Call `jobs` with `LIST_DISCOVERY_MODEL` (default
    `claude-sonnet-4`). Single inference; not a `polls` call. Discovery
    is generative and benefits from one strong model rather than a
    voting panel.
@@ -627,7 +627,7 @@ Concretely, per candidate:
    share a substring of length ≥ 6.
 2. If zero matches, set `dedup_decision='unique'` and move on.
 3. If one or more matches, send each (candidate, match) pair to
-   `complete` with `LIST_DEDUP_MODEL` (default `claude-sonnet-4`) and
+   `jobs` with `LIST_DEDUP_MODEL` (default `claude-sonnet-4`) and
    the list's active dedup prompt:
    `<dedup_prompt>\n\nA: <candidate>\nB: <existing item>\n\nAre A and B the same thing? Answer JSON: {same: boolean, confidence: number, reasoning: string}.`
 4. If any pair returns `same=true` with `confidence >=
@@ -639,7 +639,7 @@ Concretely, per candidate:
    threshold, set `dedup_decision='ambiguous'` and let the candidate
    proceed to judging but flag it for the review queue.
 
-The dedup call is a single-model `complete` call, not a `polls` fan-out.
+The dedup call is a single-model `jobs` call, not a `polls` fan-out.
 The dedup prompt is precise by construction (the user wrote it for this
 specific list) and the question is closed-form — a panel adds cost
 without changing outcomes in the common case.
@@ -815,8 +815,8 @@ A background loop (controlled by `LIST_SCHEDULER_ENABLED`) runs every
 ### 6.3 Cost ceiling
 
 Each run is capped at `LIST_MAX_RUN_COST_USD` (default `5.00`). The
-discovery step is allowed up to one `complete` call; the dedup step
-is capped at `LIST_DEDUP_MAX_PAIRS` (default `20`) `complete` calls;
+discovery step is allowed up to one `jobs` call; the dedup step
+is capped at `LIST_DEDUP_MAX_PAIRS` (default `20`) `jobs` calls;
 the judge step is capped at `LIST_JUDGE_MAX_CANDIDATES` (default `20`)
 `polls` runs. If the running cost crosses the ceiling mid-run, the
 remaining work is enqueued for the next run with the cost remainder
@@ -835,8 +835,9 @@ only when the user signals they want fresh discovery.
 | Variable | Required | Default | Purpose |
 |----------|----------|---------|---------|
 | `DATABASE_URL` | yes | — | Postgres connection (`list` role). |
-| `COMPLETE_BASE_URL` | yes | — | Origin of complete for single-model calls. |
-| `COMPLETE_API_KEY` | yes | — | Bearer token for complete. |
+| `JOBS_BASE_URL` | yes | — | Origin of the jobs service for single-model calls. (`COMPLETE_BASE_URL` accepted with a deprecation log during the compat window.) |
+| `JOBS_API_KEY` | yes | — | Bearer token for the jobs service. (`COMPLETE_API_KEY` accepted with a deprecation log during the compat window.) |
+| `JOBS_SPECIALIST_ID` | yes | — | Specialist UUID for jobs service-to-service calls. (`COMPLETE_SPECIALIST_ID` accepted with a deprecation log during the compat window.) |
 | `POLLS_BASE_URL` | yes | — | Origin of polls for multi-model fan-out. |
 | `POLLS_API_KEY` | yes | — | Bearer token for polls. |
 | `ELOQUENT_API_KEY` | yes | — | Master key for admin routes. |
@@ -845,8 +846,8 @@ only when the user signals they want fresh discovery.
 | `ACCOUNT_INTERNAL_SECRET` | no | — | HMAC secret for AccountClient gated endpoints (auth.md §6.1). Not required for `touchLastUsed`. Compose follow-up. |
 | `APP_BASE_URL` | no | `http://localhost:3000` | Public origin. |
 | `PORT` | no | `3000` | HTTP listen port. |
-| `LIST_DISCOVERY_MODEL` | no | `claude-sonnet-4` | Model for the discovery `complete` call. |
-| `LIST_DEDUP_MODEL` | no | `claude-sonnet-4` | Model for the dedup pairwise `complete` calls. |
+| `LIST_DISCOVERY_MODEL` | no | `claude-sonnet-4` | Model for the discovery `jobs` call. |
+| `LIST_DEDUP_MODEL` | no | `claude-sonnet-4` | Model for the dedup pairwise `jobs` calls. |
 | `LIST_DEDUP_CONFIDENCE_THRESHOLD` | no | `0.7` | Confidence floor for treating a candidate as a duplicate. |
 | `LIST_JUDGE_PANEL_SIZE` | no | `3` | Number of judges in the polls panel. |
 | `LIST_JUDGE_ACCEPT_THRESHOLD` | no | `0.7` | Avg confidence floor for an `accept` decision. |
@@ -989,7 +990,7 @@ const listServiceProfile: ServiceProfile = {
     "You need a CRM or a contact database.",
     "You need vector similarity search.",
     "You need to store operational data with a single authoritative value.",
-    "You need to run inference directly (use complete or polls).",
+    "You need to run inference directly (use jobs or polls).",
     "You need a general agent runtime (use lib/agents).",
   ],
   inputs: [
@@ -1044,15 +1045,15 @@ something either service automates.
 implement multi-model fan-out itself; it submits a single request per
 candidate and trusts polls to dispatch the panel and tally responses.
 
-**complete.** Discovery and dedup use single-inference `complete`
+**jobs.** Discovery and dedup use single-inference `jobs`
 calls — discovery is generative and benefits from one strong model;
 dedup is a closed question with a precise user-written prompt. Both
-go through `complete` rather than `polls`.
+go through `jobs` rather than `polls`.
 
 **agents.** List does not use `lib/agents`. The discovery → dedup →
 judge pipeline is plain orchestration code inside this service. The
 "agent workflow" is implemented as straight-line calls to the
-complete and polls primitives.
+jobs and polls primitives.
 
 ---
 
@@ -1162,7 +1163,7 @@ any list where the user reports stale members surviving past their
 ## 15. References
 
 - `lib/lookup/spec/SPEC.md` — sibling spec; same append-only history pattern.
-- `lib/complete/spec/SPEC.md` — single-inference API (used for discovery and dedup).
+- `lib/jobs/spec/SPEC.md` — single-inference API (used for discovery and dedup).
 - `lib/polls/spec/SPEC.md` — multi-model fan-out (used for judging and removal).
 - `lib/models/spec/SPEC.md` — ServiceModule pattern, auth pattern.
 - `dev/SERVICE_ACTIVATION.md` — ServiceModule contract.
