@@ -7,7 +7,7 @@
  * is explicitly injected.
  */
 
-import { MAX_CONSOLE_LOG_ENTRIES } from "../config.js";
+import { MAX_CONSOLE_LOG_ENTRIES, WASM_MEMORY_LIMIT } from "../config.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -85,6 +85,7 @@ export function createSandboxExecutor(): SandboxExecutor {
           },
           {
             executionTimeout: params.timeoutMs,
+            memoryLimit: WASM_MEMORY_LIMIT,
             env: params.env as Record<string, unknown>,
             allowFetch: true,
             fetchAdapter: (url: string | URL | Request, init?: RequestInit) =>
