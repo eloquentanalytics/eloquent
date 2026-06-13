@@ -1,4 +1,4 @@
-import type { CompleteClient } from "./complete-client.js";
+import type { JobsClient } from "./jobs-client.js";
 
 /**
  * Multi-model consensus ("polls") client.
@@ -14,7 +14,7 @@ import type { CompleteClient } from "./complete-client.js";
  * redeploys every time polls renames a field.
  *
  * Instead, v1 satisfies the *pattern* — multi-model fan-out plus tally — by
- * issuing N parallel `CompleteClient.chat()` calls against a configurable
+ * issuing N parallel `JobsClient.chat()` calls against a configurable
  * model list and parsing a small JSON envelope out of each response. This is
  * functionally equivalent to what `lib/polls` does internally, just inlined
  * into the caller.
@@ -50,7 +50,7 @@ export interface PollsClient {
 }
 
 export interface PollsClientOptions {
-  complete: CompleteClient;
+  complete: JobsClient;
   models: string[];
   /** Optional logger seam; defaults to console.warn for dropped votes. */
   logger?: { warn(message: string, meta?: unknown): void };
@@ -100,7 +100,7 @@ function parseEnvelope(raw: string): JudgeEnvelope {
 /**
  * Create a polls client.
  *
- * `fanOut` issues one CompleteClient.chat() per configured model in parallel
+ * `fanOut` issues one JobsClient.chat() per configured model in parallel
  * (Promise.all over the model list) using the same system + user prompt.
  *
  * Error policy: a single model failure — HTTP error, empty content, JSON parse

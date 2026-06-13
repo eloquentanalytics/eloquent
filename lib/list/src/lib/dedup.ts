@@ -25,7 +25,7 @@
 // outcomes so the caller's run loop can continue with the next
 // candidate.
 
-import type { CompleteClient } from "./complete-client.js";
+import type { JobsClient } from "./jobs-client.js";
 import { normalize, sharesSubstring } from "./normalize.js";
 import type { DedupPrefilterRow, ListStore } from "./store.js";
 
@@ -59,7 +59,7 @@ export interface DedupLogger {
 
 export interface DedupDeps {
   store: ListStore;
-  complete: CompleteClient;
+  complete: JobsClient;
   /** SPEC default `claude-sonnet-4` (LIST_DEDUP_MODEL). */
   model: string;
   /** SPEC default 0.7 (LIST_DEDUP_CONFIDENCE_THRESHOLD). */

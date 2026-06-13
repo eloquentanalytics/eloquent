@@ -18,7 +18,7 @@
 // `DiscoverOutcome.error` field with `ok: false`. The caller (the run
 // orchestrator) records the failure on the `runs` row and moves on.
 
-import type { CompleteClient } from "./complete-client.js";
+import type { JobsClient } from "./jobs-client.js";
 import { assembleExampleBlocks, type ExampleEntry } from "./example-block.js";
 import { normalize } from "./normalize.js";
 import type { ListStore } from "./store.js";
@@ -32,7 +32,7 @@ export interface DiscoverInput {
 
 export interface DiscoverDeps {
   store: ListStore;
-  complete: CompleteClient;
+  complete: JobsClient;
   /** LIST_DISCOVERY_MODEL — default `claude-sonnet-4` per SPEC §7. */
   model: string;
   /** LIST_PROMPT_POSITIVE_K — default `8` per SPEC §5.2. */
