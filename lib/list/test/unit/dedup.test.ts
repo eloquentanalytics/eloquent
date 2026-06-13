@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createDeduper } from "../../src/lib/dedup.js";
 import { createMemoryStore } from "../_memory-store.js";
-import { createFakeComplete } from "../_fake-complete.js";
+import { createFakeJobs } from "../_fake-jobs.js";
 
 const SLUG = "widgets";
 
@@ -14,7 +14,7 @@ async function setup(opts: {
   candidateLabel: string;
   candidateBody?: string | null;
   poolLabels?: string[];
-  fakeComplete: ReturnType<typeof createFakeComplete>;
+  fakeJobs: ReturnType<typeof createFakeJobs>;
   confidenceThreshold?: number;
 }) {
   const store = createMemoryStore();
@@ -54,7 +54,7 @@ async function setup(opts: {
 
   const deduper = createDeduper({
     store,
-    complete: opts.fakeComplete,
+    complete: opts.fakeJobs,
     model: "claude-sonnet-4",
     confidenceThreshold: opts.confidenceThreshold ?? 0.7,
     maxPairsPerCandidate: 5,
@@ -66,11 +66,11 @@ async function setup(opts: {
 describe("deduper.dedupe", () => {
   it("returns 'unique' when the prefilter finds no candidates", async () => {
     // No pool → prefilter yields zero survivors → no LLM call.
-    const fake = createFakeComplete({ responses: [] });
+    const fake = createFakeJobs({ responses: [] });
     const { deduper, store, candidate } = await setup({
       candidateLabel: "totally-novel-widget",
       poolLabels: [],
-      fakeComplete: fake,
+      fakeJobs: fake,
     });
 
     const outcome = await deduper.dedupe({
@@ -90,7 +90,7 @@ describe("deduper.dedupe", () => {
   });
 
   it("returns 'duplicate' when the LLM returns same=true with confidence ≥ threshold", async () => {
-    const fake = createFakeComplete({
+    const fake = createFakeJobs({
       responses: [
         JSON.stringify({ same: true, confidence: 0.92, reasoning: "clear match" }),
       ],
@@ -98,7 +98,7 @@ describe("deduper.dedupe", () => {
     const { deduper, store, candidate } = await setup({
       candidateLabel: "acme-widget-prime",
       poolLabels: ["acme-widget-prime-v2"],
-      fakeComplete: fake,
+      fakeJobs: fake,
       confidenceThreshold: 0.7,
     });
 
@@ -119,7 +119,7 @@ describe("deduper.dedupe", () => {
   });
 
   it("returns 'ambiguous' when the LLM returns same=true with confidence < threshold", async () => {
-    const fake = createFakeComplete({
+    const fake = createFakeJobs({
       responses: [
         JSON.stringify({ same: true, confidence: 0.4, reasoning: "maybe" }),
       ],
@@ -127,7 +127,7 @@ describe("deduper.dedupe", () => {
     const { deduper, store, candidate } = await setup({
       candidateLabel: "acme-widget-prime",
       poolLabels: ["acme-widget-prime-v2"],
-      fakeComplete: fake,
+      fakeJobs: fake,
       confidenceThreshold: 0.7,
     });
 
@@ -147,7 +147,7 @@ describe("deduper.dedupe", () => {
   });
 
   it("returns 'unique' when no pair returns same=true", async () => {
-    const fake = createFakeComplete({
+    const fake = createFakeJobs({
       responses: [
         JSON.stringify({ same: false, confidence: 0.9, reasoning: "different" }),
         JSON.stringify({ same: false, confidence: 0.95, reasoning: "different" }),
@@ -156,7 +156,7 @@ describe("deduper.dedupe", () => {
     const { deduper, store, candidate } = await setup({
       candidateLabel: "acme-widget-prime",
       poolLabels: ["acme-widget-prime-v2", "acme-widget-prime-v3"],
-      fakeComplete: fake,
+      fakeJobs: fake,
       confidenceThreshold: 0.7,
     });
 
@@ -176,7 +176,7 @@ describe("deduper.dedupe", () => {
   });
 
   it("persists the decision via updateCandidateDedup", async () => {
-    const fake = createFakeComplete({
+    const fake = createFakeJobs({
       responses: [
         JSON.stringify({ same: true, confidence: 0.99, reasoning: "exact" }),
       ],
@@ -184,7 +184,7 @@ describe("deduper.dedupe", () => {
     const { deduper, store, candidate } = await setup({
       candidateLabel: "acme-widget-prime",
       poolLabels: ["acme-widget-prime-v2"],
-      fakeComplete: fake,
+      fakeJobs: fake,
     });
 
     const before = await store.getCandidate(candidate.id);
@@ -203,11 +203,11 @@ describe("deduper.dedupe", () => {
     // failed pair; with no successful pair, the run finishes as a
     // unique-with-no-real-comparison case. Critically, it must not
     // throw — the run loop has to be able to continue.
-    const fake = createFakeComplete({ throwOnEveryCall: true });
+    const fake = createFakeJobs({ throwOnEveryCall: true });
     const { deduper, candidate } = await setup({
       candidateLabel: "acme-widget-prime",
       poolLabels: ["acme-widget-prime-v2"],
-      fakeComplete: fake,
+      fakeJobs: fake,
     });
 
     let threw = false;

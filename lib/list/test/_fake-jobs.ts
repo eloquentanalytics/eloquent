@@ -1,20 +1,20 @@
-import type { CompleteCallInput, CompleteCallOutput, CompleteClient } from "../src/lib/complete-client.js";
+import type { JobsCallInput, JobsCallOutput, JobsClient } from "../src/lib/jobs-client.js";
 
-export interface FakeCompleteClient extends CompleteClient {
-  calls: CompleteCallInput[];
+export interface FakeJobsClient extends JobsClient {
+  calls: JobsCallInput[];
   /** Replace the next response in the queue. */
-  enqueue(response: Partial<CompleteCallOutput> & { content: string }): void;
+  enqueue(response: Partial<JobsCallOutput> & { content: string }): void;
   /** Replace the next response with a throw. */
   enqueueError(message: string): void;
 }
 
-export function createFakeCompleteClient(
+export function createFakeJobsClient(
   defaultContent = '{"value":"42","confidence":0.8,"reasoning":"because"}',
-): FakeCompleteClient {
-  const calls: CompleteCallInput[] = [];
-  const queue: Array<{ ok: true; response: CompleteCallOutput } | { ok: false; error: string }> = [];
+): FakeJobsClient {
+  const calls: JobsCallInput[] = [];
+  const queue: Array<{ ok: true; response: JobsCallOutput } | { ok: false; error: string }> = [];
 
-  const client: FakeCompleteClient = {
+  const client: FakeJobsClient = {
     calls,
     enqueue(response) {
       queue.push({
@@ -50,15 +50,15 @@ export function createFakeCompleteClient(
   return client;
 }
 
-export interface FakeCompleteOptions {
+export interface FakeJobsOptions {
   /** Sequence of response contents (one per chat() call). Extra calls reuse the last response. */
   responses?: string[];
   /** When true, every chat() call rejects with an Error. */
   throwOnEveryCall?: boolean;
 }
 
-export interface FakeComplete extends CompleteClient {
-  calls: CompleteCallInput[];
+export interface FakeJobs extends JobsClient {
+  calls: JobsCallInput[];
   callCount(): number;
 }
 
@@ -66,10 +66,10 @@ export interface FakeComplete extends CompleteClient {
  * Declarative variant of the fake: pre-stage a sequence of responses or
  * force every call to throw. Useful for tests where each call's response
  * is known up-front (e.g. dedup's pairwise compares). Complements
- * `createFakeCompleteClient` (queue-based, push-style).
+ * `createFakeJobsClient` (queue-based, push-style).
  */
-export function createFakeComplete(opts: FakeCompleteOptions = {}): FakeComplete {
-  const calls: CompleteCallInput[] = [];
+export function createFakeJobs(opts: FakeJobsOptions = {}): FakeJobs {
+  const calls: JobsCallInput[] = [];
   const responses = opts.responses ?? [];
   let index = 0;
 
@@ -81,7 +81,7 @@ export function createFakeComplete(opts: FakeCompleteOptions = {}): FakeComplete
     async chat(input) {
       calls.push(input);
       if (opts.throwOnEveryCall) {
-        throw new Error("fake-complete: throwOnEveryCall");
+        throw new Error("fake-jobs: throwOnEveryCall");
       }
       const content =
         index < responses.length

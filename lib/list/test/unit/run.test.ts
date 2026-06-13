@@ -7,7 +7,7 @@ import { createRunner } from "../../src/lib/run.js";
 import type { VoteOutcome } from "../../src/lib/polls-client.js";
 import type { ListStore } from "../../src/lib/store.js";
 import { createMemoryListStore } from "../_memory-store.js";
-import { createFakeCompleteClient } from "../_fake-complete.js";
+import { createFakeJobsClient } from "../_fake-jobs.js";
 import { createFakePollsClient } from "../_fake-polls.js";
 
 const SLUG = "topics";
@@ -58,7 +58,7 @@ interface BuildOpts {
 }
 
 function buildRunner(store: ListStore, opts: BuildOpts) {
-  const complete = createFakeCompleteClient();
+  const complete = createFakeJobsClient();
   // Discovery uses the queued content for its single call. If the test
   // didn't queue one, fall back to a default empty array so the test
   // stays deterministic.
