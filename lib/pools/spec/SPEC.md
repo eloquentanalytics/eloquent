@@ -9,7 +9,7 @@ that satisfies this spec is conformant.
 
 ## 1. Purpose
 
-The `pools` service is the supply-side marketplace for `lib/complete`.
+The `pools` service is the supply-side marketplace for `lib/jobs`.
 It owns the registration, contracting, mode declaration, earnings
 ledger, cash-out flow, and quality scoring for every entity that
 fulfills inference work for the platform — whether the entity is a
@@ -62,7 +62,7 @@ not involved.
   §2.2). Pool enrollment links to an `account.specialists(id)` whose
   `kind='worker'`.
 - Job dispatch, the queue, or the work-fulfillment transport. That is
-  `lib/complete` (`lib/complete/spec/SPEC.md` §5).
+  `lib/jobs` (`lib/jobs/spec/SPEC.md` §5).
 - Consumer credit balances or daily spend caps. Those are
   `account.credit_grants` and the §7.3 caps in `lib/account/spec/SPEC.md`.
 - The participant's own inference infrastructure (third-party vendor
@@ -84,7 +84,7 @@ not involved.
 It is also granted SELECT on `complete.jobs` to verify that earnings
 posted by the complete-side handler reference real, terminal-status
 jobs. This is the second documented cross-schema read exception (the
-first is complete reading account, `lib/complete/spec/SPEC.md` §1.2).
+first is complete reading account, `lib/jobs/spec/SPEC.md` §1.2).
 
 No other schema is read; no writes into other schemas are ever
 attempted. All `account` writes the pool needs (issuing a participant's
@@ -111,7 +111,7 @@ the account service over HTTP.
 ### 1.4 Non-goals
 
 - **Not a job board.** `pools` does not queue work. Participants poll
-  `lib/complete` for jobs and post results there. The pool service is
+  `lib/jobs` for jobs and post results there. The pool service is
   invoked by `complete` only on terminal `job.delivered` /
   `job.failed` events, to credit (or not credit) earnings.
 - **Not an inference router.** Lane-routing decisions (which lane a
@@ -432,7 +432,7 @@ Indexes:
 
 Audit writes happen in the **same transaction** as the state change
 they describe. This is the same invariant as
-`lib/complete/spec/SPEC.md` §10.2 and `lib/account/spec/SPEC.md` §11.2.
+`lib/jobs/spec/SPEC.md` §10.2 and `lib/account/spec/SPEC.md` §11.2.
 
 ### 2.3 Cross-schema reads (declared exceptions)
 
@@ -461,7 +461,7 @@ the service.
   SELECT is unavailable).
 - `ACCOUNT_API_KEY` — bearer token presented to account when
   delegating writes.
-- `COMPLETE_BASE_URL` — origin of the complete service. Pool uses
+- `JOBS_BASE_URL` — origin of the jobs service. Pool uses
   this to receive `job.delivered` webhooks and to push notifications
   back to in-progress queue eligibility changes.
 - `POOLS_INTERNAL_SECRET` — HMAC-SHA256 secret used to verify the
@@ -1206,7 +1206,7 @@ a matching tool is a spec bug.
 `pools` defers to `lib/surfaces` for discovery surfaces: `llms.txt`,
 `robots.txt`, A2A and MCP cards, OpenAPI catalog. The mount and
 configuration pattern mirrors `lib/account/spec/SPEC.md` §13 and
-`lib/complete/spec/SPEC.md` §9.
+`lib/jobs/spec/SPEC.md` §9.
 
 The service profile passed to the surfaces library:
 
@@ -1258,7 +1258,7 @@ single-bucket-per-commit discipline.
   service is the supply side of.
 - `lib/account/spec/SPEC.md` — identity, API keys, kill switch.
   Pool enrollments link to account specialists with `kind='worker'`.
-- `lib/complete/spec/SPEC.md` — the job board that pool participants
+- `lib/jobs/spec/SPEC.md` — the job board that pool participants
   fulfill against. Earnings ingestion is driven by complete's
   `job.delivered` flow (§4.2 in complete).
 - `lib/surfaces/spec/SPEC.md` — the surface registration contract

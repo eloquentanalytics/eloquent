@@ -5,7 +5,7 @@ personal Mac (and, later, Windows / Linux) into a pool participant
 with one click. The app is the convenience wrapper around the
 otherwise-fiddly steps of running local inference, configuring
 hosted-relay credentials, registering an enrollment with the pool,
-and running the polling loop against `lib/complete`.
+and running the polling loop against `lib/jobs`.
 
 The app is also the **trust anchor** for the pool's truthfulness-
 verification stack. Because we control the installer, the inference
@@ -447,7 +447,7 @@ or a Google API key are blocked with an in-line warning pointing to
 `LEGAL_MODEL.md` Lane policy.
 
 Credentials are never sent to `pools.eloquentanalytics.com` or
-`complete.eloquentanalytics.com` — they only flow to the upstream
+`jobs.eloquentanalytics.com` — they only flow to the upstream
 provider directly, and only when the daemon (§9) executes a
 hosted-relay fulfillment.
 
@@ -776,7 +776,7 @@ Outbound TLS, pinned hosts:
 
 - `pools.eloquentanalytics.com` (pool API, OAuth, telemetry,
   appcast, catalog).
-- `complete.eloquentanalytics.com` (job board polling).
+- `jobs.eloquentanalytics.com` (job board polling).
 - One of the supported hosted-relay providers (when an enrollment
   uses that mode).
 - The catalog's published `weightsURL` (CDN-served, when downloading
@@ -1275,7 +1275,7 @@ required).
 - `./SPEC.md` — pool service spec.
 - `./web-human.md` — the human dashboard the app mirrors and links
   to.
-- `lib/complete/spec/SPEC.md` — the job board the polling daemon
+- `lib/jobs/spec/SPEC.md` — the job board the polling daemon
   pulls from.
 - `LEGAL_MODEL.md` (repo root) — the lane policy that drives the
   closed-frontier rejection in §8.
