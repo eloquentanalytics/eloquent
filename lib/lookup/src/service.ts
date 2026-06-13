@@ -7,12 +7,48 @@ import { ensureSchema } from "./schema.js";
 import { log } from "./lib/logger.js";
 import { createPostgresKeyStore } from "./lib/store-postgres.js";
 import { createAssessor } from "./lib/assess.js";
-import { createCompleteClient } from "./lib/complete-client.js";
+import { createJobsClient } from "./lib/jobs-client.js";
 import { startScheduler } from "./lib/scheduler.js";
 
 export interface ServiceModule {
   name: "lookup";
   createApp(env: NodeJS.ProcessEnv): Promise<Hono>;
+}
+
+/**
+ * Resolve the jobs-service connection triple from env, accepting
+ * JOBS_* (primary) or COMPLETE_* (deprecated fallback, SPEC §6).
+ *
+ * Returns null when neither complete triple is present — assessment
+ * pipeline is disabled.
+ *
+ * Exported for unit testing.
+ */
+export function resolveJobsEnv(env: Record<string, string | undefined>): {
+  baseUrl: string;
+  apiKey: string;
+  specialistId: string;
+  /** true when the deprecated COMPLETE_* names were used */
+  deprecated: boolean;
+} | null {
+  const jobsBaseUrl = env.JOBS_BASE_URL;
+  const jobsApiKey = env.JOBS_API_KEY;
+  const jobsSpecialistId = env.JOBS_SPECIALIST_ID;
+
+  if (jobsBaseUrl && jobsApiKey && jobsSpecialistId) {
+    return { baseUrl: jobsBaseUrl, apiKey: jobsApiKey, specialistId: jobsSpecialistId, deprecated: false };
+  }
+
+  // Deprecated fallback: accept COMPLETE_* during the compat window.
+  const completeBaseUrl = env.COMPLETE_BASE_URL;
+  const completeApiKey = env.COMPLETE_API_KEY;
+  const completeSpecialistId = env.COMPLETE_SPECIALIST_ID;
+
+  if (completeBaseUrl && completeApiKey && completeSpecialistId) {
+    return { baseUrl: completeBaseUrl, apiKey: completeApiKey, specialistId: completeSpecialistId, deprecated: true };
+  }
+
+  return null;
 }
 
 const service: ServiceModule = {
@@ -33,18 +69,25 @@ const service: ServiceModule = {
     const store = createPostgresKeyStore(sql);
     const defaultModel = env.LOOKUP_DEFAULT_MODEL || "claude-sonnet-4";
 
-    const assessor =
-      env.COMPLETE_BASE_URL && env.COMPLETE_API_KEY && env.COMPLETE_SPECIALIST_ID
-        ? createAssessor({
-            store,
-            complete: createCompleteClient({
-              baseUrl: env.COMPLETE_BASE_URL,
-              apiKey: env.COMPLETE_API_KEY,
-              specialistId: env.COMPLETE_SPECIALIST_ID,
-            }),
-            log,
-          })
-        : undefined;
+    const jobsConn = resolveJobsEnv(env);
+    if (jobsConn?.deprecated) {
+      log.warn(
+        { COMPLETE_BASE_URL: env.COMPLETE_BASE_URL },
+        "lookup_jobs_env_deprecated: COMPLETE_BASE_URL/COMPLETE_API_KEY/COMPLETE_SPECIALIST_ID are deprecated — switch to JOBS_BASE_URL/JOBS_API_KEY/JOBS_SPECIALIST_ID",
+      );
+    }
+
+    const assessor = jobsConn
+      ? createAssessor({
+          store,
+          complete: createJobsClient({
+            baseUrl: jobsConn.baseUrl,
+            apiKey: jobsConn.apiKey,
+            specialistId: jobsConn.specialistId,
+          }),
+          log,
+        })
+      : undefined;
 
     const app = createLookupApp({
       db: sql,
@@ -78,7 +121,7 @@ const service: ServiceModule = {
     }
 
     // Background refresh scheduler. Disabled when no assessor is
-    // configured (without complete it has nothing to do anyway).
+    // configured (without jobs it has nothing to do anyway).
     const schedulerEnabled = (env.LOOKUP_SCHEDULER_ENABLED ?? "true") !== "false";
     const intervalMs = Number.parseInt(env.LOOKUP_SCHEDULER_INTERVAL_MS ?? "60000", 10);
     const batchSize = Number.parseInt(env.LOOKUP_SCHEDULER_BATCH_SIZE ?? "10", 10);

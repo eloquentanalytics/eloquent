@@ -13,7 +13,7 @@ import { createLookupRoutes } from "./routes/lookup.js";
 import { createAdminRoutes } from "./routes/admin.js";
 import { createPostgresKeyStore } from "./lib/store-postgres.js";
 import { createAssessor } from "./lib/assess.js";
-import { createCompleteClient } from "./lib/complete-client.js";
+import { createJobsClient } from "./lib/jobs-client.js";
 import { log } from "./lib/logger.js";
 import type { Assessor } from "./lib/assess.js";
 import type { KeyStore } from "./lib/store.js";
@@ -38,16 +38,16 @@ export interface AppDeps {
    */
   store?: KeyStore;
   /**
-   * Optional assessor that drives the prompt → complete → parse → record
+   * Optional assessor that drives the prompt → jobs → parse → record
    * pipeline. Tests pass a fake directly. In production, the assessor
-   * is constructed from `completeBaseUrl` + `completeApiKey` (omit both
+   * is constructed from `jobsBaseUrl` + `jobsApiKey` (omit both
    * to disable the LLM assessment path entirely; `/assess` and the
    * on-read trigger return 503/no-op).
    */
   assessor?: Assessor;
-  completeBaseUrl?: string;
-  completeApiKey?: string;
-  completeSpecialistId?: string;
+  jobsBaseUrl?: string;
+  jobsApiKey?: string;
+  jobsSpecialistId?: string;
   defaultModel?: string;
 }
 
@@ -56,13 +56,13 @@ export function createLookupApp(deps: AppDeps): Hono {
   const store = deps.store ?? createPostgresKeyStore(db);
   const assessor =
     deps.assessor ??
-    (deps.completeBaseUrl && deps.completeApiKey && deps.completeSpecialistId
+    (deps.jobsBaseUrl && deps.jobsApiKey && deps.jobsSpecialistId
       ? createAssessor({
           store,
-          complete: createCompleteClient({
-            baseUrl: deps.completeBaseUrl,
-            apiKey: deps.completeApiKey,
-            specialistId: deps.completeSpecialistId,
+          complete: createJobsClient({
+            baseUrl: deps.jobsBaseUrl,
+            apiKey: deps.jobsApiKey,
+            specialistId: deps.jobsSpecialistId,
           }),
           log,
         })

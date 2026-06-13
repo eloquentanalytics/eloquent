@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Assessment } from "../types.js";
 import { detectNumericOutlier } from "../outliers.js";
-import type { CompleteClient } from "./complete-client.js";
+import type { JobsClient } from "./jobs-client.js";
 import type { KeyStore } from "./store.js";
 
 export interface AssessInput {
@@ -29,7 +29,7 @@ export interface Assessor {
 
 export interface AssessorDeps {
   store: KeyStore;
-  complete: CompleteClient;
+  complete: JobsClient;
   /**
    * Log channel (pino-shaped). Used to emit a structured outcome line
    * per assessment so the fire-and-forget async path is observable.
