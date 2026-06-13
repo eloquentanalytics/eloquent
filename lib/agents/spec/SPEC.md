@@ -49,8 +49,8 @@ The trinity contract governs how the agents service interacts with account:
 
 **In-process reads (SELECT on account tables):** Bearer-token resolution
 reads `account.api_keys` and `account.specialists` directly via the
-hot-path SELECT grant (same exception as `complete`,
-`lib/complete/spec/SPEC.md` §1.2). Ownership checks join through
+hot-path SELECT grant (same exception as `jobs`,
+`lib/jobs/spec/SPEC.md` §1.2). Ownership checks join through
 `account.specialists` to resolve `owner_id` for a given `specialist_id`.
 No account data is denormalized onto agents-owned tables.
 
@@ -968,7 +968,7 @@ Not yet implemented (deferred):
 
 - `lib/account/spec/SPEC.md` — identity, API keys, billing, holds,
   specialist hierarchy.
-- `lib/complete/spec/SPEC.md` — bearer-resolution pattern, three-face
+- `lib/jobs/spec/SPEC.md` — bearer-resolution pattern, three-face
   mount pattern.
 - `lib/surfaces/spec/SPEC.md` — surface registration, `ServiceProfile`,
   distribution mechanism.
