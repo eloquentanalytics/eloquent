@@ -51,7 +51,18 @@ export function createMemoryKeyStore(now: () => Date = () => new Date()): KeySto
       const k = keys.get(key);
       if (!k) return null;
       if ("halflifeHours" in input) k.halflifeHours = input.halflifeHours ?? null;
-      if ("refreshIntervalHours" in input) k.refreshIntervalHours = input.refreshIntervalHours ?? null;
+      if ("refreshIntervalHours" in input) {
+        const newInterval = input.refreshIntervalHours ?? null;
+        k.refreshIntervalHours = newInterval;
+        // Maintain next_refresh_at (option C / §3.1.1):
+        //   - interval cleared → null: clear next_refresh_at.
+        //   - interval set (null→N or N→M): set next_refresh_at = now()+N.
+        if (newInterval === null) {
+          k.nextRefreshAt = null;
+        } else {
+          k.nextRefreshAt = new Date(now().getTime() + newInterval * 3_600_000);
+        }
+      }
       k.updatedAt = now();
       return { ...k };
     },
@@ -144,7 +155,12 @@ export function createMemoryKeyStore(now: () => Date = () => new Date()): KeySto
     async findDueKeys(t: Date, limit: number) {
       const due: Array<{ key: string; nextAt: Date }> = [];
       for (const k of keys.values()) {
-        if (k.nextRefreshAt && k.nextRefreshAt.getTime() <= t.getTime()) {
+        // Guard: only keys with a non-null interval are ever due (§3.1.2).
+        if (
+          k.refreshIntervalHours !== null &&
+          k.nextRefreshAt &&
+          k.nextRefreshAt.getTime() <= t.getTime()
+        ) {
           due.push({ key: k.key, nextAt: k.nextRefreshAt });
         }
       }
