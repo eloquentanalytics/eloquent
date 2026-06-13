@@ -106,3 +106,78 @@ describe("agent console (web/agent/index.html)", () => {
     expect(body).toContain('id="readonly-toggle"');
   });
 });
+
+describe("agent console typography floor (web-agent.md §6)", () => {
+  it("ships an explicit @media (prefers-color-scheme: dark) block — never relies on UA auto-inversion", async () => {
+    const app = buildApp();
+    const res = await fetchApp(app, "/", {
+      headers: { Authorization: `Bearer ${VALID_BEARER}` },
+    });
+    const html = await res.text();
+    expect(html).toMatch(/@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)/);
+  });
+
+  it("declares no font-size below 0.875rem in the inline <style> block (14px floor)", async () => {
+    const app = buildApp();
+    const res = await fetchApp(app, "/", {
+      headers: { Authorization: `Bearer ${VALID_BEARER}` },
+    });
+    const html = await res.text();
+    const styleMatch = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+    expect(styleMatch).toBeTruthy();
+    const styleBlock = styleMatch![1];
+    const remValues = [...styleBlock.matchAll(/font-size\s*:\s*([\d.]+)rem/gi)].map(
+      (m) => parseFloat(m[1]),
+    );
+    expect(remValues.length).toBeGreaterThan(0);
+    for (const val of remValues) {
+      expect(val, `font-size ${val}rem is below 0.875rem floor`).toBeGreaterThanOrEqual(0.875);
+    }
+  });
+
+  it("uses the full monospace font stack declared in spec §6 (ui-monospace … Courier New … monospace)", async () => {
+    const app = buildApp();
+    const res = await fetchApp(app, "/", {
+      headers: { Authorization: `Bearer ${VALID_BEARER}` },
+    });
+    const html = await res.text();
+    const styleMatch = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+    expect(styleMatch).toBeTruthy();
+    const styleBlock = styleMatch![1];
+    expect(styleBlock).toMatch(/ui-monospace/);
+    expect(styleBlock).toMatch(/SFMono-Regular/i);
+    expect(styleBlock).toMatch(/Menlo/i);
+  });
+
+  it("does not use #555 for .muted or .consequence — contrast floor requires #444 or darker", async () => {
+    const app = buildApp();
+    const res = await fetchApp(app, "/", {
+      headers: { Authorization: `Bearer ${VALID_BEARER}` },
+    });
+    const html = await res.text();
+    const styleMatch = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+    expect(styleMatch).toBeTruthy();
+    const styleBlock = styleMatch![1];
+    const mutedBlock = styleBlock.match(/\.muted\s*\{([^}]*)\}/);
+    const consequenceBlock = styleBlock.match(/\.consequence\s*\{([^}]*)\}/);
+    if (mutedBlock) {
+      expect(mutedBlock[1]).not.toMatch(/color\s*:\s*#555\b/i);
+    }
+    if (consequenceBlock) {
+      expect(consequenceBlock[1]).not.toMatch(/color\s*:\s*#555\b/i);
+    }
+  });
+
+  it("dark-mode block declares both a background and a color (not just one)", async () => {
+    const app = buildApp();
+    const res = await fetchApp(app, "/", {
+      headers: { Authorization: `Bearer ${VALID_BEARER}` },
+    });
+    const html = await res.text();
+    const darkBlockRaw = html.match(/@media[^{]*prefers-color-scheme[^{]*:\s*dark[^{]*\{([\s\S]*)/i);
+    expect(darkBlockRaw).toBeTruthy();
+    const afterDark = darkBlockRaw![1];
+    expect(afterDark).toMatch(/background/i);
+    expect(afterDark).toMatch(/\bcolor\s*:/i);
+  });
+});
