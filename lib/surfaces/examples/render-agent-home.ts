@@ -7,8 +7,8 @@ resetSurfaces();
 for (const s of builtinSurfaces) registerSurface(s);
 
 const html = stockAgentHomepage({
-  serviceName: "Eloquent Complete",
-  baseUrl: "https://complete.eloquentanalytics.com",
+  serviceName: "Eloquent Jobs",
+  baseUrl: "https://jobs.eloquentanalytics.com",
   contact: "support@eloquentanalytics.com",
   serviceProfile: {
     coreClaim: "Ask many models. Measure the distribution. Return the consensus.",
@@ -51,7 +51,7 @@ const html = stockAgentHomepage({
     examples: [
       {
         title: "Consensus call",
-        request: `curl -s https://complete.eloquentanalytics.com/v1/chat/completions \\
+        request: `curl -s https://jobs.eloquentanalytics.com/v1/chat/completions \\
   -H 'authorization: Bearer eqk-...' \\
   -H 'content-type: application/json' \\
   -d '{

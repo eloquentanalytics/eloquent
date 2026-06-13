@@ -58,7 +58,7 @@ themselves.
 
 **In-process reads (SELECT on account tables):** Bearer-token resolution
 reads `account.api_keys` and `account.specialists` directly via the
-hot-path SELECT grant (same pattern as `complete`, `models`, and `agents`).
+hot-path SELECT grant (same pattern as `jobs`, `models`, and `agents`).
 
 **HTTP writes (delegated to ACCOUNT_BASE_URL):** None in v1. The ads
 service does not create specialists or modify account state. It reads
@@ -66,14 +66,14 @@ account data for auth only.
 
 ### 1.3 What this service does NOT own
 
-- **Product surfaces.** `surfaces`, `complete`, `models`, `polls`, and
+- **Product surfaces.** `surfaces`, `jobs`, `models`, `polls`, and
   `account` own their own web pages, APIs, and agent discovery endpoints.
   The ads service drives traffic *to* those surfaces; it does not modify
   them. (Exception: it may recommend structured data additions via the
   GEO pipeline, but the owning service applies them.)
 - **Identity, billing, keys.** Account, as always.
-- **Inference dispatch.** Complete. The ads service *uses* LLMs (via
-  complete) for creative generation and content optimization, but it does
+- **Inference dispatch.** Jobs. The ads service *uses* LLMs (via
+  jobs) for creative generation and content optimization, but it does
   not route inference for external callers.
 - **Analytics/telemetry collection.** Axiom and external analytics
   platforms collect raw events. The ads service reads aggregated attribution
@@ -96,15 +96,15 @@ that the spend ledger captures.
 
 ### 1.5 How sibling services interact
 
-- **complete**: The ads service calls `complete` to generate creatives
+- **jobs**: The ads service calls `jobs` to generate creatives
   (ad copy, listing descriptions, structured content). Token usage is
   tracked as generation cost.
 - **surfaces**: The ads service reads surface definitions from sibling
   services to understand what landing pages and agent endpoints exist.
   GEO recommendations may suggest structured data additions to those
   surfaces.
-- **models**: Not directly. The ads service uses `complete` for
-  generation; model selection is complete's concern.
+- **models**: Not directly. The ads service uses `jobs` for
+  generation; model selection is jobs's concern.
 - **account**: Auth reads only. The ads service uses the same bearer
   token resolution as other services.
 
@@ -553,7 +553,7 @@ Indexes:
 | Variable | Required | Default | Purpose |
 |----------|----------|---------|---------|
 | `DATABASE_URL` | yes | — | Postgres connection (`ads` role). |
-| `COMPLETE_BASE_URL` | no | `http://complete:3000` | Origin of the complete service for LLM generation. |
+| `JOBS_BASE_URL` | no | `http://jobs:3000` | Origin of the jobs service for LLM generation. |
 | `ELOQUENT_API_KEY` | yes | — | Master key for admin routes and service-to-service callers. |
 | `APP_BASE_URL` | no | `http://localhost:3000` | Public origin (used in surfaces config and CORS). |
 | `PORT` | no | `3000` | HTTP listen port. |
@@ -662,7 +662,7 @@ Eloquent's current stage (pre-revenue, developer-focused, agent-native):
 
 ### 7.1 Generation flow
 
-The creative pipeline uses `complete` for all LLM generation:
+The creative pipeline uses `jobs` for all LLM generation:
 
 1. **Brief assembly.** Collect inputs: channel requirements (character
    limits, format constraints, tone expectations), target service profile
@@ -671,7 +671,7 @@ The creative pipeline uses `complete` for all LLM generation:
 2. **Prompt construction.** Build a system prompt with channel-specific
    formatting rules and a user prompt with the brief. Prompts are
    versioned by hash and stored with the creative.
-3. **Generation.** Call `complete` with the assembled prompt. Track token
+3. **Generation.** Call `jobs` with the assembled prompt. Track token
    usage (input + output) and compute cost using the model's pricing
    from `models`.
 4. **Review.** Creative is created in `draft` status. Operator reviews
@@ -744,7 +744,7 @@ Every Eloquent service with a public origin gets audited:
 | Service | Origin | Priority |
 |---------|--------|----------|
 | `surfaces` | surfaces.eloquentanalytics.com | High — reference site, agent discovery hub |
-| `complete` | complete.eloquentanalytics.com | High — primary product API |
+| `jobs` | jobs.eloquentanalytics.com | High — primary product API |
 | `polls` | polls.eloquentanalytics.com, poll.eloquentanalytics.com | Medium |
 | `account` | account.eloquentanalytics.com | Medium — identity/billing |
 | `models` | models.eloquentanalytics.com | Medium — model catalog |
@@ -888,7 +888,7 @@ const adsServiceProfile: ServiceProfile = {
   doNotUseWhen: [
     "You need to modify the product itself (use the owning service).",
     "You need to manage API keys or billing (use account).",
-    "You need model metadata or inference routing (use models or complete).",
+    "You need model metadata or inference routing (use models or jobs).",
   ],
   inputs: [
     "Channel IDs, listing IDs, campaign IDs.",
@@ -953,7 +953,7 @@ This spec is the target. No implementation exists yet. Build sequence:
 3. ServiceModule (`lib/ads/src/service.ts`).
 4. Channel and listing CRUD routes.
 5. Campaign and creative CRUD routes.
-6. Creative generation pipeline (LLM integration via complete).
+6. Creative generation pipeline (LLM integration via jobs).
 7. Spend ledger and UTM management.
 8. GEO audit pipeline.
 9. Dashboard aggregate endpoints.
@@ -967,7 +967,7 @@ This spec is the target. No implementation exists yet. Build sequence:
 - `lib/models/spec/SPEC.md` — ServiceModule pattern, database ownership,
   auth pattern.
 - `lib/account/spec/SPEC.md` — identity, API keys, bearer resolution.
-- `lib/complete/spec/SPEC.md` — completion API (used for creative
+- `lib/jobs/spec/SPEC.md` — job board API (used for creative
   generation).
 - `lib/surfaces/src/index.ts` — surfaces library, ServiceProfile type.
 - `dev/SERVICE_ACTIVATION.md` — `ServiceModule` contract, three-face

@@ -738,7 +738,7 @@ tokens for AND logic, pipe-separated within a token for OR logic:
 ### 7.1 Purpose
 
 The models service stores the mapping from models to workers. Complete's
-job board (§5.4-§5.7 of `lib/complete/spec/SPEC.md`) provides the
+job board (§5.4-§5.7 of `lib/jobs/spec/SPEC.md`) provides the
 pull-based claim/heartbeat/deliver/release protocol. Models provides the
 directory: which worker specialist can serve which models.
 
@@ -1169,7 +1169,7 @@ remain deferred to v2 (§8). The original build sequence, for the record:
   (§4 here is configuration of it).
 - `lib/account/spec/SPEC.md` — identity, API keys, billing, specialist
   hierarchy.
-- `lib/complete/spec/SPEC.md` — worker pull protocol (§5.4-§5.7), bearer
+- `lib/jobs/spec/SPEC.md` — worker pull protocol (§5.4-§5.7), bearer
   resolution.
 - `lib/agents/spec/SPEC.md` — ServiceModule pattern, account integration
   boundary.
@@ -1177,7 +1177,7 @@ remain deferred to v2 (§8). The original build sequence, for the record:
   wire format).
 - `lib/polls/src/lib/dial/presets.ts` — `PresetCriteria`, preset groups
   (migration source).
-- `lib/complete/src/worker-sdk.ts` — worker SDK
+- `lib/jobs/src/worker-sdk.ts` — worker SDK
   (claim/heartbeat/deliver/release).
 - `dev/AGENT_ORCHESTRATION_IMPLEMENTATION_PLAN.md` — agents + workers
   roadmap.

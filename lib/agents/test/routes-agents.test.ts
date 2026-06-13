@@ -39,7 +39,7 @@ import {
 // ---------------------------------------------------------------------------
 // Fake auth middleware — resolves bearer tokens to specialist context.
 // In the real implementation this is the same bearer-resolution middleware
-// used by lib/account and lib/complete. Here we mock it so the tests
+// used by lib/account and lib/jobs. Here we mock it so the tests
 // exercise only agents-owned route logic.
 // ---------------------------------------------------------------------------
 

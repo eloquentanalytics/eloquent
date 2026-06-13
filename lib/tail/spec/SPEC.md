@@ -1028,7 +1028,7 @@ fields are dropped (iron TTL governs). Build sequence (historical):
   middleware. Defines the `http_request` log line schema.
 - `docker-compose.yml` — the `x-logging` anchor that configures the
   `journald` driver with `tag: "{{.Name}}"` for all containers.
-- `lib/complete/spec/SPEC.md` — sibling service spec.
+- `lib/jobs/spec/SPEC.md` — sibling service spec.
 - `lib/account/spec/SPEC.md` — identity, API keys, specialist
   hierarchy, cross-schema read grants.
 - `lib/surfaces/spec/auth.md` — the platform-auth module. §2 key
