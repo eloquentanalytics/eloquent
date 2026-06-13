@@ -1,7 +1,7 @@
-// Package complete is the HTTP client for the complete job board
-// (complete.eloquentanalytics.com). The polling daemon uses this to
+// Package jobs is the HTTP client for the jobs job board
+// (jobs.eloquentanalytics.com). The polling daemon uses this to
 // pull work and post results with attestation headers.
-package complete
+package jobs
 
 import (
 	"bytes"
@@ -28,7 +28,7 @@ func New(baseURL string) *Client {
 	}
 }
 
-// PendingJob is the envelope complete returns from POST /v1/jobs/next.
+// PendingJob is the envelope jobs returns from POST /v1/jobs/next.
 type PendingJob struct {
 	ID               string          `json:"id"`
 	AttestationNonce string          `json:"attestation_nonce"`
@@ -58,7 +58,7 @@ func (c *Client) FetchNext(ctx context.Context, apiKey string, waitSeconds int) 
 	}
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("complete: fetchNext HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("jobs: fetchNext HTTP %d: %s", resp.StatusCode, string(body))
 	}
 	var job PendingJob
 	if err := json.Unmarshal(body, &job); err != nil {
@@ -82,7 +82,7 @@ func (c *Client) Heartbeat(ctx context.Context, apiKey, jobID string) error {
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("complete: heartbeat HTTP %d: %s", resp.StatusCode, string(body))
+		return fmt.Errorf("jobs: heartbeat HTTP %d: %s", resp.StatusCode, string(body))
 	}
 	return nil
 }
@@ -126,7 +126,7 @@ func (c *Client) DeliverResult(
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("complete: deliver HTTP %d: %s", resp.StatusCode, string(respBody))
+		return fmt.Errorf("jobs: deliver HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 	return nil
 }
@@ -150,7 +150,7 @@ func (c *Client) Release(ctx context.Context, apiKey, jobID, reason string) erro
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("complete: release HTTP %d: %s", resp.StatusCode, string(respBody))
+		return fmt.Errorf("jobs: release HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 	return nil
 }

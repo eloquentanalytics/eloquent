@@ -231,7 +231,7 @@ Ctrl-C to exit; in-flight jobs are released cleanly.`,
 			}
 
 			logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-			d := daemon.New(logger, cfg.CompleteURL, Version, "TODO-app-binary-hash", ollamaEndpoint())
+			d := daemon.New(logger, cfg.JobsURL, Version, "TODO-app-binary-hash", ollamaEndpoint())
 
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()

@@ -10,7 +10,7 @@ public enum PollingError: Error, Sendable {
 
 /// One polling loop per enrollment. Each instance:
 ///
-///   1. Long-polls `complete` for work bound to this enrollment's
+///   1. Long-polls `jobs` for work bound to this enrollment's
 ///      specialist (`POST /v1/jobs/next`).
 ///   2. Dispatches the work either to the local runtime XPC service
 ///      (self-hosted) or to the hosted-relay provider.
@@ -21,10 +21,10 @@ public enum PollingError: Error, Sendable {
 /// The daemon is reentrant per enrollment — multiple enrollments
 /// run concurrently as independent Task hierarchies. A single
 /// enrollment processes one job at a time (the per-specialist
-/// constraint from `complete` spec §1.3).
+/// constraint from `jobs` spec §1.3).
 public actor PollingDaemon {
     public struct Config: Sendable {
-        public let completeBaseURL: URL
+        public let jobsBaseURL: URL
         public let pollWaitSeconds: Int
         public let heartbeatIntervalSeconds: Int
         public let backoffMaxSeconds: Int
@@ -32,14 +32,14 @@ public actor PollingDaemon {
         public let appBinaryHash: String
 
         public init(
-            completeBaseURL: URL,
+            jobsBaseURL: URL,
             pollWaitSeconds: Int = 30,
             heartbeatIntervalSeconds: Int = 15,
             backoffMaxSeconds: Int = 60,
             appVersion: String,
             appBinaryHash: String
         ) {
-            self.completeBaseURL = completeBaseURL
+            self.jobsBaseURL = jobsBaseURL
             self.pollWaitSeconds = pollWaitSeconds
             self.heartbeatIntervalSeconds = heartbeatIntervalSeconds
             self.backoffMaxSeconds = backoffMaxSeconds
@@ -206,7 +206,7 @@ public actor PollingDaemon {
         )
     }
 
-    // MARK: - HTTP to complete
+    // MARK: - HTTP to jobs
 
     private struct Job: Sendable {
         let id: String
@@ -215,7 +215,7 @@ public actor PollingDaemon {
     }
 
     private func fetchNext(enrollment: Enrollment) async throws -> Job? {
-        let url = config.completeBaseURL.appendingPathComponent("v1/jobs/next")
+        let url = config.jobsBaseURL.appendingPathComponent("v1/jobs/next")
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("Bearer \(enrollment.specialistAPIKey)", forHTTPHeaderField: "Authorization")
@@ -238,7 +238,7 @@ public actor PollingDaemon {
                 case request
             }
         }
-        // The `complete` spec returns the request as JSON, not bytes;
+        // The `jobs` spec returns the request as JSON, not bytes;
         // for the scaffold we accept the raw body as the request payload.
         struct PendingEnvelope: Decodable {
             let id: String
@@ -265,7 +265,7 @@ public actor PollingDaemon {
     }
 
     private func heartbeat(jobId: String, enrollment: Enrollment) async throws {
-        let url = config.completeBaseURL.appendingPathComponent("v1/jobs/\(jobId)/heartbeat")
+        let url = config.jobsBaseURL.appendingPathComponent("v1/jobs/\(jobId)/heartbeat")
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("Bearer \(enrollment.specialistAPIKey)", forHTTPHeaderField: "Authorization")
@@ -278,7 +278,7 @@ public actor PollingDaemon {
         responseJSON: Data,
         envelope: AssertionEnvelope
     ) async throws {
-        let url = config.completeBaseURL.appendingPathComponent("v1/jobs/\(jobId)/result")
+        let url = config.jobsBaseURL.appendingPathComponent("v1/jobs/\(jobId)/result")
 
         let envelopeBytes = try envelope.canonicalBytes()
         let assertion = try await attest.generateAssertion(over: envelope)
@@ -301,7 +301,7 @@ public actor PollingDaemon {
     }
 
     private func release(jobId: String, enrollment: Enrollment, reason: String) async throws {
-        let url = config.completeBaseURL.appendingPathComponent("v1/jobs/\(jobId)/release")
+        let url = config.jobsBaseURL.appendingPathComponent("v1/jobs/\(jobId)/release")
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("Bearer \(enrollment.specialistAPIKey)", forHTTPHeaderField: "Authorization")
@@ -312,7 +312,7 @@ public actor PollingDaemon {
 }
 
 /// Minimal JSON-passthrough value so we can decode an arbitrary
-/// `request` object from the `complete` job envelope and re-encode
+/// `request` object from the `jobs` job envelope and re-encode
 /// it as canonical JSON for the runtime call.
 enum JSONValue: Codable, Sendable {
     case null
