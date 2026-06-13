@@ -100,6 +100,16 @@ export {
   CATALOG_MUTATE_TOOLS,
 } from "./catalog/tools.js";
 export { matchesCohort, fingerprintBucket } from "./catalog/cohort.js";
+// Live Postgres adapter + boot self-registration for the catalog site.
+export { createCatalogConnection } from "./catalog/sql-adapter.js";
+export type { CatalogConnection } from "./catalog/sql-adapter.js";
+export {
+  registerSelfCatalog,
+  fleetToRegisterArgs,
+  surfaceToRegisterArgs,
+} from "./catalog/boot.js";
+export type { BootRegistrationOptions } from "./catalog/boot.js";
+export { renderCatalogAgentHomepage } from "./catalog/homepage.js";
 export type {
   AccessPattern,
   CatalogSurface,

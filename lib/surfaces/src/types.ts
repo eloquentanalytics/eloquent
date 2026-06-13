@@ -259,6 +259,18 @@ export interface SurfacesConfig {
    * the library only knows the path. Default: `"/app"`.
    */
   humanAppPath?: string;
+  /**
+   * Catalog-driven agent homepage resolver (Part 2 `web_shells`). When the site
+   * is wired to a live catalog store, the deployable sets this to render `GET /`
+   * (agent view) from the PERSISTED cross-service catalog instead of this
+   * process's in-memory registry. Async because it queries the store; takes the
+   * visitor fingerprint so the exposure filter can gate experiment patterns.
+   *
+   * Resolution order on the agent view becomes: prebuilt distribution ->
+   * `catalogHomepage` (when set) -> `overrides.agent_homepage` -> stock. When
+   * unset the registry renderer remains the agent view (the migration fallback).
+   */
+  catalogHomepage?: (fingerprint: string | undefined) => Promise<string>;
 }
 
 /** A single prebuilt front-end distribution (the served index document). */
