@@ -87,6 +87,40 @@ export { httpProxyHandler, runDispatch } from "./tool-call.js";
 export { autoWhitelistOwner } from "./hooks/tail-whitelist.js";
 export type { TailAutoWhitelistConfig } from "./hooks/tail-whitelist.js";
 
+// Persisted catalog data layer + tools (Part 2 catalog_site). The store runs
+// over a small `Sql` adapter against the surfaces.* tables; the Backend exposes
+// it as the catalog_tools fleet. Live pg wiring + the internal-gate HTTP mount
+// are wired by the deployable (out of scope here).
+export { createCatalogStore } from "./catalog/data.js";
+export type { CatalogStore, Sql as CatalogSql } from "./catalog/data.js";
+export {
+  createCatalogBackend,
+  catalogToolDescriptors,
+  CATALOG_READ_TOOLS,
+  CATALOG_MUTATE_TOOLS,
+} from "./catalog/tools.js";
+export { matchesCohort, fingerprintBucket } from "./catalog/cohort.js";
+export type {
+  AccessPattern,
+  CatalogSurface,
+  Category,
+  CohortRule,
+  Exposure,
+  ExposureFilter,
+  Experiment,
+  FingerprintCohortRule,
+  GetSurfaceArgs,
+  ListModifiersArgs,
+  ListSurfacesArgs,
+  Modifier,
+  RegisterAccessPatternArgs,
+  RegisterModifierArgs,
+  RegisterSurfaceArgs,
+  SetExposureArgs,
+  UpdateSurfaceArgs,
+  UpsertExperimentArgs,
+} from "./catalog/types.js";
+
 // Library-shipped surfaces (explicit array; see surfaces/index.ts).
 // Account-federated surfaces are exported by name (not auto-mounted via the
 // builtins array) so host services can register them explicitly when they
