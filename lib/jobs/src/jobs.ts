@@ -76,19 +76,24 @@ export interface PostJobResult {
 }
 
 /**
- * Recursively sort the keys of every object so JSON.stringify produces
- * a byte-stable representation regardless of source key order at any
- * nesting depth. Arrays preserve element order — array element order is
- * semantically meaningful (e.g. messages[]).
+ * §5.3.3 — canonicalize a value for request_hash computation.
  *
- * The previous implementation passed `Object.keys(request).sort()` as
- * JSON.stringify's REPLACER (an allowlist of top-level keys), which only
- * sorted the top level AND silently dropped any nested key that didn't
- * happen to appear at the top level. The result was both
- * false-negatives (different nested values producing the same hash —
- * idempotency-replay drift) and false-positives (the same body hashing
- * differently across two equivalent client encodings — spurious
- * idempotency conflicts on retries).
+ * Recursively sorts the keys of every object (Unicode code-point order,
+ * i.e. the default Array.prototype.sort() string comparison) so that
+ * JSON.stringify produces a byte-stable representation regardless of source
+ * key order at any nesting depth. Arrays preserve element order — array
+ * element order is semantically meaningful (e.g. messages[]).
+ *
+ * The pre-fix implementation passed `Object.keys(request).sort()` as
+ * JSON.stringify's REPLACER (an allowlist of top-level keys). A replacer
+ * array is applied at EVERY level of the JSON structure, silently dropping
+ * any key not present in the top-level key list. Keys like `role`,
+ * `content`, `name`, `function`, and every other nested field were erased
+ * before hashing, causing two structurally different request bodies to
+ * produce the same hash — a catastrophic idempotency collision.
+ *
+ * The fix: build a recursively key-sorted clone of the value tree BEFORE
+ * passing it to JSON.stringify (no replacer), so no key is ever dropped.
  */
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
@@ -102,6 +107,14 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
+/**
+ * §5.3.3 — compute request_hash for a validated ChatCompletionRequest.
+ *
+ * Returns the SHA-256 hex digest of the canonically-ordered JSON encoding of
+ * the request body. Canonical ordering: recursive deep key sort at every
+ * object level; array element order preserved. See §5.3.3 for the full
+ * algorithm and the rationale for recursive (not top-level-only) sorting.
+ */
 export function hashRequest(request: ChatCompletionRequest): string {
   const canonical = JSON.stringify(canonicalize(request));
   return createHash("sha256").update(canonical).digest("hex");
