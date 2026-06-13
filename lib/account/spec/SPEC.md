@@ -2295,3 +2295,124 @@ Config thread-through: `createAccountApp` passes a `SiweOptions` bundle
 `createAccountBackend`, which forwards it to every wallet handler. This
 keeps the SIWE config testable (override via `AppDeps`) without
 introducing a module-level config import.
+
+---
+
+## 16. Security hardening
+
+### 16.1 Rate limiting
+
+In-memory sliding-window rate limiting is applied to the routes most vulnerable
+to brute-force or enumeration attacks. The limits below are per-IP:
+
+| Route                            | Limit                  |
+|----------------------------------|------------------------|
+| `GET /api/auth/login`            | 20 requests / minute   |
+| `GET /api/auth/callback`         | 20 requests / minute   |
+| `POST /api/specialists`          | 30 requests / minute   |
+| `POST /api/specialists/wallet`   | 20 requests / minute   |
+| `POST /api/deposit`              | 30 requests / minute   |
+| `POST /api/specialists/:id/keys` | 20 requests / minute   |
+
+When a request exceeds the limit, the service responds `429 {"error":"Too
+many requests"}`. The limiter is in-memory and per-process; it resets on
+restart. It is an abuse deterrent, not a hard billing guardrail — the internal
+billing caps (§7.3, §7.5) are the hard limits.
+
+Rate limiting is applied **before** authentication so that brute-force attempts
+cannot exhaust the auth layer's DB connection pool. The IP is resolved using
+the same proxy-aware strategy as the internal gate (§5.4): the TCP peer when
+`INTERNAL_TRUST_PROXY=false`, the right-most XFF entry when `=true`.
+
+### 16.2 Service-key and wallet-specialist gating
+
+`POST /api/keys` (service-key issuance) and `POST /api/specialists/wallet`
+(wallet-only specialist creation) are sensitive operations that should not be
+callable by arbitrary authenticated specialists.
+
+- `POST /api/keys` — in addition to the bearer-token middleware (§5.1), the
+  caller must pass the **internal gate** (§5.4). A regular specialist's bearer
+  token satisfies §5.1; the IP+HMAC layer of the internal gate ensures the
+  call originated from a trusted internal service, not an arbitrary internet
+  client.
+- `POST /api/specialists/wallet` — in addition to bearer auth, the caller must
+  pass the internal gate. Wallet specialists are provisioned by an internal
+  flow; the route must not be open to arbitrary authenticated callers.
+
+### 16.3 IDOR fix on POST /api/specialists
+
+The `POST /api/specialists` upsert (§6.2) previously accepted an arbitrary
+`auth0_user_id` from any authenticated caller. This is an Insecure Direct
+Object Reference: a caller who knows (or can guess) another specialist's
+`auth0_user_id` can overwrite that specialist's email. The route is now gated
+behind the **internal gate** (§5.4) so only trusted services (the Auth0
+callback, the agent spawner, and the provisioner) may drive upserts on behalf
+of other identities. The Auth0 callback (`/api/auth/callback`) invokes the
+same `upsertSpecialist` function in-process and is unaffected — it is not an
+HTTP route under `/api/specialists`.
+
+### 16.4 Security response headers
+
+Every HTTP response from this service carries the following headers:
+
+```
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: strict-origin-when-cross-origin
+Strict-Transport-Security: max-age=63072000; includeSubDomains
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'
+```
+
+The CSP `script-src 'self'` means no inline scripts and no cross-origin
+scripts. The HTML shells (served at `/` and `/app/`) use no inline scripts or
+eval; all JS is loaded as external files from the same origin.
+
+### 16.5 AUTH0_SECRET entropy floor
+
+The `AUTH0_SECRET` environment variable is required to have at least 32
+characters. Iron-webcrypto (the session-cookie sealing library) requires 32+
+bytes of entropy for its key derivation; a shorter secret would silently
+weaken the sealed sessions. The service throws at startup if
+`AUTH0_SECRET.length < 32` with an explicit message:
+`"AUTH0_SECRET must be at least 32 characters"`.
+
+### 16.6 __Host- session cookie prefix in production
+
+When `NODE_ENV=production`, the session cookie name is `__Host-eq_account_session`
+instead of `eq_account_session`. The `__Host-` prefix is a browser security
+mechanism that enforces:
+- The `Secure` attribute (cookie is only sent over HTTPS).
+- `Path=/` (cookie applies to the whole origin, not a sub-path).
+- No `Domain` attribute (cookie is not sent to subdomains).
+
+In local development (`NODE_ENV` anything other than `"production"`) the plain
+`eq_account_session` name is retained so the service works on plain HTTP.
+
+All cookie-reading code (auth middleware, web gate, auth routes) is
+parameterised on the cookie name so that both production and development paths
+use the same logic with a different literal.
+
+### 16.7 XSS-safe DOM construction in web apps
+
+The web shells (`src/web/human/app.js` and `src/web/agent/app.js`) must not
+use `innerHTML` with interpolated data. All table and element construction must
+use the safe DOM APIs: `createElement`, `textContent`, `appendChild`,
+`replaceChildren`, `insertAdjacentHTML` **only with static literal strings** (no
+template-interpolated variables). Specifically:
+
+- `innerHTML` with static structural HTML (table headers, captions) is
+  permitted because it contains no user-controlled values.
+- `innerHTML` that interpolates any value from an API response or from
+  user input is forbidden. Replace with `textContent` assignments or
+  `createElement`/`appendChild` chains.
+
+### 16.8 X-Forwarded-For trust model (internal gate)
+
+The internal gate's `resolveSourceIp` function (§5.4) uses the **right-most**
+entry of `X-Forwarded-For` when `INTERNAL_TRUST_PROXY=true`. This is correct
+for the single-proxy Caddy topology: Caddy appends the connecting client's IP
+as the right-most XFF entry, so spoofed XFF headers from upstream are safely
+ignored. Implementations must document this assumption in the source and must
+not make the hop-count configurable — the single-proxy topology is committed
+infra. If the topology changes (multiple proxies), the correct fix is a new
+`INTERNAL_TRUSTED_HOPS` env var, not silent behaviour change.
