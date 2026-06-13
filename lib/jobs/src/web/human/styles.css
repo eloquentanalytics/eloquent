@@ -1,11 +1,13 @@
-/* Complete operator dashboard styles. Clean, high-contrast, WCAG-AA oriented.
-   No build step; served verbatim at /app/styles.css. */
+/* Jobs operator dashboard styles. Clean, high-contrast, WCAG-AA oriented.
+   No build step; served verbatim at /app/styles.css.
+   Typography floor per lib/jobs/spec/web-human.md §8.1:
+   - Monospace stack, .875rem minimum, #222/#444 contrast floor, explicit dark-mode. */
 
 :root {
   --bg: #f7f8fa;
   --card: #ffffff;
-  --ink: #15181d;
-  --muted: #5b6470;
+  --ink: #222;
+  --muted: #444;
   --line: #e2e6ec;
   --brand: #0b5cad;
   --brand-ink: #ffffff;
@@ -23,7 +25,7 @@
 html { scroll-behavior: smooth; }
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   line-height: 1.55;
   color: var(--ink);
   background: var(--bg);
@@ -52,7 +54,7 @@ a { color: var(--brand); }
 .topbar nav a[aria-current="page"] { background: var(--info-bg); font-weight: 600; }
 .account-menu { margin-left: auto; display: flex; align-items: center; gap: .75rem; }
 
-.crumbs { padding: .6rem 1.5rem; font-size: .85rem; }
+.crumbs { padding: .6rem 1.5rem; font-size: .875rem; }
 .crumbs ol { list-style: none; display: flex; gap: .4rem; margin: 0; padding: 0; }
 .crumbs li + li::before { content: "/"; color: var(--muted); margin-right: .4rem; }
 
@@ -67,7 +69,7 @@ h3 { font-size: 1rem; margin: 1rem 0 .35rem; }
 }
 
 .row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; margin: .75rem 0; }
-label { display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; font-weight: 600; }
+label { display: flex; flex-direction: column; gap: .3rem; font-size: .875rem; font-weight: 600; }
 input, select, button {
   font: inherit; padding: .55rem .65rem; border: 1px solid #9aa3af; border-radius: 8px;
   background: #fff; color: var(--ink);
@@ -91,9 +93,9 @@ th { background: #f1f4f8; }
 th button { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; cursor: pointer; color: var(--ink); }
 
 .muted { color: var(--muted); font-size: .9rem; }
-.help { color: var(--muted); font-size: .82rem; margin: .3rem 0 0; }
+.help { color: var(--muted); font-size: .875rem; margin: .3rem 0 0; }
 
-.notice { border-radius: 8px; padding: .65rem .8rem; font-size: .88rem; margin: .25rem 0 .75rem; }
+.notice { border-radius: 8px; padding: .65rem .8rem; font-size: .875rem; margin: .25rem 0 .75rem; }
 .notice a { font-weight: 600; }
 .notice-info { background: var(--info-bg); border: 1px solid var(--info-line); }
 .notice-safety { background: var(--safe-bg); border: 1px solid var(--safe-line); }
@@ -101,7 +103,7 @@ th button { background: none; border: 0; padding: 0; font: inherit; font-weight:
 output { display: block; }
 .result-ok { background: var(--ok-bg); border: 1px solid #aee3c8; border-radius: 8px; padding: .6rem .75rem; }
 .result-err { background: #fdecec; border: 1px solid #f0b4b4; border-radius: 8px; padding: .6rem .75rem; color: #611; }
-pre { background: #f1f4f8; padding: .6rem; border-radius: 8px; overflow-x: auto; font-size: .82rem; }
+pre { background: #f1f4f8; padding: .6rem; border-radius: 8px; overflow-x: auto; font-size: .875rem; }
 
 /* Confirmation modal */
 .backdrop { position: fixed; inset: 0; background: rgba(10, 15, 25, .55); display: flex; align-items: center; justify-content: center; padding: 1rem; z-index: 100; }
@@ -111,3 +113,30 @@ pre { background: #f1f4f8; padding: .6rem; border-radius: 8px; overflow-x: auto;
 
 .footer { border-top: 1px solid var(--line); background: var(--card); padding: 1.5rem; margin-top: 2rem; }
 .footer nav { display: flex; gap: 1.25rem; flex-wrap: wrap; margin-bottom: .75rem; }
+
+/* ── Explicit dark-mode overrides (spec §8.1: never rely on UA auto-inversion) ── */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111;
+    --card: #1a1a1a;
+    --ink: #eee;
+    --muted: #aaa;
+    --line: #333;
+    --brand: #6ab0f5;
+    --brand-ink: #0d0d0d;
+    --danger: #f77;
+    --safe-bg: #2a2000;
+    --safe-line: #6b5100;
+    --info-bg: #0d1f33;
+    --info-line: #1d4a7a;
+    --ok-bg: #0d2a1a;
+  }
+  input, select, button { background: #1a1a1a; color: var(--ink); border-color: #555; }
+  button.primary { background: #1a6ec7; border-color: #1a6ec7; color: #fff; }
+  button.primary:hover { background: #1456a0; }
+  button.danger { background: #1a1a1a; color: var(--danger); border-color: var(--danger); }
+  button.danger:hover { background: #2a1010; }
+  th { background: #222; }
+  pre { background: #1a1a1a; }
+  .result-err { background: #2a1010; color: #f99; border-color: #a33; }
+}

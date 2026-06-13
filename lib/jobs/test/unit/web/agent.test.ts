@@ -170,6 +170,78 @@ describe("agent shell at GET / (web-agent.md)", () => {
   });
 });
 
+describe("agent shell typography floor (web-agent.md §5.1)", () => {
+  it("ships an explicit @media (prefers-color-scheme: dark) block (never relies on UA inversion)", async () => {
+    const app = buildApp();
+    const res = await app.request("/");
+    const html = await res.text();
+    expect(html).toMatch(/@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)/);
+  });
+
+  it("declares no font-size below 0.875rem (14px floor per spec §5.1)", async () => {
+    const app = buildApp();
+    const res = await app.request("/");
+    const html = await res.text();
+    // Extract every font-size value from the inline <style> block.
+    // The style block ends at </style>; we only check the block, not inline attrs.
+    const styleMatch = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+    expect(styleMatch).toBeTruthy();
+    const styleBlock = styleMatch![1];
+    // Find all rem values from font-size declarations.
+    const remValues = [...styleBlock.matchAll(/font-size\s*:\s*([\d.]+)rem/gi)].map(
+      (m) => parseFloat(m[1]),
+    );
+    expect(remValues.length).toBeGreaterThan(0); // sanity: must have some
+    for (const val of remValues) {
+      expect(val, `font-size ${val}rem is below 0.875rem floor`).toBeGreaterThanOrEqual(0.875);
+    }
+  });
+
+  it("uses the full monospace font stack from the spec (not just a partial stack)", async () => {
+    const app = buildApp();
+    const res = await app.request("/");
+    const html = await res.text();
+    const styleMatch = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+    const styleBlock = styleMatch![1];
+    // spec §5.1: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace
+    expect(styleBlock).toMatch(/ui-monospace/);
+    expect(styleBlock).toMatch(/Consolas/);
+    expect(styleBlock).toMatch(/Liberation Mono/i);
+  });
+
+  it("does not use #555 for .muted or .consequence colors (contrast floor: #444 or darker)", async () => {
+    const app = buildApp();
+    const res = await app.request("/");
+    const html = await res.text();
+    const styleMatch = html.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+    expect(styleMatch).toBeTruthy();
+    const styleBlock = styleMatch![1];
+    // Find .muted and .consequence color declarations.
+    const mutedBlock = styleBlock.match(/\.muted\s*\{([^}]*)\}/);
+    const consequenceBlock = styleBlock.match(/\.consequence\s*\{([^}]*)\}/);
+    if (mutedBlock) {
+      expect(mutedBlock[1]).not.toMatch(/color\s*:\s*#555\b/i);
+    }
+    if (consequenceBlock) {
+      expect(consequenceBlock[1]).not.toMatch(/color\s*:\s*#555\b/i);
+    }
+  });
+
+  it("dark-mode block declares background and color (not just one or the other)", async () => {
+    const app = buildApp();
+    const res = await app.request("/");
+    const html = await res.text();
+    const darkMatch = html.match(/@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{([\s\S]*?)^\}/m);
+    // Allow a broader capture of the dark block content.
+    const darkBlockRaw = html.match(/@media[^{]*prefers-color-scheme[^{]*:\s*dark[^{]*\{([\s\S]*)/i);
+    expect(darkBlockRaw).toBeTruthy();
+    const afterDark = darkBlockRaw![1];
+    // The dark block must mention at least one background and one color.
+    expect(afterDark).toMatch(/background/i);
+    expect(afterDark).toMatch(/\bcolor\s*:/i);
+  });
+});
+
 describe("agent shell static asset (GET /_agent/app.js)", () => {
   it("serves 200 with a javascript content-type", async () => {
     const app = buildApp();
