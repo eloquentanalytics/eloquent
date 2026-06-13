@@ -4,7 +4,7 @@ disable-model-invocation: true
 allowed-tools: Bash(rsync *) Bash(ssh *) Bash(npm *) Bash(npx *) Bash(curl *) Bash(node *) Bash(cd * && *) Bash(git status) Bash(git diff *) Bash(git log *)
 ---
 
-# Push to Production
+# Eloquent Deploy
 
 Deploy the Eloquent monorepo from the local checkout to the DigitalOcean
 Droplet. The production environment is NOT a git tree — it receives files
