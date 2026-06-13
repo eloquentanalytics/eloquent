@@ -285,7 +285,32 @@ untouched.
 
 ---
 
-## 6. Deferred (0002 migration)
+## 6. POST /api/poll synchronous response — model-count fields
+
+The synchronous (non-async) `POST /api/poll` response body includes three
+integer fields that describe how many models participated in the poll run:
+
+| Field               | Type    | Definition                                                           |
+|---------------------|---------|----------------------------------------------------------------------|
+| `models_requested`  | integer | Number of models selected and dispatched for this poll run.          |
+| `models_succeeded`  | integer | Number of models that returned a usable result (cast a valid vote).  |
+| `models_failed`     | integer | Number of models that errored or timed out without a usable result.  |
+
+**Invariant:** `models_requested == models_succeeded + models_failed`.
+
+These counts are derived from the per-model outcomes computed during poll
+execution and written to the `ep_results` row (`models_requested`,
+`models_succeeded`, `models_failed` columns). The synchronous handler
+reads them from the `PollServiceResult` returned by `executePoll` and
+includes them verbatim in the JSON response.
+
+The async path (`async: true`) does not return these counts in the 202
+response — the caller must poll `GET /api/results/:id` once the run
+completes to read them from the stored row.
+
+---
+
+## 7. Deferred (0002 migration)
 
 > **Status: deferred.** Everything below is specified during the full
 > 0002 migration, not here:
