@@ -119,7 +119,7 @@ plus the compose/entrypoint service-name `complete` and the
 | `dev/STACK.md`, `dev/DATA_MODEL.md` | schema/role naming text, historical rename notes (extend the history: `eloquentcomplete` → `complete` → `jobs`). |
 | `dev/SERVICE_ACTIVATION.md` | activation examples use `complete` as the worked example throughout (service name, import path, origin). |
 | `dev/AGENT_ORCHESTRATION_IMPLEMENTATION_PLAN.md`, `dev/MONOREPO_SPEC.md` | `lib/complete` references; MONOREPO_SPEC's aspirational `ELOQUENT_COMPLETE_MODE/_URL/_TOKEN` block is historical — annotate, don't rename. |
-| `.claude/skills/push-to-production/SKILL.md` | test-matrix row, image list, smoke command path, service/host/container table row. |
+| `.claude/skills/eloquent-deploy/SKILL.md` | test-matrix row, image list, smoke command path, service/host/container table row. |
 | Taskwarrior | tasks referencing the `complete` epic (task 34 etc.) keep their history; new rename tasks go under a fresh `jobs` umbrella task. |
 
 ### 2.6 Out of scope for the rename
@@ -163,7 +163,7 @@ builds and deploys at every merge.
    passes **both** `COMPLETE_BASE_URL` and `JOBS_BASE_URL` to siblings,
    and Phase 4 drops the old one per service.
 5. **Repo docs.** README, root CLAUDE.md, ENVIRONMENT.md, dev/*,
-   push-to-production skill.
+   eloquent-deploy skill.
 6. **Deploy** (manual, per ENVIRONMENT.md rsync flow):
    a. DNS first: create `jobs.eloquentanalytics.com` A record →
       droplet IP, `proxied: false` (Caddy does HTTP-01), via the

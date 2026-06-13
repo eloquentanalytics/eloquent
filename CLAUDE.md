@@ -126,7 +126,7 @@ its own role. Patterns:
   when you specifically want to validate against the live deployed
   service (`complete.eloquentanalytics.com` remains aliased to the same
   container during the compat window). The droplet's `.env` holds the
-  master keys; grab them via SSH (see `push-to-production` skill).
+  master keys; grab them via SSH (see `eloquent-deploy` skill).
 - **Mocks** are a last resort. The real Postgres + real service is
   almost always reachable in a few minutes of setup.
 
