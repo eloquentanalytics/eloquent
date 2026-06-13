@@ -291,7 +291,7 @@ cache-coherency between writes and the snapshot.
 | `total_cost_usd` | `numeric` | NOT NULL, default `0` — cumulative cost of all assessments |
 | `halflife_hours` | `integer` | nullable — confidence decay rate. If set, confidence decays exponentially over time. If null, no decay. |
 | `last_assessed_at` | `timestamptz` | nullable — `assessed_at` of the newest assessment |
-| `next_refresh_at` | `timestamptz` | nullable — when to next re-assess |
+| `next_refresh_at` | `timestamptz` | nullable — when to next re-assess. See §3.1.1 for maintenance rules. |
 | `refresh_interval_hours` | `integer` | nullable — auto-refresh cadence. Null means manual only. |
 | `created_at` | `timestamptz` | NOT NULL, default `<now>` |
 | `updated_at` | `timestamptz` | NOT NULL, default `<now>` |
@@ -299,6 +299,34 @@ cache-coherency between writes and the snapshot.
 Indexes:
 - `keys_stale` on `(next_refresh_at)` WHERE `next_refresh_at IS NOT NULL`.
 - `keys_prefix` on `(key text_pattern_ops)` — supports prefix queries.
+
+#### 3.1.1 `next_refresh_at` maintenance
+
+`next_refresh_at` is maintained in two places:
+
+1. **`insertAssessment`** — after each successful assessment, if
+   `refresh_interval_hours IS NOT NULL`, set
+   `next_refresh_at = assessed_at + refresh_interval_hours`.
+   If the interval is null, leave `next_refresh_at` unchanged.
+
+2. **`PATCH /api/lookup/:key` (update `refresh_interval_hours`)**:
+   - **Interval set from null → N**: set
+     `next_refresh_at = now() + N hours` immediately so the key
+     enters the scheduler queue without waiting for an assessment.
+   - **Interval cleared (set → null)**: set `next_refresh_at = NULL`
+     immediately so the scheduler never re-selects this key
+     (prevents unbounded re-assessment spend).
+   - **Interval changed N → M** (both non-null): set
+     `next_refresh_at = now() + M hours` so the new cadence takes
+     effect immediately.
+
+#### 3.1.2 `findDueKeys` guard
+
+`findDueKeys` MUST include the predicate
+`AND refresh_interval_hours IS NOT NULL`. A key whose interval is null
+must never be returned as due even if it somehow carries a stale
+`next_refresh_at` value (defensive guard against data races or
+incorrect migrations).
 
 The counters (`assessment_count`, `total_cost_usd`, `last_assessed_at`)
 are maintained in the same transaction as the assessment insert. They
@@ -427,7 +455,10 @@ Keys with `refresh_interval_hours` set are periodically re-assessed.
 A background loop (controlled by `LOOKUP_SCHEDULER_ENABLED`), runs
 every `LOOKUP_SCHEDULER_INTERVAL_MS`:
 
-1. Find keys where `next_refresh_at <= now()`, up to batch size.
+1. Find keys where `next_refresh_at <= now()` **and
+   `refresh_interval_hours IS NOT NULL`**, up to batch size.
+   Keys whose interval is null are never selected even if
+   `next_refresh_at` carries a stale value (see §3.1.2).
 2. For each, look up the most recent prompt from `prompts`. Skip keys
    with no prompt history (they can't be LLM-assessed).
 3. Submit an LLM assessment using that prompt.
