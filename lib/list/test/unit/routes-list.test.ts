@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import type postgres from "postgres";
 import { createListApp } from "../../src/app.js";
 import type { ListStore } from "../../src/lib/store.js";
+import type { Runner, RunInput, RunResult } from "../../src/lib/run.js";
 import { createMemoryListStore } from "../_memory-store.js";
 
 const BASE = "http://localhost";
@@ -44,6 +45,7 @@ function makeFakeDb(): postgres.Sql {
 
 interface BuildOpts {
   store?: ListStore;
+  runner?: Runner;
 }
 
 function buildApp(opts: BuildOpts = {}) {
@@ -52,8 +54,55 @@ function buildApp(opts: BuildOpts = {}) {
     db: makeFakeDb(),
     eloquentApiKey: MASTER_KEY,
     store,
+    runner: opts.runner,
   });
   return { app, store };
+}
+
+/**
+ * Minimal fake runner that mirrors the real runner's contract around run
+ * record ownership: if the route hands it a pre-created `runId`
+ * (option A — see SPEC §2.4), it adopts that id and finalizes that very
+ * row; otherwise it inserts its own run row (the scheduler path). Either
+ * way it completes the run so `GET /api/list/:slug/runs/:run_id`
+ * resolves it. We don't exercise the real pipeline here — this is the
+ * narrowest fake that proves the async-refresh id contract.
+ */
+function createFakeRunner(store: ListStore): Runner {
+  return {
+    async run(input: RunInput): Promise<RunResult> {
+      let runId = input.runId;
+      if (!runId) {
+        const row = await store.insertRun({
+          slug: input.slug,
+          trigger: input.trigger,
+        });
+        runId = row.id;
+      }
+      await store.completeRun(runId, {
+        discovered: 0,
+        deduped: 0,
+        judgedAccepted: 0,
+        judgedPending: 0,
+        judgedRejected: 0,
+        removed: 0,
+        costUsd: 0,
+        error: null,
+      });
+      return {
+        runId,
+        discovered: 0,
+        deduped: 0,
+        judgedAccepted: 0,
+        judgedPending: 0,
+        judgedRejected: 0,
+        removed: 0,
+        costUsd: 0,
+        completedAt: new Date(),
+        error: null,
+      };
+    },
+  };
 }
 
 async function jsonRequest(
@@ -276,6 +325,78 @@ describe("list routes", () => {
       expect(positives).toHaveLength(1);
       expect(positives[0]!.event.reason).toBe("owner says yes");
       expect(positives[0]!.item.canonicalId).toBe(pending.canonicalId);
+    });
+  });
+
+  describe("POST /api/list/:slug/refresh (async — SPEC §2.4)", () => {
+    it("returns a real, pollable run_id synchronously and the run resolves at GET /runs/:run_id", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store, runner: createFakeRunner(store) });
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+
+      // Async refresh: sync omitted → defaults to async.
+      const { status, body } = await jsonRequest(
+        app,
+        "POST",
+        "/api/list/topics/refresh",
+        { body: { include_removal_sweep: false } },
+      );
+
+      // §2.4 async response contract: { run_id, status: 'queued' }.
+      expect(status).toBe(200);
+      expect(body.status).toBe("queued");
+      // The bug: the route used to return run_id: null. The id must be a
+      // real, non-null run id the caller can poll immediately.
+      expect(body.run_id).toBeTruthy();
+      expect(typeof body.run_id).toBe("string");
+
+      // The returned id resolves at GET /api/list/:slug/runs/:run_id —
+      // i.e. the runs row exists the moment the response is sent, before
+      // the async pipeline has necessarily finished.
+      const fetched = await jsonRequest(
+        app,
+        "GET",
+        `/api/list/topics/runs/${body.run_id}`,
+      );
+      expect(fetched.status).toBe(200);
+      expect(fetched.body.run.id).toBe(body.run_id);
+      expect(fetched.body.run.slug).toBe("topics");
+    });
+
+    it("async run_id matches the row eventually finalized by the runner", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store, runner: createFakeRunner(store) });
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+
+      const { body } = await jsonRequest(app, "POST", "/api/list/topics/refresh", {
+        body: { sync: false, include_removal_sweep: false },
+      });
+      const runId = body.run_id;
+      expect(runId).toBeTruthy();
+
+      // Let the setImmediate-dispatched async work flush.
+      await new Promise((resolve) => setImmediate(resolve));
+
+      // Exactly one runs row exists for this slug, and it is the id the
+      // caller was handed — no orphan duplicate run from a double-insert.
+      const runs = await store.listRuns("topics", { limit: 20, offset: 0 });
+      expect(runs).toHaveLength(1);
+      expect(runs[0]!.id).toBe(runId);
+      expect(runs[0]!.completedAt).not.toBeNull();
     });
   });
 

@@ -543,21 +543,25 @@ export function createListRoutes(deps: ListRouteDeps): Hono {
       });
     }
 
-    // Async: open the runs row up-front so the caller has a real id to
-    // poll, then dispatch the rest via setImmediate. We piggyback on
-    // the runner — it owns insertRun + completeRun, so we kick the
-    // whole flow and the run_id only becomes available *after* runner
-    // begins. To return a queryable id synchronously without
-    // restructuring run.ts, the simpler shape is: insertRun directly,
-    // resolve the id, then setImmediate the runner. But runner already
-    // does insertRun itself. To avoid a double-insert, we accept that
-    // the async-mode response carries `run_id: null` and the caller
-    // polls `GET /api/list/:slug/runs` for the newest row. Tests that
-    // need a concrete id should use sync=true.
+    // Async (SPEC §2.4): insert the runs row HERE so we have a real,
+    // pollable id to return synchronously, then dispatch the rest of the
+    // pipeline via setImmediate. The runner adopts our pre-created id
+    // (runInput.runId) instead of inserting its own, so there is no
+    // double-insert and `GET /api/list/:slug/runs/:run_id` resolves the
+    // returned id immediately (completed_at stays null until the async
+    // work finishes).
+    let runId: string;
+    try {
+      const row = await store.insertRun({ slug, trigger: "manual" });
+      runId = row.id;
+    } catch {
+      return c.json({ error: "Failed to enqueue refresh run" }, 500);
+    }
+
     setImmediate(() => {
-      runner.run(runInput).catch(() => {});
+      runner.run({ ...runInput, runId }).catch(() => {});
     });
-    return c.json({ run_id: null, status: "queued" });
+    return c.json({ run_id: runId, status: "queued" });
   });
 
   // POST /api/list/:slug/items/:id/decision — accept / reject / remove
