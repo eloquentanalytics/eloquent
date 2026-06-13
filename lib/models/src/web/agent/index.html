@@ -8,30 +8,44 @@
 <style>
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }
-  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem; line-height: 1.5; color: #111; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, "Courier New", monospace; max-width: 960px; margin: 0 auto; padding: 1.5rem 1rem; line-height: 1.5; color: #222; background: #fff; }
   h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
   h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid #ccc; padding-bottom: .25rem; }
   p.tagline { font-weight: 600; margin: 0 0 1rem; }
   nav ul { display: flex; gap: 1rem; list-style: none; padding: 0; margin: 0 0 1rem; flex-wrap: wrap; }
-  nav a { color: #0366d6; font-size: .85rem; }
+  nav a { color: #0366d6; font-size: 0.875rem; }
   form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .5rem 0; }
-  label { display: flex; flex-direction: column; font-size: .8rem; gap: .2rem; }
-  input, select, button { font: inherit; padding: .4rem .5rem; border: 1px solid #888; border-radius: 4px; }
-  button { background: #0366d6; color: #fff; border-color: #0366d6; cursor: pointer; }
-  button:hover { background: #024ea2; }
-  pre { background: #f4f4f4; padding: .75rem; border-radius: 6px; overflow-x: auto; font-size: .75rem; max-height: 400px; }
+  label { display: flex; flex-direction: column; font-size: 0.875rem; gap: .2rem; }
+  input, select, button { font: inherit; padding: .4rem .5rem; border: 1px solid #888; border-radius: 4px; background: #fff; color: #222; }
+  button { background: #0b5cad; color: #fff; border-color: #0b5cad; cursor: pointer; font-weight: 600; }
+  button:hover { background: #094a8c; }
+  pre { background: #f4f4f4; padding: .75rem; border-radius: 6px; overflow-x: auto; font-size: 0.875rem; max-height: 400px; }
   output { display: block; }
-  table { width: 100%; border-collapse: collapse; font-size: .75rem; margin: .5rem 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; margin: .5rem 0; }
   th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #ddd; }
   th { background: #f4f4f4; font-weight: 600; white-space: nowrap; }
   td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
-  .muted { color: #666; font-size: .85rem; }
+  .muted { color: #444; font-size: 0.875rem; }
   a { color: #0366d6; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem .75rem; font-size: .8rem; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem .75rem; font-size: 0.875rem; }
   dt { font-weight: 600; }
-  .status { font-size: .8rem; padding: .15rem .4rem; border-radius: 3px; }
+  .status { font-size: 0.875rem; padding: .15rem .4rem; border-radius: 3px; }
   .status-ok { background: #e6f9ee; color: #1a7a3a; }
   .status-err { background: #fde8e8; color: #b32020; }
+  @media (prefers-color-scheme: dark) {
+    body { color: #eee; background: #0d0d0d; }
+    h2 { border-bottom-color: #444; }
+    input, select { background: #1a1a1a; color: #eee; border-color: #555; }
+    button { background: #1a6ac9; border-color: #1a6ac9; }
+    button:hover { background: #1558a8; }
+    th { background: #1a1a1a; }
+    th, td { border-bottom-color: #333; }
+    pre { background: #1a1a1a; }
+    .muted { color: #aaa; }
+    .status-ok { background: #0d2a1a; color: #4caf7d; }
+    .status-err { background: #2a0d0d; color: #f77; }
+    a { color: #6ab0f5; }
+  }
 </style>
 </head>
 <body>
