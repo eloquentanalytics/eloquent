@@ -238,6 +238,10 @@ here.)
 | `ACCOUNT_API_KEY`         | yes      | Bearer layer for account calls (auth.md §6).                       |
 | `ACCOUNT_INTERNAL_SECRET` | no       | HMAC layer for gated account writes (auth.md §6.1). Without it the welcome credit, provision, topup, and key touches are skipped/fail; bearer auth still works. |
 | `E2E_TEST_MODE`           | no       | Mounts the module's sealed `/dev-login` + `/api/auth/test-login`.  |
+| `JOBS_BASE_URL`           | yes²     | Origin of the jobs service (`lib/jobs`; formerly `lib/complete`). Feeds the model registry (`/v1/models`) and the queue client. Replaces the deprecated `COMPLETE_BASE_URL`. |
+| `COMPLETE_BASE_URL`       | —        | **Deprecated.** Accepted as a logged fallback while the compat window is open (compose passes both). Will be dropped once all deployments carry `JOBS_BASE_URL`. |
+
+²`JOBS_BASE_URL` is accepted if present; `COMPLETE_BASE_URL` is tried second and a deprecation warning is logged. At least one of the two must be set.
 
 ¹ Configured `optional` in code today (OIDC is disabled when blank);
 env-key renaming is out of scope (auth.md §8).
