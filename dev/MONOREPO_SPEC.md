@@ -48,12 +48,19 @@ Boot configuration is environment only. The proposed variable scheme:
 ```
 ELOQUENT_SERVICES=polls,surfaces          # which services this box activates
 ELOQUENT_POLLS_MODE=local                 # local | remote, per service
-ELOQUENT_COMPLETE_MODE=remote
-ELOQUENT_COMPLETE_URL=https://complete.internal
-ELOQUENT_COMPLETE_TOKEN=...               # bearer used by httpProxyHandler
+ELOQUENT_COMPLETE_MODE=remote             # historical: was for the complete service (now jobs)
+ELOQUENT_COMPLETE_URL=https://complete.internal  # historical: pre-rename origin
+ELOQUENT_COMPLETE_TOKEN=...               # historical: bearer used by httpProxyHandler
 SURFACES_ENABLE=robots_txt,llms_txt,...   # optional pattern_id allowlist
 DATABASE_URL=postgres://.../eloquent      # one database, shared
 ```
+
+> **Historical note**: The `ELOQUENT_COMPLETE_MODE`, `ELOQUENT_COMPLETE_URL`, and
+> `ELOQUENT_COMPLETE_TOKEN` variable names above are a pre-implementation sketch
+> from before the service was renamed to `jobs`. These env names have never been
+> implemented in code. Do **not** rename them — they are aspirational placeholders
+> in an unbuilt composition root. The actual deployed service uses `ELOQUENT_SERVICE=jobs`
+> (singular, see `dev/SERVICE_ACTIVATION.md`).
 
 `ELOQUENT_SERVICES` is the activation list. For each entry the composition root either imports the service's handlers (`local`) or builds a proxy handler from the service's URL and token (`remote`). A service that is neither local nor remote is simply absent, and its tools 404 if a surface tries to call them.
 
@@ -75,9 +82,9 @@ Everything below that root already lives in `lib/`. The root is glue, not logic.
 
 ## Database scope
 
-There is one database. Inside it each service owns a Postgres schema named after the service: `polls`, `complete`, `surfaces`, and so on for anything added later. The schema name matches the `lib/<service>` directory name, so the same word identifies a service in the repo, in `scope.sh`, and in the database.
+There is one database. Inside it each service owns a Postgres schema named after the service: `polls`, `jobs`, `surfaces`, and so on for anything added later. The schema name matches the `lib/<service>` directory name, so the same word identifies a service in the repo, in `scope.sh`, and in the database.
 
-Reads are open. Every service connects with a role that can `SELECT` across all schemas, so the completion service can read poll results, the polls service can read completion usage, and cross-service queries need no special plumbing.
+Reads are open. Every service connects with a role that can `SELECT` across all schemas, so the jobs service can read poll results, the polls service can read job usage, and cross-service queries need no special plumbing.
 
 Writes are closed to the owner. A service may only `INSERT`, `UPDATE`, `DELETE`, and run DDL inside its own schema. This is enforced in the database with per-service roles, not in application code, so a bug or a rogue query cannot write across the boundary.
 
@@ -86,9 +93,9 @@ Writes are closed to the owner. A service may only `INSERT`, `UPDATE`, `DELETE`,
 CREATE ROLE polls_svc LOGIN PASSWORD '...';
 
 -- Read access to the whole database.
-GRANT USAGE ON SCHEMA polls, complete, surfaces TO polls_svc;
-GRANT SELECT ON ALL TABLES IN SCHEMA polls, complete, surfaces TO polls_svc;
-ALTER DEFAULT PRIVILEGES IN SCHEMA polls, complete, surfaces
+GRANT USAGE ON SCHEMA polls, jobs, surfaces TO polls_svc;
+GRANT SELECT ON ALL TABLES IN SCHEMA polls, jobs, surfaces TO polls_svc;
+ALTER DEFAULT PRIVILEGES IN SCHEMA polls, jobs, surfaces
   GRANT SELECT ON TABLES TO polls_svc;
 
 -- Write access only inside its own schema.
@@ -98,7 +105,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA polls
   GRANT INSERT, UPDATE, DELETE ON TABLES TO polls_svc;
 ```
 
-Each service connects with its own role even when several services share one process. The connection string sets `search_path` to the service schema so unqualified table names resolve to the right place, while fully qualified names (`complete.usage`) reach across for reads.
+Each service connects with its own role even when several services share one process. The connection string sets `search_path` to the service schema so unqualified table names resolve to the right place, while fully qualified names (`jobs.jobs`) reach across for reads.
 
 A subtlety worth stating: the write boundary is per service, not per process. Two co-deployed services in the same image still use separate database roles and separate connections. Co-location is a deployment convenience and never widens what a service may write.
 
@@ -106,7 +113,7 @@ A subtlety worth stating: the write boundary is per service, not per process. Tw
 
 The same service boundary is enforced at two different moments, and that redundancy is deliberate.
 
-At commit time `scripts/scope.sh` keeps a developer working in `lib/polls` from accidentally committing changes to `lib/complete`. That protects the source.
+At commit time `scripts/scope.sh` keeps a developer working in `lib/polls` from accidentally committing changes to `lib/jobs`. That protects the source.
 
 At run time the per-schema database roles keep the polls handlers from writing completion data even though both can read everything. That protects the data.
 

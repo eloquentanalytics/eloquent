@@ -9,7 +9,7 @@ This document describes what exists *today*. It is not a target-state spec.
 | Schema | Owner role | Source of truth | Notes |
 |---|---|---|---|
 | `account` | `account` | `lib/account/src/schema.ts` (`ensureSchema`, runs on boot) | Identity, keys, billing |
-| `complete` | `complete` | `db/bootstrap.sql` (schema only) | No application tables currently. Previously held `eloquentcomplete.api_keys`; that path was removed when `lib/complete/src/auth/pg-store.ts` was deleted in favor of cross-schema reads from `account.api_keys` via `lib/complete/src/auth/account-store.ts`. Schema and role were renamed from `eloquentcomplete` by `db/rename-complete.sql` |
+| `jobs` | `jobs` | `lib/jobs/src/schema.ts` (idempotent, runs on boot) | `jobs` and `audit_events` tables. Rename history: `eloquentcomplete` → `complete` (via `db/rename-complete.sql`) → `jobs` (via `db/rename-complete-to-jobs.sql`) |
 | `polls` | `polls` | `lib/polls/src/db/schema.ts` (Drizzle), migrations in `lib/polls/drizzle/` | Self-contained legacy schema; some tables (`users`, `api_keys`, `processed_events`) duplicate concepts now owned by `account` |
 | `public` | — | — | Unused for application data |
 
@@ -19,10 +19,10 @@ This document describes what exists *today*. It is not a target-state spec.
 
 Each role has full read+write on its own schema. Cross-schema access is `SELECT`-only and is granted only for the documented exceptions listed below. Cross-schema writes are never granted; services delegate mutations through the owning service's HTTP API.
 
-| Reader \ Writer | `polls.*` | `complete.*` | `account.*` |
+| Reader \ Writer | `polls.*` | `jobs.*` | `account.*` |
 |---|---|---|---|
 | `polls` | RW | R | R (exception (b)) |
-| `complete` | R | RW | R (exception (a)) |
+| `jobs` | R | RW | R (exception (a)) |
 | `account` | R (exception (c)) | R (exception (c)) | RW |
 
 ### Cross-schema read exceptions
@@ -31,7 +31,7 @@ The rule is: services read only their own schema. The grants below are explicit 
 
 | ID | Reader | Reads | Reason | Code path |
 |---|---|---|---|---|
-| (a) | `complete` | `account.api_keys`, `account.specialists` | Hot auth path — every authenticated request must validate a bearer token; HTTP delegation would add a network hop per call | `lib/complete/src/auth/account-store.ts` |
+| (a) | `jobs` | `account.api_keys`, `account.specialists` | Hot auth path — every authenticated request must validate a bearer token; HTTP delegation would add a network hop per call | `lib/jobs/src/auth/account-store.ts` |
 | (b) | `polls` | `account.api_keys`, `account.specialists` | Same as (a) | `lib/polls/src/lib/account-reads.ts` |
 | (c) | `account` | `polls.*`, `complete.*` | Cross-reference reads for migration tooling and operator inspection. Not a hot path | — |
 
@@ -81,23 +81,13 @@ Webhook idempotency. Used by Stripe webhook handler to deduplicate event deliver
 | `event_type` | `text` | no | — | Event category |
 | `processed_at` | `timestamptz` | no | `now()` | |
 
-## `complete` schema
+## `jobs` schema
 
-DDL: `db/bootstrap.sql` provisions the schema and role. **No application tables are currently created by code.** The previous `eloquentcomplete.api_keys` table (created by the deleted `lib/complete/src/auth/pg-store.ts`) has been superseded by cross-schema reads from `account.api_keys` (`lib/complete/src/auth/account-store.ts`).
+DDL: `lib/jobs/src/schema.ts` (idempotent, runs on boot). Owns the `jobs` and `audit_events` tables.
 
-The schema is retained because the deployment still uses the `complete` role for its database connection, and the role needs to own a schema even if no tables live in it yet. Future complete-owned tables (run state, idempotency, queue persistence) will land here.
+Rename history: originally `eloquentcomplete`, renamed to `complete` by `db/rename-complete.sql`, then renamed to `jobs` by `db/rename-complete-to-jobs.sql`. Environments provisioned before either rename must run the relevant script(s) once before re-running `db/bootstrap.sql`.
 
-Schema and role were renamed from `eloquentcomplete` to `complete` by `db/rename-complete.sql`. Environments provisioned before the rename must run that script once before re-running `db/bootstrap.sql`.
-
-Non-Postgres state used by the complete service:
-
-| Key prefix | Purpose | Source |
-|---|---|---|
-| `eq:job:{id}` | Job hash (request, result, status, attempts, timestamps) | `lib/complete/src/queue/client.ts` |
-| `eq:queue:pending` | Sorted set of available jobs, scored by `nextAttemptAt` | `lib/complete/src/queue/client.ts` |
-| `eq:set:processing` | Set of in-flight job IDs | `lib/complete/src/queue/client.ts` |
-
-The complete service also caches API key validations in process memory (`lib/complete/src/auth/cache.ts`, TTL `KEY_CACHE_TTL_MS`, default 60 s) — not in Redis.
+The jobs service caches API key validations in process memory (`lib/jobs/src/auth/cache.ts`, TTL `KEY_CACHE_TTL_MS`, default 60 s) — not in Redis.
 
 ## `polls` schema
 
@@ -270,15 +260,15 @@ User-to-result subscription mapping. Drives the "results I'm watching" surface.
 
 | Reader | Query | Purpose |
 |---|---|---|
-| `complete` | `SELECT … FROM account.api_keys k LEFT JOIN account.specialists s …` | Hot auth path — exception (a) (`lib/complete/src/auth/account-store.ts`) |
+| `jobs` | `SELECT … FROM account.api_keys k LEFT JOIN account.specialists s …` | Hot auth path — exception (a) (`lib/jobs/src/auth/account-store.ts`) |
 | `polls` | `SELECT … FROM account.api_keys k JOIN account.specialists s …` | Hot auth path — exception (b) (`lib/polls/src/lib/account-reads.ts`) |
 
-Writes never cross schemas. Polls delegates account-domain writes (specialist upsert, key issue/revoke, Stripe customer ensure, balance, meter, credit grant) over HTTP via `lib/polls/src/lib/account-client.ts`. Complete delegates key issue/revoke through `lib/complete/src/auth/account-client.ts` (calling account's `POST /api/keys`, `GET /api/keys`, `DELETE /api/keys/:id`). The hot read path stays direct under exception (a).
+Writes never cross schemas. Polls delegates account-domain writes (specialist upsert, key issue/revoke, Stripe customer ensure, balance, meter, credit grant) over HTTP via `lib/polls/src/lib/account-client.ts`. Jobs delegates key issue/revoke through `lib/jobs/src/auth/account-client.ts` (calling account's `POST /api/keys`, `GET /api/keys`, `DELETE /api/keys/:id`). The hot read path stays direct under exception (a).
 
 ## Known duplication / migration in flight
 
 | Concept | Authoritative location | Shadow copy | Status |
 |---|---|---|---|
 | Identity | `account.specialists` | `polls.users` | Polls still writes to its own `users`; reads from account for auth. Full retirement of `polls.users` is a polls refactor not yet scheduled |
-| API keys | `account.api_keys` | `polls.api_keys` | Same as above. Both polls and complete authenticate against `account.api_keys`; `polls.api_keys` is not actively used on the auth hot path |
+| API keys | `account.api_keys` | `polls.api_keys` | Same as above. Both polls and jobs authenticate against `account.api_keys`; `polls.api_keys` is not actively used on the auth hot path |
 | Webhook idempotency | `account.processed_events` (Stripe), `polls.processed_events` (polls-handled webhooks) | — | Owned by whichever service handles the webhook endpoint. Not a duplicate per se — different events |

@@ -6,7 +6,7 @@ The goal is to move provider execution out of `complete` without breaking curren
 
 ## Current State
 
-`complete` currently owns too much of the execution path. `lib/complete/src/handler.ts` validates model capabilities, transforms requests, applies synthetic search, and dispatches directly to LiteLLM using `litellmBaseUrl` and `litellmApiKey`. `lib/complete/src/main.ts` loads model profiles from LiteLLM, builds the in-memory `ModelRegistry`, mounts `/v1/models`, and starts the optional Redis queue worker. The queue worker also calls `handleChatCompletion`, so async jobs still execute inside `complete`.
+`complete` currently owns too much of the execution path. `lib/jobs/src/handler.ts` validates model capabilities, transforms requests, applies synthetic search, and dispatches directly to LiteLLM using `litellmBaseUrl` and `litellmApiKey`. `lib/jobs/src/main.ts` loads model profiles from LiteLLM, builds the in-memory `ModelRegistry`, mounts `/v1/models`, and starts the optional Redis queue worker. The queue worker also calls `handleChatCompletion`, so async jobs still execute inside `complete`.
 
 `account` is already the right place for specialists, API keys, roles, Stripe customers, credit grants, balance checks, and meter events. The current schema has `specialists`, `api_keys`, and `processed_events`. Polls and complete read account keys directly for hot auth, while polls delegates account writes over HTTP.
 
@@ -57,14 +57,14 @@ Phase 1 isolates `complete` from provider execution while preserving current beh
 
 ### Complete Work
 
-Add a provider-neutral execution interface inside `lib/complete`.
+Add a provider-neutral execution interface inside `lib/jobs`.
 
 Suggested files:
 
-- `lib/complete/src/execution/types.ts`
-- `lib/complete/src/execution/litellm-executor.ts`
-- `lib/complete/src/execution/run-client.ts`
-- `lib/complete/src/execution/long-poll.ts`
+- `lib/jobs/src/execution/types.ts`
+- `lib/jobs/src/execution/litellm-executor.ts`
+- `lib/jobs/src/execution/run-client.ts`
+- `lib/jobs/src/execution/long-poll.ts`
 
 The first implementation can still call LiteLLM. The important change is that `handleChatCompletion` stops constructing the LiteLLM URL directly. It should call an executor interface that accepts the transformed request and returns an OpenAI-shaped response or a provider-neutral error.
 
@@ -92,9 +92,9 @@ Create a provider-neutral registry client interface in `complete`.
 
 Suggested files:
 
-- `lib/complete/src/registry/client.ts`
-- `lib/complete/src/registry/types.ts`
-- `lib/complete/src/registry/litellm-source.ts`
+- `lib/jobs/src/registry/client.ts`
+- `lib/jobs/src/registry/types.ts`
+- `lib/jobs/src/registry/litellm-source.ts`
 
 The initial source can still be LiteLLM `/model/info`. The public type should not expose LiteLLM-specific names to request handlers. Keep `/v1/models` compatible for `polls`.
 
