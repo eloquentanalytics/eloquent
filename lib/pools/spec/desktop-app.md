@@ -868,9 +868,38 @@ truthfulness:
 }
 ```
 
-Canonicalization rule: JSON with sorted keys and no whitespace, UTF-8
-encoded. The same canonical bytes are hashed on both ends so an
-auditor can replay the verification.
+Canonicalization rule (RFC 8785 JCS-style): the envelope — and any
+nested JSON hashed into it (`promptHash`, `outputHash`) — is re-emitted
+to a single deterministic byte form that BOTH the Swift desktop app and
+the Go CLI must produce identically. The same canonical bytes are hashed
+on both ends so an auditor can replay the verification. The rules are:
+
+- **Sorted keys.** Object members are emitted in ascending order of
+  their UTF-16 code-unit key (lexicographic by Unicode code point for
+  the ASCII key set used here); applied recursively to nested objects.
+- **No whitespace.** No spaces, tabs, or newlines between tokens —
+  `{"a":1,"b":2}`, never `{ "a": 1, "b": 2 }`.
+- **UTF-8.** The canonical form is UTF-8 bytes; non-ASCII characters
+  (e.g. `é`, `中`, emoji) are emitted literally, not `\uXXXX`-escaped.
+- **No HTML escaping.** The characters `<`, `>`, and `&` are emitted
+  **literally** — NOT as `<`, `>`, `&`. (This is the one
+  place a naive `encoding/json` Marshal in Go diverges from Swift's
+  `JSONEncoder`; the Go side must disable HTML escaping.)
+- **No slash escaping.** `/` is emitted literally, never `\/`.
+- **Minimal string escaping only.** Inside strings, only the mandatory
+  JSON escapes are used: `\"`, `\\`, and the control-character escapes
+  (`\n`, `\r`, `\t`, `\b`, `\f`, and `\u00XX` for other C0 controls).
+- **Numbers verbatim.** Numeric tokens are carried through as written
+  in the source JSON; integers are not reformatted as floats and large
+  integers (e.g. `timestampMs`) keep full precision. (The Go side parses
+  with `json.Number` to avoid float re-formatting drift.)
+
+Worked example — the input `{"text":"a<b>c&d"}` canonicalizes to exactly
+the bytes `{"text":"a<b>c&d"}` on both ends, and SHA-256 is computed over
+those bytes. A cross-client contract test fixes representative
+`{input, expectedCanonical}` vectors (including `<` `>` `&`, unicode, and
+numbers) that both the Go and Swift test suites assert against, so the
+two implementations cannot drift.
 
 ### 14.3 Generating an assertion
 
