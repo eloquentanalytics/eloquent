@@ -913,6 +913,15 @@ existing cross-references remain valid.
 
 Unauthenticated. Returns `{ status, service, db, timestamp }`.
 
+**Contract (matches the jobs `/health` platform precedent):**
+
+- `db` — `"ok"` when the `SELECT 1` probe succeeds; `"error"` when it throws.
+- `status` — `"ok"` when `db` is `"ok"`; `"degraded"` when `db` is `"error"`.
+- HTTP status — **200** when `status` is `"ok"`; **503** when `status` is `"degraded"`.
+
+Load balancers and Docker health-checks rely on the 503 to pull the
+container from rotation when Postgres is unreachable.
+
 ### 9.2 `GET /api/models` — list/filter
 
 Auth: any valid bearer.
