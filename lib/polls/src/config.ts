@@ -84,19 +84,6 @@ export const config = {
   STRIPE_PRICE_ID: optional("STRIPE_PRICE_ID"),
   SERVICE_FEE_RATE: parseFloat(optional("SERVICE_FEE_RATE", "0.10")),
 
-  // SIWE (Sign-In with Ethereum)
-  SIWE_DOMAIN: optional("SIWE_DOMAIN"),
-  SIWE_STATEMENT: optional("SIWE_STATEMENT", "Sign in to Eloquent Poll"),
-
-  // x402 (on-chain USDC payments)
-  X402_FACILITATOR_URL: optional("X402_FACILITATOR_URL"),
-  X402_PAY_TO_ADDRESS: optional("X402_PAY_TO_ADDRESS"),
-  X402_NETWORK: optional("X402_NETWORK", "base"),
-
-  // Coinbase Developer Platform (CDP) — required for production x402 facilitator
-  CDP_API_KEY_ID: optional("CDP_API_KEY_ID"),
-  CDP_API_KEY_SECRET: optional("CDP_API_KEY_SECRET"),
-
   // LiteLLM proxy (model registry)
   LITELLM_BASE_URL: optional("LITELLM_BASE_URL"),
 

@@ -78,11 +78,5 @@ export const webhookRateLimit = createRateLimiter("webhook", 60_000, 100, (c) =>
 // MCP: 10 req/min per IP
 export const mcpRateLimit = createRateLimiter("mcp", 60_000, 10, (c) => getClientIp(c));
 
-// Wallet (SIWE): 10 req/min per IP
-export const walletRateLimit = createRateLimiter("wallet", 60_000, 10, (c) => getClientIp(c));
-
-// Deposit (x402): 5 req/min per IP
-export const depositRateLimit = createRateLimiter("deposit", 60_000, 5, (c) => getClientIp(c));
-
 // API Keys CRUD: 20 req/min per user
 export const keysRateLimit = createRateLimiter("keys", 60_000, 20, (c) => getAuth(c)?.specialistId || getClientIp(c));

@@ -55,8 +55,6 @@ vi.mock("../../../src/db.js", () => ({
   users: {},
   pollFeedback: {},
   processedEvents: {},
-  processedDeposits: {},
-  siweNonces: {},
   apiKeys: {},
 }));
 

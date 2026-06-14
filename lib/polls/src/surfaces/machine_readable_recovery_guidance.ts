@@ -27,7 +27,6 @@ const ERROR_CATALOG: Record<string, ProblemDetail> = {
       actions: [
         // Billing endpoints are federated to the account service.
         { type: "add_funds_stripe", description: "Add funds via Stripe checkout", endpoint: "https://account.eloquentanalytics.com/api/checkout", method: "POST" },
-        { type: "add_funds_crypto", description: "Deposit USDC via x402 protocol", endpoint: "https://account.eloquentanalytics.com/api/deposit", method: "POST" },
         { type: "check_balance", description: "Check current balance", endpoint: "https://account.eloquentanalytics.com/api/balance", method: "GET" },
       ],
     },

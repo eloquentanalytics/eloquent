@@ -9,7 +9,7 @@ Status: **partial** — this spec covers **only the authentication surface**.
 > own project. This document is the **first brick** of that migration:
 > it specifies polls' adoption of the shared platform auth module
 > (`eloquentsurfaces/auth`, decision 0001) and nothing else. Polls,
-> billing, surfaces, the MCP transport, SIWE, x402, and the drizzle data
+> billing, surfaces, the MCP transport, and the drizzle data
 > model are **not** specified here yet.
 >
 > **Status: deferred** for everything outside §1–§5 below — the
@@ -280,9 +280,6 @@ Everything else is bug-for-bug compatible with the pre-adoption code.
 | `src/lib/account-reads.ts`    | the `lookupApiKeyFromAccount` half deleted (validator replaces it); `getSpecialistById` migrates to a billing-reads module, behavior unchanged |
 | `src/lib/auth.ts` (session half) | the iron sealing / `getAuthenticatedUser` / cookie helpers deleted — provided by the module. Non-session exports (if any) are preserved by their importers. |
 
-SIWE config vars exist but polls has no SIWE auth routes — SIWE is left
-untouched.
-
 ---
 
 ## 6. POST /api/poll synchronous response — model-count fields
@@ -322,8 +319,8 @@ completes to read them from the stored row.
 >   registry port.
 > - The web gate (`createWebGate`) — polls today gates `/dashboard`
 >   inline; unifying it onto the module is part of the registry port.
-> - Billing, Stripe webhooks, poll lifecycle, MCP transport, SIWE,
->   x402, model registry, and the drizzle data model.
+> - Billing, Stripe webhooks, poll lifecycle, MCP transport,
+>   model registry, and the drizzle data model.
 > - The trinity freeze (`/trinity-commit`): polls cannot honestly freeze
 >   while its tests live under `tests/` (66 legacy files) rather than the
 >   trinity `test/` layout. The freeze lands with the 0002 migration.

@@ -78,7 +78,7 @@ registerSurface({
           dry_run: true,
         },
         authentication: {
-          methods: ["bearer_api_key", "session_cookie", "siwe_wallet"],
+          methods: ["bearer_api_key", "session_cookie"],
           api_key_prefix: "ep_k_",
           create_key_endpoint: "/api/keys",
         },

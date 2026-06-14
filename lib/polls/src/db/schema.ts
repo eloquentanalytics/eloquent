@@ -46,24 +46,6 @@ export const apiKeys = pgTable("api_keys", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
-// x402 deposit idempotency (prevents txHash replay)
-export const processedDeposits = pgTable("processed_deposits", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  txHash: text("tx_hash").unique().notNull(),
-  depositId: text("deposit_id").notNull(),
-  payerAddress: text("payer_address").notNull(),
-  amountUsd: numeric("amount_usd", { precision: 10, scale: 2 }).notNull(),
-  userId: uuid("user_id").notNull().references(() => users.id),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
-
-// SIWE nonces (database-backed for multi-instance safety)
-export const siweNonces = pgTable("siwe_nonces", {
-  nonce: text("nonce").primaryKey(),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
-
 // Poll results
 export const epResults = pgTable("ep_results", {
   id: uuid("id").primaryKey().defaultRandom(),
