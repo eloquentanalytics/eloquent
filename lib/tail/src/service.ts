@@ -9,9 +9,11 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import type { Hono } from "hono";
 import postgres from "postgres";
+import { createLogger } from "eloquentsurfaces";
 import { ensureSchema } from "./schema.js";
 import { createTailApp } from "./app.js";
 import { createJournalReader, LogRingBuffer } from "./journal.js";
+import { makeReaderLogHandlers } from "./reader-logging.js";
 
 export interface ServiceModule {
   name: "tail";
@@ -50,6 +52,8 @@ const service: ServiceModule = {
     const ownerEmail = env.TAIL_OWNER_EMAIL || undefined;
     const secureCookies = nodeEnv === "production";
 
+    const log = createLogger({ service: "tail" });
+
     const sql = postgres(databaseUrl);
 
     await ensureSchema(sql);
@@ -58,6 +62,7 @@ const service: ServiceModule = {
     const ringBuffer = new LogRingBuffer(bufferLines);
 
     // Start journald reader
+    const readerLog = makeReaderLogHandlers(log);
     let journalReader = null;
     try {
       journalReader = createJournalReader({
@@ -67,51 +72,12 @@ const service: ServiceModule = {
           // Connections broadcast is wired up after app creation
           broadcastEntry?.(entry);
         },
-        onError(err) {
-          console.error(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "error",
-              service: "tail",
-              msg: "journald reader error",
-              error: err.message,
-            }),
-          );
-        },
-        onClose(code) {
-          console.warn(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "warn",
-              service: "tail",
-              msg: "journald reader exited",
-              code,
-            }),
-          );
-        },
-        onRestart(attempt, delayMs) {
-          console.warn(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "warn",
-              service: "tail",
-              msg: "journald reader restarting",
-              attempt,
-              delay_ms: delayMs,
-            }),
-          );
-        },
+        onError: readerLog.onError,
+        onClose: readerLog.onClose,
+        onRestart: readerLog.onRestart,
       });
     } catch (err) {
-      console.warn(
-        JSON.stringify({
-          timestamp: new Date().toISOString(),
-          level: "warn",
-          service: "tail",
-          msg: "journald reader not available (dev mode?)",
-          error: (err as Error).message,
-        }),
-      );
+      log.warn({ error: (err as Error).message }, "journald reader not available (dev mode?)");
     }
 
     const { app, connections, injectWebSocket } = createTailApp({
@@ -130,6 +96,7 @@ const service: ServiceModule = {
       auth0Secret,
       secureCookies,
       ownerEmail,
+      logger: log,
     });
 
     // Wire broadcast from journal reader to connection tracker
@@ -150,7 +117,7 @@ const service: ServiceModule = {
         humanWebDir: join(webRoot, "human"),
       });
     } catch {
-      console.warn("tail: web surfaces not mounted (distributions not found)");
+      log.warn("tail: web surfaces not mounted (distributions not found)");
     }
 
     // Attach cleanup to process signals
