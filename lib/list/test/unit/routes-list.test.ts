@@ -479,4 +479,482 @@ describe("list routes", () => {
       expect(body.error).toBe("Master key required");
     });
   });
+
+  // ---------------------------------------------------------------------------
+  // POST /api/list/:slug/refresh — no-runner branch
+  // ---------------------------------------------------------------------------
+
+  describe("POST /api/list/:slug/refresh (no runner — SPEC §2.4)", () => {
+    it("returns 503 when no runner is configured", async () => {
+      const store = createMemoryListStore();
+      // build app WITHOUT a runner
+      const { app } = buildApp({ store });
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+
+      const { status, body } = await jsonRequest(
+        app,
+        "POST",
+        "/api/list/topics/refresh",
+        { body: { sync: true } },
+      );
+      expect(status).toBe(503);
+      expect(body.error).toMatch(/not configured/i);
+    });
+
+    it("returns 404 when the slug does not exist (runner present)", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store, runner: createFakeRunner(store) });
+
+      const { status, body } = await jsonRequest(
+        app,
+        "POST",
+        "/api/list/no-such/refresh",
+        { body: { sync: true } },
+      );
+      expect(status).toBe(404);
+      expect(body.error).toBe("list not found");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // GET /api/list/:slug/runs
+  // ---------------------------------------------------------------------------
+
+  describe("GET /api/list/:slug/runs", () => {
+    it("returns 404 when the slug does not exist", async () => {
+      const { app } = buildApp();
+      const { status, body } = await jsonRequest(
+        app,
+        "GET",
+        "/api/list/no-such/runs",
+      );
+      expect(status).toBe(404);
+      expect(body.error).toBe("list not found");
+    });
+
+    it("returns an empty runs array when no runs have been created", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+
+      const { status, body } = await jsonRequest(app, "GET", "/api/list/topics/runs");
+      expect(status).toBe(200);
+      expect(body.slug).toBe("topics");
+      expect(body.runs).toEqual([]);
+      expect(typeof body.limit).toBe("number");
+      expect(typeof body.offset).toBe("number");
+    });
+
+    it("returns completed run records in the response", async () => {
+      const store = createMemoryListStore();
+      const runner = createFakeRunner(store);
+      const { app } = buildApp({ store, runner });
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+
+      // Kick off a sync run so we have a completed runs row.
+      await jsonRequest(app, "POST", "/api/list/topics/refresh", {
+        body: { sync: true },
+      });
+
+      const { status, body } = await jsonRequest(app, "GET", "/api/list/topics/runs");
+      expect(status).toBe(200);
+      expect(body.runs).toHaveLength(1);
+      const run = body.runs[0];
+      expect(run.slug).toBe("topics");
+      expect(typeof run.id).toBe("string");
+      expect(typeof run.started_at).toBe("string");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // GET /api/list/:slug/runs/:run_id
+  // ---------------------------------------------------------------------------
+
+  describe("GET /api/list/:slug/runs/:run_id", () => {
+    it("returns 404 when the slug does not exist", async () => {
+      const { app } = buildApp();
+      const { status, body } = await jsonRequest(
+        app,
+        "GET",
+        "/api/list/no-such/runs/some-run-id",
+      );
+      expect(status).toBe(404);
+      expect(body.error).toBe("list not found");
+    });
+
+    it("returns 404 when run_id belongs to a different slug (run/slug mismatch)", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      // Create two lists.
+      await store.createList({
+        slug: "list-a",
+        title: "A",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+      await store.createList({
+        slug: "list-b",
+        title: "B",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+      // Insert a run for list-a.
+      const run = await store.insertRun({ slug: "list-a", trigger: "manual" });
+
+      // Requesting list-b with list-a's run_id must return 404.
+      const { status, body } = await jsonRequest(
+        app,
+        "GET",
+        `/api/list/list-b/runs/${run.id}`,
+      );
+      expect(status).toBe(404);
+      expect(body.error).toBe("run not found");
+    });
+
+    it("returns 404 when run_id does not exist at all", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+
+      const { status, body } = await jsonRequest(
+        app,
+        "GET",
+        "/api/list/topics/runs/00000000-0000-0000-0000-000000000000",
+      );
+      expect(status).toBe(404);
+      expect(body.error).toBe("run not found");
+    });
+
+    it("returns run + candidates payload when the run belongs to the slug", async () => {
+      const store = createMemoryListStore();
+      const runner = createFakeRunner(store);
+      const { app } = buildApp({ store, runner });
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+
+      // Sync refresh so we get a completed run.
+      const { body: refreshBody } = await jsonRequest(
+        app,
+        "POST",
+        "/api/list/topics/refresh",
+        { body: { sync: true } },
+      );
+      const runId = refreshBody.run_id;
+
+      const { status, body } = await jsonRequest(
+        app,
+        "GET",
+        `/api/list/topics/runs/${runId}`,
+      );
+      expect(status).toBe(200);
+      expect(body.slug).toBe("topics");
+      expect(body.run.id).toBe(runId);
+      expect(Array.isArray(body.candidates)).toBe(true);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // DELETE /api/list/:slug
+  // ---------------------------------------------------------------------------
+
+  describe("DELETE /api/list/:slug", () => {
+    it("returns 404 when the slug does not exist", async () => {
+      const { app } = buildApp();
+      const { status, body } = await jsonRequest(
+        app,
+        "DELETE",
+        "/api/list/no-such",
+      );
+      expect(status).toBe(404);
+      expect(body.error).toBe("list not found");
+    });
+
+    it("deletes an existing list and returns { deleted: true, slug }", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+
+      const { status, body } = await jsonRequest(app, "DELETE", "/api/list/topics");
+      expect(status).toBe(200);
+      expect(body.deleted).toBe(true);
+      expect(body.slug).toBe("topics");
+
+      // Confirm the list is actually gone from the store.
+      const gone = await store.getList("topics");
+      expect(gone).toBeNull();
+    });
+
+    it("second delete of the same slug returns 404", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+
+      await jsonRequest(app, "DELETE", "/api/list/topics");
+      const { status } = await jsonRequest(app, "DELETE", "/api/list/topics");
+      expect(status).toBe(404);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // POST /api/list/:slug/items/:id/decision — reject and remove variants
+  // ---------------------------------------------------------------------------
+
+  describe("POST /api/list/:slug/items/:id/decision (reject / remove)", () => {
+    async function seedList(store: ReturnType<typeof createMemoryListStore>) {
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+    }
+
+    it("decision=reject transitions item status to rejected and writes a negative feedback event", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await seedList(store);
+      const pending = await store.insertItem({
+        slug: "topics",
+        label: "Maybe",
+        status: "pending",
+      });
+
+      const { status, body } = await jsonRequest(
+        app,
+        "POST",
+        `/api/list/topics/items/${pending.id}/decision`,
+        { body: { decision: "reject", reason: "not relevant" } },
+      );
+      expect(status).toBe(200);
+      expect(body.item.status).toBe("rejected");
+
+      const negatives = await store.listRecentFeedback("topics", "negative", 10);
+      expect(negatives).toHaveLength(1);
+      expect(negatives[0]!.event.reason).toBe("not relevant");
+      expect(negatives[0]!.event.previouslyConfirmed).toBe(false);
+    });
+
+    it("decision=remove transitions item status to removed and writes a negative feedback event", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await seedList(store);
+      const confirmed = await store.insertItem({
+        slug: "topics",
+        label: "Active Member",
+        status: "confirmed",
+      });
+
+      const { status, body } = await jsonRequest(
+        app,
+        "POST",
+        `/api/list/topics/items/${confirmed.id}/decision`,
+        { body: { decision: "remove", reason: "stale" } },
+      );
+      expect(status).toBe(200);
+      expect(body.item.status).toBe("removed");
+
+      const negatives = await store.listRecentFeedback("topics", "negative", 10);
+      expect(negatives).toHaveLength(1);
+      expect(negatives[0]!.event.previouslyConfirmed).toBe(true);
+    });
+
+    it("decision=remove on a pending item sets previously_confirmed=false", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await seedList(store);
+      const pending = await store.insertItem({
+        slug: "topics",
+        label: "Not Yet Confirmed",
+        status: "pending",
+      });
+
+      const { status, body } = await jsonRequest(
+        app,
+        "POST",
+        `/api/list/topics/items/${pending.id}/decision`,
+        { body: { decision: "remove" } },
+      );
+      expect(status).toBe(200);
+      expect(body.item.status).toBe("removed");
+
+      const negatives = await store.listRecentFeedback("topics", "negative", 10);
+      expect(negatives).toHaveLength(1);
+      // Item was pending, not confirmed, so previouslyConfirmed must be false.
+      expect(negatives[0]!.event.previouslyConfirmed).toBe(false);
+    });
+
+    it("returns 400 for an invalid decision value", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await seedList(store);
+      const item = await store.insertItem({
+        slug: "topics",
+        label: "Thingy",
+        status: "pending",
+      });
+
+      const { status, body } = await jsonRequest(
+        app,
+        "POST",
+        `/api/list/topics/items/${item.id}/decision`,
+        { body: { decision: "approve" } },
+      );
+      expect(status).toBe(400);
+      expect(body.error).toMatch(/decision must be/i);
+    });
+
+    it("returns 404 when the item does not exist", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await seedList(store);
+
+      const { status } = await jsonRequest(
+        app,
+        "POST",
+        "/api/list/topics/items/00000000-0000-0000-0000-000000000000/decision",
+        { body: { decision: "accept" } },
+      );
+      expect(status).toBe(404);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // GET /api/list/:slug — query-param validation (status / limit / since)
+  // ---------------------------------------------------------------------------
+
+  describe("GET /api/list/:slug — query-param validation", () => {
+    async function seedList(store: ReturnType<typeof createMemoryListStore>) {
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+    }
+
+    it("returns 400 for an invalid status value", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await seedList(store);
+
+      const { status, body } = await jsonRequest(
+        app,
+        "GET",
+        "/api/list/topics?status=bogus",
+      );
+      expect(status).toBe(400);
+      expect(body.error).toMatch(/invalid status/i);
+    });
+
+    it("returns 400 for an invalid since timestamp", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await seedList(store);
+
+      const { status, body } = await jsonRequest(
+        app,
+        "GET",
+        "/api/list/topics?since=not-a-date",
+      );
+      expect(status).toBe(400);
+      expect(body.error).toMatch(/invalid since/i);
+    });
+
+    it("accepts valid status values (confirmed, pending, rejected, all)", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await seedList(store);
+
+      for (const s of ["confirmed", "pending", "rejected", "removed", "duplicate", "all"]) {
+        const { status } = await jsonRequest(app, "GET", `/api/list/topics?status=${s}`);
+        expect(status).toBe(200);
+      }
+    });
+
+    it("ignores non-integer limit values and falls back to default", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await seedList(store);
+
+      // Non-integer limit: the route uses parsePositiveInt which returns the
+      // fallback (100) for NaN — so we should still get 200, not 400.
+      const { status, body } = await jsonRequest(
+        app,
+        "GET",
+        "/api/list/topics?limit=abc",
+      );
+      expect(status).toBe(200);
+      // Limit falls back to DEFAULT_ITEM_LIMIT (100).
+      expect(body.limit).toBe(100);
+    });
+
+    it("accepts a valid ISO since timestamp", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store });
+      await seedList(store);
+
+      const { status } = await jsonRequest(
+        app,
+        "GET",
+        "/api/list/topics?since=2024-01-01T00:00:00.000Z",
+      );
+      expect(status).toBe(200);
+    });
+  });
 });
