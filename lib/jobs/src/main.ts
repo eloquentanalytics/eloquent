@@ -13,12 +13,21 @@ import {
 } from "./jobs-routes.js";
 import { mountWeb } from "./web/mount.js";
 import { mountCompleteSurfaces, COMPLETE_VERSION } from "./surfaces-mount.js";
+import { BraveBackend, type SearchBackend } from "./search/index.js";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const port = parseInt(process.env.PORT ?? "3000", 10);
 const eloquentApiKey = process.env.ELOQUENT_API_KEY ?? "";
 const databaseUrl = process.env.DATABASE_URL ?? "";
+/**
+ * §5.4/§5.5 synthetic search — Brave Web Search subscription token. Optional:
+ * when set, `web_search_options`/`web_search`-tool requests run one pre-post
+ * Brave search and have the results folded into the messages (handler.ts).
+ * When unset, the synthetic-search path is off and `web_search_options`
+ * passes through to the worker verbatim.
+ */
+const braveApiKey = process.env.BRAVE_API_KEY ?? "";
 const accountBaseUrl = process.env.ACCOUNT_BASE_URL ?? "";
 const accountApiKey = process.env.ACCOUNT_API_KEY ?? "";
 const accountInternalSecret = process.env.ACCOUNT_INTERNAL_SECRET || undefined;
@@ -79,12 +88,26 @@ const pgPool = new pg.Pool({
 await ensureSchema(pgPool);
 logger.info("complete schema ensured");
 
+// §5.4/§5.5 — synthetic-search backend. Built only when BRAVE_API_KEY is
+// provisioned; otherwise the handler leaves `web_search_options` to pass
+// through to the worker untouched.
+const searchBackend: SearchBackend | undefined = braveApiKey
+  ? new BraveBackend({ apiKey: braveApiKey })
+  : undefined;
+logger.info(
+  { synthetic_search: searchBackend ? "enabled" : "disabled" },
+  searchBackend
+    ? "synthetic search enabled (Brave backend)"
+    : "synthetic search disabled (no BRAVE_API_KEY; web_search_options passes through)",
+);
+
 const handlerDeps: HandlerDeps = {
   pool: pgPool,
   waitBudgetMs,
   pollIntervalMs,
   jobDeadlineMs,
   ...(eloquentApiKey ? { eloquentApiKey } : {}),
+  ...(searchBackend ? { searchBackend } : {}),
   logger,
 };
 

@@ -97,7 +97,7 @@ tests/
 - Capability **detection** for all three axes from the standard OpenAI fields.
 - Capability **compatibility** checking (required / forbidden / optional) per profile.
 - Request‑side **synthesis** for all three capabilities (system‑prompt injection plus field stripping).
-- **Synthetic search pipeline** (`src/search/`): pre‑model Brave Web Search with pluggable `SearchBackend`, 400‑char query derivation, 5 s `AbortController` timeout, 5 min in‑memory TTL‑LRU, XML‑tagged two‑part injection (system `<search_usage>` + user‑message `<search_results>` prelude), graceful empty‑note fallback on every error class, response‑side stripping of stray `<search_query>` echoes. Design notes in `dev/SEARCH.md`.
+- **Synthetic search pipeline** (`src/search/`): pre‑post Brave Web Search with pluggable `SearchBackend`, 400‑char query derivation, 5 s `AbortController` timeout, 5 min in‑memory TTL‑LRU, XML‑tagged two‑part injection (system `<search_usage>` + user‑message `<search_results>` prelude), graceful empty‑note fallback on every error class. Search runs at the job‑post boundary (`src/handler.ts`) so the bound worker claims an already‑grounded request; there is no response‑side search transform in the job board (§5.5). Design notes in `dev/SEARCH.md`.
 - Response‑side **synthesis reconstruction** for `tools` only (regex extraction of `<function_call>` blocks).
 - Unit tests across a 2³ matrix × request variants × synthetic profiles.
 - Contract tests over every search fixture × real‑model profile with a scripted `SearchBackend`.
@@ -112,7 +112,7 @@ tests/
 | G3 | **No model registry.** Nothing maps `request.model` → `ModelProfile`. | Runtime has no way to know what to synthesize. |
 | G4 | `provider_id` is declared on `ModelProfile` but never consulted. | No place to encode per‑provider quirks. |
 | ~~G5~~ | ~~**Streaming unsupported.**~~ **Not planned.** Synthetic reasoning and synthetic tools both require a buffered full response to extract boundary-delimited blocks (`<thinking>`, `<function_call>`). The service accepts `stream: true` and returns the buffered response in a single SSE frame; a true chunked implementation is out of scope for the simplified surface. | — |
-| ~~G6~~ | ~~**Synthetic search is one‑sided.**~~ **Resolved.** Synthetic search now runs pre‑model (§5.4/§5.5): one Brave call → XML‑tagged injection → single model dispatch. Design notes in `dev/SEARCH.md`. | — |
+| ~~G6~~ | ~~**Synthetic search is one‑sided.**~~ **Resolved.** Synthetic search runs pre‑post at the job‑post boundary (§5.4/§5.5): one Brave call → XML‑tagged injection → the grounded request is stored and claimed by the bound worker (one search, one model call). Design notes in `dev/SEARCH.md`. | — |
 | ~~G7~~ | ~~**Synthetic reasoning has no response‑side processing.**~~ **Resolved.** `transformResponse` now extracts `<thinking>...</thinking>` blocks into `message.reasoning_content` and strips them from user‑visible content. Trigger and extraction design in `dev/REASONING.md`. | — |
 | ~~G8~~ | ~~**Single‑tool‑call contract not enforced on the response side.**~~ **Resolved.** `transformResponse` collapses parallel `tool_calls` to the first entry on both synthetic and native paths. | — |
 | ~~G9~~ | ~~**Multi‑turn tool follow‑up not handled.**~~ **Resolved.** `src/transform/conversation.ts` rewrites `assistant.tool_calls` into `<function_call>` blocks and `role: "tool"` messages into `<function_result>` envelopes on a `role: "user"` turn. Synthetic tool‑call IDs are content‑addressed (`call_synthetic_<12‑hex sha256 of name+canonical arguments>`) so identical `(name, arguments)` pairs produce identical IDs across turns. | — |
@@ -177,7 +177,7 @@ tests/
 | `src/registry.ts` | `resolveProfile(modelId): ModelProfile`; pluggable backing store. |
 | `src/providers/*.ts` | One adapter per provider: `normalizeRequest`, `normalizeResponse`, capability quirks. |
 | ~~`src/stream.ts`~~ | **Not planned.** Streaming is buffered‑only (see G5). |
-| ~~`src/search/executor.ts`~~ | **Landed.** Pluggable‑backend web‑search executor for synthetic search (Brave by default). See `dev/SEARCH.md`. |
+| ~~`src/search/executor.ts`~~ | **Landed.** Pluggable‑backend web‑search executor for synthetic search (Brave by default), wired into the sync facade at the job‑post boundary (`src/handler.ts`, before `postJob`). See `dev/SEARCH.md`. |
 | ~~`src/errors.ts`~~ | **Landed** at `src/upstream/errors.ts`. Maps upstream HTTP failures into the OpenAI error envelope. |
 | ~~`src/transform/conversation.ts`~~ | **Landed.** Multi‑turn synthetic‑tool rewriter: flattens `assistant.tool_calls` into `<function_call>` blocks and `role: "tool"` messages into `<function_result>` envelopes (G9). |
 
@@ -220,8 +220,19 @@ Failure throws `IncompatibleRequestError` with a semicolon‑joined error string
 
 ### 5.4 Request transformation
 
+> **Execution boundary (job board).** In the current `lib/jobs` job‑board
+> architecture there is no in‑process LiteLLM dispatch: a request becomes a
+> `jobs` row that a bound worker later claims and runs. "Before the model is
+> called" therefore means **before the job row is stored** — synthetic search
+> runs at the sync‑facade / job‑post boundary (`src/handler.ts`,
+> `handleChatCompletion`, before `postJob`), and the (possibly transformed)
+> request is what gets hashed, inserted, and claimed. Only the synthetic‑search
+> leg of this section is implemented in `lib/jobs`; the reasoning / tools /
+> native‑dispatch / provider‑normalization legs below describe the
+> pre‑restructure `complete` proxy and are not part of the job‑board source.
+
 - If nothing is synthetic, the request is still normalized (`tool_choice` removed, `reasoning_effort` collapsed to on/off) but otherwise passed through.
-- **Synthetic search** removes `web_search_options` and all `web_search`‑typed tools. Search is executed **before** the model is called (§5.5): the service first gathers results, then injects them into the prompt, then dispatches a single synthetic‑search‑free request to the model. No instruction for the model to emit `<search_query>` is needed in the default flow.
+- **Synthetic search** removes `web_search_options` and all `web_search`‑typed tools, then folds search results into the messages **before the job row is stored** (§5.5): the service derives a query from the last user message, runs one Brave call, injects a `<search_usage>` system message plus a `<search_results>` prelude on the last user turn, and stores that grounded, search‑free request. The bound worker then claims a single request that already carries the grounding — one search, one model call, no `<search_query>` loop. Activation is `requested.search && !native.search`; the job board has no model profiles, so `native.search` is always false at the wiring site (the worker is opaque), and activation reduces to "the caller asked for search and a `BRAVE_API_KEY` backend is configured." With no backend configured, `web_search_options` passes through to the worker verbatim. Implemented in `src/search/` (`applySyntheticSearch`); design notes in `dev/SEARCH.md`.
 - **Synthetic reasoning** removes `reasoning_effort` from the outbound request; sets a large `max_tokens` budget (default 16384); appends a chain‑of‑thought suffix to the last user message. Because the surface is binary, there is only one synthesis recipe — no per‑level variants.
 - **Synthetic tools** removes function‑typed tools and any `tool_choice`; injects a system‑prompt clause describing the tool schemas and the `<function_call>` convention. The clause explicitly tells the model to call **at most one** tool or to answer in plain text.
 - Native dispatch also enforces the simplified surface: `tool_choice` is always stripped; `reasoning_effort` for native reasoning models is collapsed to the provider's "high" equivalent when the switch is on and omitted when off; `search_context_size` is dropped.
@@ -231,7 +242,7 @@ Failure throws `IncompatibleRequestError` with a semicolon‑joined error string
 
 - **No synthetic** → pass‑through after provider normalization.
 - **Synthetic tools** → regex‑extract `<function_call>{...}</function_call>` blocks; take the **first valid block only**; populate `choice.message.tool_calls` with that single call; remove all extracted blocks from `content`; set `finish_reason` to `"tool_calls"`. If no valid block parses, the response is returned as plain text unchanged. This enforces the "one tool or raw text" contract from §1a.
-- **Synthetic search** → executed pre‑model as described in §5.4; post‑response, the only synthetic‑search work is stripping any stray `<search_query>` tokens the model might echo. The service does *not* loop: one search, one model call. Implemented in `src/search/` with Brave as the default backend; see `dev/SEARCH.md`.
+- **Synthetic search** → executed pre‑post as described in §5.4: search runs at the job‑post boundary and the grounded request is what the worker claims. The service does *not* loop — one search, one model call. There is **no response‑side search transform** in the job board: the worker's delivered result is returned by the sync facade verbatim (the pre‑restructure `complete` proxy stripped stray `<search_query>` echoes in `transformResponse`; that module does not exist in `lib/jobs`, and because the default flow never instructs the model to emit a `<search_query>` tag there is nothing to strip). Implemented in `src/search/` with Brave as the default backend; see `dev/SEARCH.md`.
 - **Synthetic reasoning** (to implement) → extract `<thinking>` or equivalent blocks; expose them in a dedicated response field (`reasoning_content` to align with DeepSeek, or `reasoning` as LiteLLM surfaces it for o‑series); strip from `content`. Same canonical field whether reasoning was native or synthetic.
 - **Provider normalization** (to implement) → per `provider_id`, fold provider‑specific shapes into the canonical OpenAI shape: Anthropic `content: [{type: "tool_use"}]` → `tool_calls`; DeepSeek `reasoning_content` → canonical reasoning field; multiple native `tool_calls` → first only, to honor the simplified contract.
 
