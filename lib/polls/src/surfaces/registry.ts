@@ -23,6 +23,7 @@ import {
   listSurfaces as neutralListSurfaces,
   collectOpenApiPaths as neutralCollectOpenApiPaths,
   generateSurfacesMarkdown as neutralGenerateSurfacesMarkdown,
+  resetSurfaces as neutralResetSurfaces,
 } from "eloquentsurfaces";
 import type {
   MountContext,
@@ -58,7 +59,7 @@ export type SurfaceRegistration = NeutralSurfaceRegistration;
  * mount cannot live on the neutral registration — it is stashed locally in
  * `mountMap` and replayed by `mountAllSurfaces` through the activation proxy.
  */
-interface HonoSurfaceRegistration {
+export interface HonoSurfaceRegistration {
   metadata: SurfaceMetadata;
   mount?: (app: Hono) => void;
   openapi?: Record<string, object>;
@@ -71,6 +72,19 @@ interface HonoSurfaceRegistration {
  * `mountAllSurfaces` can replay it through the activation proxy.
  */
 const mountMap = new Map<string, NonNullable<HonoSurfaceRegistration["mount"]>>();
+
+/**
+ * Polls-local snapshot of every full registration (metadata + openapi + Hono
+ * mount) keyed by pattern_id, captured as `registerSurface` is called. The
+ * neutral registry carries metadata + openapi and the `mountMap` carries the
+ * Hono mount, but neither alone can be replayed in a chosen order. This snapshot
+ * holds the complete record so `applyCanonicalOrder` can reset the neutral
+ * registry and replay registrations in an explicit sequence — needed because the
+ * catalog (`/api/surfaces`, `llms.txt`, OpenAPI) is rendered in neutral-registry
+ * insertion order, and some surfaces self-register at import time (fixing their
+ * insertion slot) while others are registered explicitly from `index.ts`.
+ */
+const registrations = new Map<string, SurfaceRegistration | HonoSurfaceRegistration>();
 
 /**
  * Register a surface. Metadata + openapi delegate to the neutral registry;
@@ -88,6 +102,9 @@ export function registerSurface(reg: SurfaceRegistration | HonoSurfaceRegistrati
   if (mountMap.has(id) && !process.env.VITEST) {
     throw new Error(`Surface already registered: ${id}`);
   }
+  // Snapshot the full record so the registration can be replayed in a chosen
+  // order by `applyCanonicalOrder`.
+  registrations.set(id, reg);
   // Delegate metadata + openapi to the neutral registry (catalog source of
   // truth). The Hono `mount` is intentionally NOT forwarded: the neutral
   // registry's mountAll would try to call it as a neutral handler. polls mounts
@@ -104,6 +121,46 @@ export function registerSurface(reg: SurfaceRegistration | HonoSurfaceRegistrati
     // Keep the local membership view in lockstep with the neutral registry even
     // for mount-less (declaration-only / metadata-only) surfaces.
     mountMap.delete(id);
+  }
+}
+
+/**
+ * Rebuild the neutral registry (and the polls-local `mountMap`) so that
+ * registrations are ordered exactly as `orderedIds` lists them. The catalog
+ * surfaces (`/api/surfaces`, `llms.txt`, OpenAPI) render in neutral-registry
+ * insertion order; this lets `index.ts` pin that order to a single canonical
+ * sequence regardless of whether a surface self-registered at import time or was
+ * registered explicitly. Pure reordering — the registered set, metadata,
+ * openapi, and Hono mounts are unchanged.
+ *
+ * Any `orderedIds` entry that was never registered is skipped; any registered
+ * surface absent from `orderedIds` is appended afterwards in its original
+ * registration order so nothing is silently dropped.
+ */
+export function applyCanonicalOrder(orderedIds: string[]): void {
+  const seen = new Set<string>();
+  const sequence: string[] = [];
+  for (const id of orderedIds) {
+    if (registrations.has(id) && !seen.has(id)) {
+      seen.add(id);
+      sequence.push(id);
+    }
+  }
+  for (const id of registrations.keys()) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      sequence.push(id);
+    }
+  }
+
+  neutralResetSurfaces();
+  mountMap.clear();
+  for (const id of sequence) {
+    const reg = registrations.get(id)!;
+    neutralRegisterSurface({ metadata: reg.metadata, openapi: reg.openapi });
+    if (reg.mount) {
+      mountMap.set(id, reg.mount as (app: Hono) => void);
+    }
   }
 }
 

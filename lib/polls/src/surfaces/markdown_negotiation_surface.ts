@@ -1,11 +1,11 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { config } from "../config.js";
 import { emitSurfaceEvent, generateRequestId, computeVisitorFingerprint, classifyUserAgent } from "../lib/surface-events.js";
 import { getClientIp } from "../middleware/rate-limit.js";
 import { getAuth } from "eloquentsurfaces/auth";
 
-registerSurface({
+export const markdownNegotiationSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "markdown_negotiation_surface",
     category: "speculative",
@@ -153,4 +153,4 @@ Eloquent Poll exposes multiple interaction surfaces for different agent types an
       });
     });
   },
-});
+};

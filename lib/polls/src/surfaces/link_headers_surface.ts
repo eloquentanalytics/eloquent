@@ -1,11 +1,11 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { config } from "../config.js";
 import { emitSurfaceEvent, generateRequestId, computeVisitorFingerprint, classifyUserAgent } from "../lib/surface-events.js";
 import { getClientIp } from "../middleware/rate-limit.js";
 import { getAuth } from "eloquentsurfaces/auth";
 
-registerSurface({
+export const linkHeadersSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "link_headers_surface",
     category: "emerging",
@@ -89,4 +89,4 @@ registerSurface({
       }
     });
   },
-});
+};

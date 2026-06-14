@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { createHash } from "crypto";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { pageShell, htmlResponse } from "../lib/html-shell.js";
 import { config } from "../config.js";
 import {
@@ -182,7 +182,7 @@ function renderVariantDetail(row: SeoRow, similar: SeoRow[]): string {
 
 // ─── Surface registration ───
 
-registerSurface({
+export const modelVariantSeoSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "model_variant_seo_surface",
     category: "emerging",
@@ -251,4 +251,4 @@ registerSurface({
       });
     });
   },
-});
+};

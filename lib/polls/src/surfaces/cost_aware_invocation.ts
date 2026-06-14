@@ -1,8 +1,8 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { getPreset, DEFAULT_PRESET } from "../lib/dial/presets.js";
 
-registerSurface({
+export const costAwareInvocationSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "cost_aware_invocation",
     category: "emerging",
@@ -78,4 +78,4 @@ registerSurface({
       });
     });
   },
-});
+};

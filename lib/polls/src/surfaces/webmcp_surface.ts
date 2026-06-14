@@ -1,8 +1,8 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { config } from "../config.js";
 
-registerSurface({
+export const webmcpSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "webmcp_surface",
     category: "speculative",
@@ -131,4 +131,4 @@ registerSurface({
       });
     });
   },
-});
+};

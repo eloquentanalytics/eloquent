@@ -1,11 +1,11 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { requireAuth } from "../middleware/auth.js";
 import { getAuth } from "eloquentsurfaces/auth";
 import { executePoll, InsufficientBalanceError } from "../lib/poll-service.js";
 import { parsePollInput } from "../lib/poll-validation.js";
 
-registerSurface({
+export const streamingStatusPartialProgressSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "streaming_status_partial_progress",
     category: "emerging",
@@ -126,4 +126,4 @@ registerSurface({
       });
     });
   },
-});
+};

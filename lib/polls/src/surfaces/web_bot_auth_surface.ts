@@ -1,8 +1,8 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { log } from "../lib/logger.js";
 
-registerSurface({
+export const webBotAuthSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "web_bot_auth_surface",
     category: "speculative",
@@ -91,4 +91,4 @@ registerSurface({
       });
     });
   },
-});
+};

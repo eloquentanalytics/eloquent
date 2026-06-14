@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { createHash } from "crypto";
-import { registerSurface, listSurfaces } from "./registry.js";
+import { listSurfaces } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { htmlResponse } from "../lib/html-shell.js";
 import { SKILL_SLUG, NESTED_SKILL_MIRROR_PATHS } from "./user_home_mirror_skills.js";
 import { fetchModelRegistry, deduplicateModels } from "../lib/model-registry.js";
@@ -142,7 +143,7 @@ function renderResult(id: string): string {
 
 // ─── Surface registration ───
 
-registerSurface({
+export const staticAnonymousHtmlSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "static_anonymous_html",
     category: "emerging",
@@ -183,4 +184,4 @@ registerSurface({
       return htmlResponse(html, 200, headers);
     });
   },
-});
+};

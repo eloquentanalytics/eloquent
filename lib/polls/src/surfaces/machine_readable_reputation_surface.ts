@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { db, epResults } from "../db.js";
 import { sql } from "drizzle-orm";
 
@@ -12,7 +12,7 @@ let reputationCache: CachedReputation | null = null;
 let modelReputationCache: CachedReputation | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
-registerSurface({
+export const machineReadableReputationSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "machine_readable_reputation_surface",
     category: "speculative",
@@ -136,4 +136,4 @@ registerSurface({
       return c.json(data);
     });
   },
-});
+};

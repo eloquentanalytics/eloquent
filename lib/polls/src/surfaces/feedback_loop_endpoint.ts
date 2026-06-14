@@ -1,11 +1,11 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { requireAuth } from "../middleware/auth.js";
 import { getAuth } from "eloquentsurfaces/auth";
 import { db, pollFeedback, epResults } from "../db.js";
 import { eq } from "drizzle-orm";
 
-registerSurface({
+export const feedbackLoopEndpointSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "feedback_loop_endpoint",
     category: "speculative",
@@ -128,4 +128,4 @@ registerSurface({
       });
     });
   },
-});
+};

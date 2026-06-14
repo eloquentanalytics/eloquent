@@ -1,12 +1,12 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { requireAuth } from "../middleware/auth.js";
 import { getAuth } from "eloquentsurfaces/auth";
 import { executePoll, InsufficientBalanceError } from "../lib/poll-service.js";
 import { parsePollInput } from "../lib/poll-validation.js";
 import { config } from "../config.js";
 
-registerSurface({
+export const a2aDelegationSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "a2a_delegation_surface",
     category: "standard",
@@ -171,4 +171,4 @@ registerSurface({
       }
     });
   },
-});
+};
