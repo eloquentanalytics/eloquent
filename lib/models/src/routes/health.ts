@@ -18,12 +18,15 @@ export function createHealthRoutes(db: postgres.Sql): Hono {
       dbStatus = "error";
     }
 
-    return c.json({
-      status: "ok",
-      service: "models",
-      db: dbStatus,
-      timestamp: new Date().toISOString(),
-    });
+    return c.json(
+      {
+        status: dbStatus === "ok" ? "ok" : "degraded",
+        service: "models",
+        db: dbStatus,
+        timestamp: new Date().toISOString(),
+      },
+      dbStatus === "ok" ? 200 : 503,
+    );
   });
 
   return app;
