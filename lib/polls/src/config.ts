@@ -87,12 +87,6 @@ export const config = {
   // LiteLLM proxy (model registry)
   LITELLM_BASE_URL: optional("LITELLM_BASE_URL"),
 
-  // Background Jobs
-  CRON_SECRET: optional("CRON_SECRET"),
-
-  // Admin provisioning
-  ADMIN_SECRET: optional("ADMIN_SECRET"),
-
   // Environment
   NODE_ENV: optional("NODE_ENV", "development"),
 
