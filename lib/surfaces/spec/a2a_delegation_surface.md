@@ -18,20 +18,24 @@
 
 ### description
 
-Google A2A agent card and task endpoint for agent-to-agent delegation
+Google A2A task endpoint for agent-to-agent delegation (agent card discovery is owned by a2a_agent_card)
 
 ### user_story
 
-As a delegating agent on Google A2A, I fetch the agent card and POST tasks to the standard endpoint so I hand off work using the same protocol as other agents, because my orchestrator expects A2A-shaped discovery and execution.
+As a delegating agent on Google A2A, I POST tasks to the standard endpoint so I hand off work using the same protocol as other agents, because my orchestrator expects A2A-shaped execution. Agent card discovery is handled by the a2a_agent_card builtin surface at /.well-known/agent.json.
 
 ### artifacts
 
-- GET /.well-known/agent.json
 - POST /api/a2a/tasks/send
 
 ### detection_rule
 
-GET request to /.well-known/agent.json or POST to /api/a2a/tasks/send
+POST to /api/a2a/tasks/send
+
+### ownership note
+
+`/.well-known/agent.json` is owned exclusively by the `a2a_agent_card` builtin surface.
+The delegation surface does NOT mount that path — it serves only the task endpoint.
 
 ### standard_refs
 

@@ -49,7 +49,7 @@ GET request to /.well-known/agent.json or /.well-known/agent-card.json
 | --- | --- |
 | spec | `spec/a2a_agent_card.md` (this file) |
 | impl | `src/surfaces/a2a_agent_card.ts` |
-| test | no dedicated test yet — **coverage hole** |
+| test | `test/surfaces/a2a-agent-card.test.ts` |
 
 ## Host notes
 
