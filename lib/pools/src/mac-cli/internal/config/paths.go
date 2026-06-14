@@ -1,7 +1,8 @@
 // Package config owns the on-disk locations the CLI reads and writes.
-// Every path is computed from environment variables with documented
-// defaults so test runs can redirect them without touching the user's
-// real Application Support directory.
+// Paths are rooted at a home directory that defaults to the user's home
+// but can be redirected with the ELOQUENT_POOL_HOME environment variable
+// so tests run against a temp dir instead of the real Application
+// Support directory (see paths_test.go).
 package config
 
 import (
