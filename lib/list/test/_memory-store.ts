@@ -342,6 +342,40 @@ export function createMemoryListStore(now: () => Date = () => new Date()): ListS
       return rows.slice(0, limit).map((r) => ({ ...r }));
     },
 
+    async listRecentRejectedCandidates(slug, limit) {
+      // Collect all judge-rejected candidates for this slug.
+      const rejected: CandidateRecord[] = [];
+      for (const c of candidates.values()) {
+        if (c.slug === slug && c.judgeDecision === "reject") rejected.push(c);
+      }
+      // Newest-first, then de-duplicate by normalizedKey (keep newest).
+      rejected.sort((a, b) => {
+        const d = b.createdAt.getTime() - a.createdAt.getTime();
+        if (d !== 0) return d;
+        return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+      });
+      const seen = new Set<string>();
+      const deduped: CandidateRecord[] = [];
+      for (const c of rejected) {
+        if (seen.has(c.normalizedKey)) continue;
+        seen.add(c.normalizedKey);
+        deduped.push(c);
+      }
+      // For each, find the best 'no' vote reasoning.
+      return deduped.slice(0, limit).map((c) => {
+        const candidateVotes: VoteRecord[] = [];
+        for (const v of votes.values()) {
+          if (v.candidateId === c.id) candidateVotes.push(v);
+        }
+        // Highest-confidence 'no' vote with non-null reasoning.
+        const noVotes = candidateVotes
+          .filter((v) => v.verdict === "no" && v.reasoning !== null)
+          .sort((a, b) => b.confidence - a.confidence);
+        const reason = noVotes[0]?.reasoning ?? "";
+        return { label: c.label, reason };
+      });
+    },
+
     // ─── Candidates ───────────────────────────────────────────────────
 
     async insertCandidate(input: InsertCandidateInput) {
