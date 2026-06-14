@@ -80,9 +80,12 @@ describe("human dashboard (web/human/index.html)", () => {
     expect(ct).toMatch(/(text|application)\/javascript/);
   });
 
-  it("GET /app/no-such-file returns 404", async () => {
+  it("GET /app/no-such-file.png returns 404 (unknown static asset with extension)", async () => {
+    // Files with an extension that don't exist still 404 — the SPA fallback
+    // only fires for extensionless paths (client-side routes). An unknown
+    // asset like /app/no-such-file.png should never silently return HTML.
     const app = buildApp();
-    const res = await fetchApp(app, "/app/no-such-file");
+    const res = await fetchApp(app, "/app/no-such-file.png");
     expect(res.status).toBe(404);
   });
 });
