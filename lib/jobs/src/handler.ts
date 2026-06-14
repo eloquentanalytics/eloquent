@@ -3,6 +3,14 @@ import type { Logger } from "pino";
 import type { ChatCompletionRequest, ChatCompletionResponse } from "./types.js";
 import type { RequestContext } from "./observability/context.js";
 import {
+  applySyntheticSearch,
+  requestedSearchFlags,
+  NO_NATIVE_CAPS,
+  type SearchBackend,
+  type SearchResult,
+  type TtlLru,
+} from "./search/index.js";
+import {
   postJob,
   waitForTerminal,
   IdempotencyConflictError,
@@ -20,6 +28,17 @@ export interface HandlerDeps {
   jobDeadlineMs: number;
   logger?: Logger;
   eloquentApiKey?: string;
+  /**
+   * §5.4/§5.5 synthetic-search backend (Brave by default). When present, a
+   * caller request that asks for search (`web_search_options` or a
+   * `web_search`-typed tool) has one search executed pre-post and its
+   * results folded into the messages before the job row is stored. When
+   * absent (no `BRAVE_API_KEY`), `web_search_options` passes through to the
+   * worker verbatim and no synthetic search runs.
+   */
+  searchBackend?: SearchBackend;
+  /** Optional shared in-memory result cache for the synthetic-search path. */
+  searchCache?: TtlLru<SearchResult[]>;
 }
 
 export class JobExpiredError extends Error {
@@ -127,6 +146,33 @@ export async function handleChatCompletion(
     hasIdempotencyKey: !!args.idempotencyKey,
   });
 
+  // §5.4/§5.5 — synthetic search runs at the job-post boundary, before the
+  // row is stored. When a `searchBackend` is configured and the caller asked
+  // for search (`web_search_options` or a `web_search`-typed tool), one Brave
+  // call is made, its results are folded into the messages, and the native-
+  // search fields are stripped so the bound worker runs a single search-free
+  // turn over a request that already carries the grounding. The executor
+  // never throws (every backend error degrades to the empty-note fallback),
+  // so the sync facade is never failed by a search-provider hiccup. With no
+  // backend, `web_search_options` passes through to the worker untouched.
+  let request = args.request;
+  if (deps.searchBackend) {
+    const requested = requestedSearchFlags(request);
+    if (requested.search) {
+      const out = await applySyntheticSearch(
+        request,
+        NO_NATIVE_CAPS,
+        requested,
+        {
+          backend: deps.searchBackend,
+          ...(deps.searchCache ? { cache: deps.searchCache } : {}),
+        },
+      );
+      request = out.request;
+      log?.info({ event: "complete.search.applied" });
+    }
+  }
+
   // §5.3 effective deadline: body override clamped to the ceiling.
   const effectiveDeadlineMs = Math.min(
     args.deadlineMs ?? deps.jobDeadlineMs,
@@ -137,7 +183,7 @@ export async function handleChatCompletion(
     callerSpecialistId: args.callerSpecialistId,
     specialistId: args.specialistId,
     idempotencyKey: args.idempotencyKey,
-    request: args.request,
+    request,
     deadlineMs: effectiveDeadlineMs,
     correlationId: ctx?.correlationId ?? null,
   });
