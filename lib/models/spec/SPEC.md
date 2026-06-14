@@ -993,6 +993,24 @@ Response:
 Auth: any valid bearer. Resolves a named preset or ad-hoc tag query to
 a filtered model list.
 
+**Resolution rules (applied in order):**
+
+1. If `:name` matches a known preset group (§6.2), resolve it as that
+   named preset and return `200`.
+2. If `:name` is an ad-hoc tag expression where **every space-separated
+   token is in `category.tag` dotted form** (per §5.3), resolve it as
+   a tag query and return `200`. The `description` field is set to
+   `"Ad-hoc query: <name>"`.
+3. Otherwise — a bare word that is neither a known preset name nor a
+   fully dotted tag expression — return **`422`**
+   `{"error": "Invalid preset: <name>"}`. Typos and unknown preset
+   names fail loud rather than silently returning zero results.
+
+Ad-hoc tag query syntax follows §6.4: space-separated tokens for AND
+logic, pipe-separated within a token for OR logic. **Every token must
+be in `category.tag` form.** A bare word with no dot is not a valid
+ad-hoc token and is rejected with 422.
+
 Response:
 
 ```json
