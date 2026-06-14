@@ -1,13 +1,15 @@
 /**
- * a2a_delegation_surface — Google A2A agent card and task endpoint for
- * agent-to-agent delegation.
+ * a2a_delegation_surface — Google A2A task endpoint for agent-to-agent
+ * delegation.
  *
- * Serves the A2A agent card at /.well-known/agent.json for discovery, and
- * accepts task submissions at POST /api/a2a/tasks/send. The task endpoint
+ * Accepts task submissions at POST /api/a2a/tasks/send. The task endpoint
  * requires a non-anonymous principal (bearer authentication): requests that
  * resolve to an anonymous principal are rejected with 401. Task messages must
  * carry a text part containing JSON with the tool arguments; the surface
  * dispatches to the first registered tool via ctx.dispatch().
+ *
+ * NOTE: /.well-known/agent.json is owned exclusively by the a2a_agent_card
+ * builtin surface. This surface does NOT mount that path.
  *
  * References:
  * (Google A2A Protocol — https://google.github.io/A2A/)
@@ -22,33 +24,17 @@ export const a2aDelegationSurface: SurfaceRegistration = {
     category: "standard",
     user_types: ["coding_agent"],
     description:
-      "Google A2A agent card and task endpoint for agent-to-agent delegation",
+      "Google A2A task endpoint for agent-to-agent delegation (agent card discovery is owned by a2a_agent_card)",
     user_story:
-      "As a delegating agent on Google A2A, I fetch the agent card and POST tasks to the standard endpoint so I hand off work using the same protocol as other agents, because my orchestrator expects A2A-shaped discovery and execution.",
+      "As a delegating agent on Google A2A, I POST tasks to the standard endpoint so I hand off work using the same protocol as other agents, because my orchestrator expects A2A-shaped execution. Agent card discovery is handled by the a2a_agent_card builtin surface at /.well-known/agent.json.",
     artifacts: [
-      "GET /.well-known/agent.json",
       "POST /api/a2a/tasks/send",
     ],
     detection_rule:
-      "GET request to /.well-known/agent.json or POST to /api/a2a/tasks/send",
+      "POST to /api/a2a/tasks/send",
     standard_refs: ["Google A2A Protocol"],
   },
   openapi: {
-    "/.well-known/agent.json": {
-      get: {
-        operationId: "getA2AAgentCard",
-        summary: "Google A2A agent card",
-        description:
-          "Returns the A2A agent card describing this service's capabilities, skills, and authentication requirements.",
-        tags: ["Agent Discovery"],
-        responses: {
-          "200": {
-            description: "A2A agent card",
-            content: { "application/json": { schema: { type: "object" } } },
-          },
-        },
-      },
-    },
     "/api/a2a/tasks/send": {
       post: {
         operationId: "sendA2ATask",
@@ -83,33 +69,9 @@ export const a2aDelegationSurface: SurfaceRegistration = {
     },
   },
 
-  mount(router, { config }) {
-    // Agent card per Google A2A spec
-    router.get("/.well-known/agent.json", (ctx) => {
-      const tools = collectTools();
-      ctx.setHeader("Cache-Control", "public, max-age=86400");
-      return ctx.json({
-        name: config.serviceName,
-        description: `Agent-facing task delegation surface for ${config.serviceName}.`,
-        url: config.baseUrl.replace(/\/$/, ""),
-        version: "1.0.0",
-        capabilities: {
-          streaming: false,
-          pushNotifications: false,
-        },
-        authentication: {
-          schemes: config.authServer ? ["bearer"] : ["none"],
-        },
-        defaultInputModes: ["application/json"],
-        defaultOutputModes: ["application/json"],
-        skills: tools.map((t) => ({
-          id: t.name,
-          name: t.name,
-          description: t.description,
-          tags: [t.name],
-        })),
-      });
-    });
+  mount(router) {
+    // NOTE: /.well-known/agent.json is owned by the a2a_agent_card builtin surface.
+    // This surface does NOT mount that path to avoid shadowing.
 
     // A2A task endpoint — requires authenticated (non-anonymous) principal
     router.post("/api/a2a/tasks/send", async (ctx) => {
