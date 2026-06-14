@@ -78,6 +78,10 @@ export interface Discoverer {
 // "do not propose these" block. The spec literal is 20.
 const DEDUP_CONTEXT_LIMIT = 20;
 
+// SPEC §4.1 step 1: how many judge-rejected candidates to surface in the
+// "things the user has rejected" block. The spec literal is 10.
+const REJECTED_CONTEXT_LIMIT = 10;
+
 const SYSTEM_PROMPT = [
   "You discover candidates for a curated list.",
   "",
@@ -147,15 +151,27 @@ function formatDoNotProposeBlock(labels: string[]): string {
   return `Things already on the list (do not propose these):\n${lines.join("\n")}`;
 }
 
+function formatJudgeRejectedBlock(
+  rejected: { label: string; reason: string }[],
+): string {
+  if (rejected.length === 0) return "";
+  const lines = rejected.map((r) =>
+    r.reason.trim().length > 0 ? `- ${r.label} — ${r.reason}` : `- ${r.label}`,
+  );
+  return `Things the user has rejected (do not propose these):\n${lines.join("\n")}`;
+}
+
 function composeUserPrompt(args: {
   discoveryPrompt: string;
   doNotProposeBlock: string;
+  judgeRejectedBlock: string;
   positiveBlock: string;
   negativeBlock: string;
   maxCandidates: number;
 }): string {
   const sections: string[] = [args.discoveryPrompt.trim()];
   if (args.doNotProposeBlock.length > 0) sections.push(args.doNotProposeBlock);
+  if (args.judgeRejectedBlock.length > 0) sections.push(args.judgeRejectedBlock);
   if (args.positiveBlock.length > 0) sections.push(args.positiveBlock);
   if (args.negativeBlock.length > 0) sections.push(args.negativeBlock);
   sections.push(
@@ -181,13 +197,14 @@ export function createDiscoverer(deps: DiscoverDeps): Discoverer {
 
         // Step 2: build the "do not propose" block from top-N
         // confirmed items. We over-fetch and use the label only.
-        const confirmed = await store.listConfirmedForDedup(
-          input.slug,
-          DEDUP_CONTEXT_LIMIT,
-        );
+        const [confirmed, recentRejected] = await Promise.all([
+          store.listConfirmedForDedup(input.slug, DEDUP_CONTEXT_LIMIT),
+          store.listRecentRejectedCandidates(input.slug, REJECTED_CONTEXT_LIMIT),
+        ]);
         const doNotProposeBlock = formatDoNotProposeBlock(
           confirmed.map((c) => c.label),
         );
+        const judgeRejectedBlock = formatJudgeRejectedBlock(recentRejected);
 
         // Step 3: pull recent feedback. Over-fetch by 2x so the
         // assembler can drop items that overflow the char budget while
@@ -219,6 +236,7 @@ export function createDiscoverer(deps: DiscoverDeps): Discoverer {
         const userPrompt = composeUserPrompt({
           discoveryPrompt,
           doNotProposeBlock,
+          judgeRejectedBlock,
           positiveBlock: assembled.positives,
           negativeBlock: assembled.negatives,
           maxCandidates: input.maxCandidates,

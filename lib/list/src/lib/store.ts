@@ -271,4 +271,20 @@ export interface ListStore {
    * the candidate set for the removal sweep. Capped by `limit`.
    */
   listConfirmedForRemovalSweep(slug: string, limit: number): Promise<ItemRecord[]>;
+
+  /**
+   * Most-recent judge-rejected candidates for `slug`, de-duplicated by
+   * label, newest-first, capped at `limit` (typically 10). For each
+   * candidate, `reason` is the `reasoning` text from the
+   * highest-confidence `verdict='no'` vote in `votes`; falls back to any
+   * vote with non-null reasoning, then to an empty string.
+   *
+   * Source: `candidates.judge_decision = 'reject'`. Do NOT use
+   * `items.status = 'rejected'` — that is the user-feedback path and
+   * does not carry judge vote reasoning.
+   */
+  listRecentRejectedCandidates(
+    slug: string,
+    limit: number,
+  ): Promise<{ label: string; reason: string }[]>;
 }
