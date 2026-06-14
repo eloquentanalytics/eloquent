@@ -6,11 +6,16 @@ import { config } from "../config.js";
 import { log } from "../lib/logger.js";
 import { accountClient } from "../lib/auth-instances.js";
 import { generateOptionsForQuestion } from "../lib/generate-options.js";
+import { requireSpecialistId } from "../lib/billing-guard.js";
 
 const generateOptions = new Hono();
 const goLog = log.child({ route: "generate-options" });
 
 generateOptions.post("/api/generate-options", requireAuth, async (c) => {
+  // SPEC §1.3a — reject null-specialistId sessions before any billing call.
+  const guard = requireSpecialistId(c);
+  if (guard) return guard;
+
   const auth = getAuth(c);
   const userId = auth?.specialistId ?? "";
   const reqCtx = { requestId: c.get("requestId") };
