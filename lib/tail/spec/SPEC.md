@@ -149,16 +149,24 @@ metadata, and produces the normalized format described in section 6.
 | Container name | Eloquent service |
 |----------------|------------------|
 | `eloquent-account-1` | `account` |
-| `eloquent-complete-1` | `complete` |
-| `eloquent-polls-1` | `polls` |
-| `eloquent-surfaces-1` | `surfaces` |
 | `eloquent-agents-1` | `agents` |
 | `eloquent-caddy-1` | `caddy` |
+| `eloquent-jobs-1` | `jobs` |
+| `eloquent-list-1` | `list` |
+| `eloquent-lookup-1` | `lookup` |
+| `eloquent-models-1` | `models` |
+| `eloquent-polls-1` | `polls` |
 | `eloquent-redis-1` | `redis` |
+| `eloquent-surfaces-1` | `surfaces` |
+| `eloquent-tail-1` | `tail` |
 
 The mapping is prefix-stripping: remove `eloquent-` and the trailing
 `-<N>` replica suffix. If a container name does not match this pattern,
 it is reported as-is.
+
+Note: the container formerly named `eloquent-complete-1` was renamed to
+`eloquent-jobs-1` when the service was renamed from `complete` to `jobs`.
+Logs from this service tag as `service:"jobs"`.
 
 ### 2.5 No remote shipping
 
@@ -938,9 +946,10 @@ Context is sacrificed for density and readability at small sizes:
 
 - **Full-screen log stream** — the entire viewport is the log stream.
   No sidebar, no tabs, no chrome except a minimal top bar. Each line
-  shows: colored severity dot, service name (abbreviated — `cmp`,
-  `pol`, `acc`, `srf`, `agt`, `cdy`, `rds`), and the message text,
-  truncated to fit. Timestamp is omitted from the line; shown on tap.
+  shows: colored severity dot, service name (abbreviated — `acc`,
+  `agt`, `cdy`, `jbs`, `lst`, `lkp`, `mdl`, `pol`, `rds`, `srf`,
+  `tal`), and the message text, truncated to fit. Timestamp is omitted
+  from the line; shown on tap.
 - **Tap to expand** — tapping a line expands it inline to show full
   message, timestamp, request ID, and key structured fields. Tap
   again to collapse.
