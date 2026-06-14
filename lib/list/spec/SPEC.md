@@ -250,6 +250,11 @@ active prompt set.
 
 The "Check again" button. Kicks off a discovery → dedup → judge pass.
 
+> **When the pipeline is unconfigured** (i.e., `JOBS_BASE_URL`, `JOBS_API_KEY`,
+> or `JOBS_SPECIALIST_ID` is absent), this endpoint returns **503**
+> `{"error":"Refresh pipeline not configured"}`. All read endpoints (`GET
+> /api/list/*`) continue to function normally.
+
 **Body:**
 
 ```json
@@ -861,11 +866,11 @@ only when the user signals they want fresh discovery.
 | Variable | Required | Default | Purpose |
 |----------|----------|---------|---------|
 | `DATABASE_URL` | yes | — | Postgres connection (`list` role). |
-| `JOBS_BASE_URL` | yes | — | Origin of the jobs service for single-model calls. (`COMPLETE_BASE_URL` accepted with a deprecation log during the compat window.) |
-| `JOBS_API_KEY` | yes | — | Bearer token for the jobs service. (`COMPLETE_API_KEY` accepted with a deprecation log during the compat window.) |
-| `JOBS_SPECIALIST_ID` | yes | — | Specialist UUID for jobs service-to-service calls. (`COMPLETE_SPECIALIST_ID` accepted with a deprecation log during the compat window.) |
-| `POLLS_BASE_URL` | yes | — | Origin of polls for multi-model fan-out. |
-| `POLLS_API_KEY` | yes | — | Bearer token for polls. |
+| `JOBS_BASE_URL` | no | — | Origin of the jobs service for single-model calls. (`COMPLETE_BASE_URL` accepted with a deprecation log during the compat window.) When the full `JOBS_*` + `POLLS_*` set is absent the discovery/refresh pipeline is disabled and `POST /api/list/:slug/refresh` returns 503; read endpoints are unaffected. |
+| `JOBS_API_KEY` | no | — | Bearer token for the jobs service. (`COMPLETE_API_KEY` accepted with a deprecation log during the compat window.) |
+| `JOBS_SPECIALIST_ID` | no | — | Specialist UUID for jobs service-to-service calls. (`COMPLETE_SPECIALIST_ID` accepted with a deprecation log during the compat window.) |
+| `POLLS_BASE_URL` | no | — | Origin of polls for multi-model fan-out. |
+| `POLLS_API_KEY` | no | — | Bearer token for polls. |
 | `ELOQUENT_API_KEY` | yes | — | Master key for admin routes. |
 | `ACCOUNT_BASE_URL` | no | — | Origin of the account service. When set together with `ACCOUNT_API_KEY`, enables `touchLastUsed` on each valid key (auth.md §3.4). Compose follow-up. |
 | `ACCOUNT_API_KEY` | no | — | Bearer token for the AccountClient (auth.md §6). |
@@ -874,6 +879,7 @@ only when the user signals they want fresh discovery.
 | `PORT` | no | `3000` | HTTP listen port. |
 | `LIST_DISCOVERY_MODEL` | no | `claude-sonnet-4` | Model for the discovery `jobs` call. |
 | `LIST_DEDUP_MODEL` | no | `claude-sonnet-4` | Model for the dedup pairwise `jobs` calls. |
+| `LIST_JUDGE_MODELS` | no | `claude-sonnet-4,gpt-4o,gemini-2-flash` | Comma-separated list of models for the polling judge panel. |
 | `LIST_DEDUP_CONFIDENCE_THRESHOLD` | no | `0.7` | Confidence floor for treating a candidate as a duplicate. |
 | `LIST_JUDGE_PANEL_SIZE` | no | `3` | Number of judges in the polls panel. |
 | `LIST_JUDGE_ACCEPT_THRESHOLD` | no | `0.7` | Avg confidence floor for an `accept` decision. |
@@ -981,7 +987,7 @@ never by import.
 |--------|------|------|-------------|
 | `POST` | `/api/list` | write | Create a list with its four policy prompts. |
 | `PATCH` | `/api/list/:slug/prompts` | write | Update one or more of the four prompts; append to revisions. |
-| `POST` | `/api/list/:slug/refresh` | write | Trigger a discovery → dedup → judge run. |
+| `POST` | `/api/list/:slug/refresh` | write | Trigger a discovery → dedup → judge run. Returns 503 when the jobs/polls runner is not configured (see §2.4, §7). |
 | `POST` | `/api/list/:slug/items/:id/decision` | write | User accepts, rejects, or removes an item. |
 | `DELETE` | `/api/list/:slug` | write | Delete the list and all its rows. |
 | `DELETE` | `/api/list/:slug/feedback` | admin | Drop feedback events before a timestamp. |
