@@ -1,6 +1,6 @@
-import { registerSurface } from "./registry.js";
+import type { SurfaceRegistration } from "eloquentsurfaces";
 
-registerSurface({
+export const surface: SurfaceRegistration = {
   metadata: {
     pattern_id: "llms_txt_and_markdown_docs_surface",
     category: "emerging",
@@ -12,4 +12,4 @@ registerSurface({
     detection_rule: "GET request to /llms.txt or /llms-full.txt",
     standard_refs: ["llms.txt"],
   },
-});
+};

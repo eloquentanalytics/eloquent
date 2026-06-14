@@ -1,6 +1,6 @@
-import { registerSurface } from "./registry.js";
+import type { SurfaceRegistration } from "eloquentsurfaces";
 
-registerSurface({
+export const surface: SurfaceRegistration = {
   metadata: {
     pattern_id: "cli_wrapper",
     category: "standard",
@@ -11,4 +11,4 @@ registerSurface({
     artifacts: ["packages/eloquentpolls/src/cli.ts", "npx eloquentpolls"],
     detection_rule: "Poll requests with surface=cli_wrapper from CLI tool",
   },
-});
+};

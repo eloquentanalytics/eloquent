@@ -1,6 +1,6 @@
-import { registerSurface } from "./registry.js";
+import type { SurfaceRegistration } from "eloquentsurfaces";
 
-registerSurface({
+export const surface: SurfaceRegistration = {
   metadata: {
     pattern_id: "installable_client_libraries",
     category: "standard",
@@ -11,4 +11,4 @@ registerSurface({
     artifacts: ["packages/eloquentpolls/src/index.ts", "packages/eloquentpolls/src/types.ts", "packages/eloquentpolls/package.json"],
     detection_rule: "Poll requests with User-Agent containing eloquentpolls",
   },
-});
+};

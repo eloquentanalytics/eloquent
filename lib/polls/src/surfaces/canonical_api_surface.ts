@@ -1,6 +1,6 @@
-import { registerSurface } from "./registry.js";
+import type { SurfaceRegistration } from "eloquentsurfaces";
 
-registerSurface({
+export const surface: SurfaceRegistration = {
   metadata: {
     pattern_id: "canonical_api_surface",
     category: "standard",
@@ -12,4 +12,4 @@ registerSurface({
     detection_rule: "POST request to /api/poll with JSON body containing question and options",
     standard_refs: ["OpenAPI 3.1"],
   },
-});
+};

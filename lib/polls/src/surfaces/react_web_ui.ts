@@ -1,6 +1,6 @@
-import { registerSurface } from "./registry.js";
+import type { SurfaceRegistration } from "eloquentsurfaces";
 
-registerSurface({
+export const surface: SurfaceRegistration = {
   metadata: {
     pattern_id: "react_web_ui",
     category: "standard",
@@ -11,4 +11,4 @@ registerSurface({
     artifacts: ["/dashboard", "/result/:id", "/pricing"],
     detection_rule: "Poll requests originating from dashboard with surface=react_web_ui",
   },
-});
+};

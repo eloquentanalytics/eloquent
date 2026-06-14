@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import { registerSurface } from "./registry.js";
+import type { SurfaceRegistration } from "eloquentsurfaces";
 import { getTheme } from "../lib/dial/themes.js";
 import { parseParsedPollQuestionOptionsWithLimits } from "../lib/poll-validation.js";
 import { executePoll } from "../lib/poll-service.js";
@@ -43,7 +43,7 @@ export function _resetAnonymousUserCache(): void {
   cachedAnonymousUserId = null;
 }
 
-registerSurface({
+export const surface: SurfaceRegistration = {
   metadata: {
     pattern_id: "free_unauthenticated_quick_poll",
     category: "speculative",
@@ -108,7 +108,7 @@ registerSurface({
     },
   },
   // No mount — route is owned by zero_context_invocation
-});
+};
 
 /** Handle a free unauthenticated quick poll request. Called by zero_context_invocation when no userId is set. */
 export async function handleFreePoll(c: Context): Promise<Response> {

@@ -1,6 +1,6 @@
-import { registerSurface } from "./registry.js";
+import type { SurfaceRegistration } from "eloquentsurfaces";
 
-registerSurface({
+export const surface: SurfaceRegistration = {
   metadata: {
     pattern_id: "zero_context_invocation",
     category: "speculative",
@@ -13,4 +13,4 @@ registerSurface({
   },
   // No openapi — /api/poll is documented by the core OpenAPI spec in openapi.ts
   // No mount — route is owned by src/routes/poll.ts
-});
+};

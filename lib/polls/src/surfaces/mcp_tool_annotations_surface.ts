@@ -1,4 +1,4 @@
-import { registerSurface } from "./registry.js";
+import type { SurfaceRegistration } from "eloquentsurfaces";
 
 // This surface documents the MCP tool annotations applied directly in src/routes/mcp.ts.
 // The actual annotation values are set via the MCP SDK's registerTool options.
@@ -8,7 +8,7 @@ import { registerSurface } from "./registry.js";
 //   get_poll_result: readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=true
 //   get_balance:    readOnlyHint=true, destructiveHint=false, idempotentHint=true, openWorldHint=true
 
-registerSurface({
+export const surface: SurfaceRegistration = {
   metadata: {
     pattern_id: "mcp_tool_annotations_surface",
     category: "emerging",
@@ -20,4 +20,4 @@ registerSurface({
     detection_rule: "MCP tools/list returns tools with annotations object",
     standard_refs: ["MCP 2025-06-18 Specification"],
   },
-});
+};
