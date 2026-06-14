@@ -9,6 +9,7 @@
 
 import { Hono, type MiddlewareHandler } from "hono";
 import { createNodeWebSocket } from "@hono/node-ws";
+import { createLogger } from "eloquentsurfaces";
 import type postgres from "postgres";
 import { randomUUID } from "node:crypto";
 import type { LogEntry, LogRingBuffer } from "../journal.js";
@@ -20,6 +21,10 @@ import {
   type TailFilters,
 } from "../lib/filters.js";
 import type { TailAuth } from "../middleware/auth.js";
+
+// Structured logger for audit-write failures (journald-bound JSON to stdout),
+// consistent with the pino logger used in app.ts / service.ts.
+const log = createLogger({ service: "tail" });
 
 interface TailEndpointDeps {
   db: postgres.Sql;
@@ -95,7 +100,10 @@ export function createTailEndpoint(deps: TailEndpointDeps) {
             userAgent: c.req.header("user-agent") ?? null,
             send,
             close,
-          }).catch(() => {});
+          }).catch((err: unknown) => {
+            log.warn({ err, connId, transport: "websocket" }, "tail_audit_insert_failed_closing");
+            close();
+          });
         },
 
         onMessage(evt, ws) {
@@ -224,6 +232,7 @@ function streamSSE(
         }
 
         // Register connection
+        let keepalive: ReturnType<typeof setInterval>;
         connections.register({
           id: connId,
           whitelistId: auth.whitelistId,
@@ -233,10 +242,14 @@ function streamSSE(
           userAgent: c.req.header("user-agent") ?? null,
           send,
           close,
-        }).catch(() => {});
+        }).catch((err: unknown) => {
+          log.warn({ err, connId, transport: "sse" }, "tail_audit_insert_failed_closing");
+          clearInterval(keepalive);
+          close();
+        });
 
         // Keepalive comments
-        const keepalive = setInterval(() => {
+        keepalive = setInterval(() => {
           try {
             controller.enqueue(encoder.encode(":keepalive\n\n"));
           } catch {
@@ -287,6 +300,7 @@ function streamChunked(
         };
 
         // Register connection
+        let keepalive: ReturnType<typeof setInterval>;
         connections.register({
           id: connId,
           whitelistId: auth.whitelistId,
@@ -296,10 +310,14 @@ function streamChunked(
           userAgent: c.req.header("user-agent") ?? null,
           send,
           close,
-        }).catch(() => {});
+        }).catch((err: unknown) => {
+          log.warn({ err, connId, transport: "chunked" }, "tail_audit_insert_failed_closing");
+          clearInterval(keepalive);
+          close();
+        });
 
         // Keepalive newlines
-        const keepalive = setInterval(() => {
+        keepalive = setInterval(() => {
           try {
             controller.enqueue(encoder.encode("\n"));
           } catch {
