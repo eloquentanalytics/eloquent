@@ -184,11 +184,7 @@ export function createAdminRoutes(deps: { store: ListStore }): Hono {
   });
 
   // DELETE /api/list/:slug/feedback?before=<ts> — drop feedback events
-  // before a given timestamp. The store doesn't currently expose a
-  // typed purge helper, so this route is defensive: it parses the
-  // timestamp, looks up the list, and reports whether the underlying
-  // store has the capability. When the store grows a
-  // `purgeFeedbackBefore` method this route binds to it directly.
+  // older than the given timestamp (SPEC §5.3, §8.2 admin tier).
   app.delete("/api/list/:slug/feedback", async (c) => {
     const slug = c.req.param("slug");
     const beforeParam = c.req.query("before");
@@ -202,19 +198,7 @@ export function createAdminRoutes(deps: { store: ListStore }): Hono {
     const list = await store.getList(slug);
     if (!list) return c.json({ error: "list not found" }, 404);
 
-    const storeWithPurge = store as ListStore & {
-      purgeFeedbackBefore?: (slug: string, before: Date) => Promise<number>;
-    };
-    if (typeof storeWithPurge.purgeFeedbackBefore !== "function") {
-      return c.json(
-        {
-          error:
-            "Feedback purge is not wired in this build — store.purgeFeedbackBefore is undefined",
-        },
-        501,
-      );
-    }
-    const deleted = await storeWithPurge.purgeFeedbackBefore(slug, before);
+    const deleted = await store.purgeFeedbackBefore(slug, before);
     return c.json({ slug, before: before.toISOString(), deleted });
   });
 

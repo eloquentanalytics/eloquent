@@ -997,6 +997,15 @@ export function createPostgresListStore(sql: postgres.Sql): ListStore {
       );
     },
 
+    async purgeFeedbackBefore(slug: string, before: Date) {
+      const rows = await sql`
+        DELETE FROM feedback_events
+         WHERE slug = ${slug} AND created_at < ${before}
+         RETURNING id
+      `;
+      return rows.length;
+    },
+
     // ─── Runs ───────────────────────────────────────────────────────────
 
     async insertRun(input: InsertRunInput) {
