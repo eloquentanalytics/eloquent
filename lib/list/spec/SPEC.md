@@ -408,6 +408,7 @@ canonical_id is the current state.
 | `discovered_by_model` | `text` | nullable — model that surfaced it |
 | `discovery_run_id` | `uuid` | nullable, FK → `runs(id)` |
 | `duplicate_of` | `uuid` | nullable — points to the `canonical_id` of the kept entity |
+| `last_checked_at` | `timestamptz` | nullable — set to `now()` each time the removal sweep examines this row; `NULL` for never-swept items |
 | `created_at` | `timestamptz` | NOT NULL, default `<now>` |
 
 Indexes:
@@ -416,6 +417,8 @@ Indexes:
 - `items_canonical` on `(canonical_id, created_at DESC)` — newest row per
   entity, for status resolution.
 - `items_run` on `(discovery_run_id)` — drill from a run to its items.
+- `items_sweep` on `(slug, status, last_checked_at ASC NULLS FIRST)` WHERE
+  `status = 'confirmed'` — partial index for the removal sweep ordering.
 
 #### 3.2.1 Query contract: canonical-latest semantics
 
@@ -734,10 +737,16 @@ For each confirmed item:
    to the same `canonical_id`.
 
 The removal sweep is run-bounded — at most
-`LIST_REMOVAL_BATCH_SIZE` (default `25`) confirmed items per run, oldest
-first by `last_checked_at` (a small denormalized column added to the
-latest item row per canonical_id). This caps cost and keeps a fresh
-list cheap.
+`LIST_REMOVAL_BATCH_SIZE` (default `25`) confirmed items per run, ordered
+by `last_checked_at ASC NULLS FIRST` (never-checked items first, then
+least-recently-checked). `last_checked_at` is a denormalized
+`timestamptz` column on the `items` table (nullable; `NULL` means the
+item has never been examined by a sweep). After the sweep examines an
+item — whether it is removed or retained — the item's `last_checked_at`
+is set to `now()`, moving it to the back of the rotation. This ensures
+that over successive sweeps all confirmed items are visited, with
+never-checked items always taking priority. This caps cost and keeps
+the rotation fair across all confirmed items.
 
 ---
 

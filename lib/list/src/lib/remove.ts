@@ -6,19 +6,12 @@
 // anything else leaves it confirmed.
 //
 // The sweep is bounded by `batchSize` (LIST_REMOVAL_BATCH_SIZE,
-// default 25) per run to cap cost.
-//
-// SPEC §4.4 specifies "oldest first by last_checked_at". The current
-// ListStore interface (store.ts) does NOT expose last_checked_at —
-// the items table is append-only and we don't denormalize a
-// last_checked_at column yet. As a v1 proxy we use
-// `listConfirmedForRemovalSweep`, which returns the oldest confirmed
-// rows by created_at. This means a freshly-created item gets checked
-// before an old one, and an item that was just checked yesterday but
-// has an early created_at will be re-checked sooner than ideal. This
-// is acceptable for v1 (correctness is unaffected; we just spend a
-// little more on stable items). Switch to a real last_checked_at
-// column when removal cadence becomes load-bearing.
+// default 25) per run to cap cost. Items are selected by
+// `last_checked_at ASC NULLS FIRST` (§4.4): never-checked items come
+// first, then the least-recently-examined. After examining each item
+// (whether removed or retained) the sweep stamps `last_checked_at =
+// now()` via `store.stampRemovalSweepChecked`, rotating those items to
+// the back so successive sweeps advance through the full confirmed set.
 //
 // Never throws — wraps and returns ok=false on unexpected failure.
 
@@ -168,6 +161,10 @@ export function createRemovalSweeper(deps: RemoveSweepDeps): {
           return { ok: true, checked: 0, removed: 0, costUsd: 0 };
         }
 
+        // Track which item ids we actually examined this sweep so we can
+        // stamp them all at the end in a single UPDATE (§4.4 rotation).
+        const examinedIds: string[] = [];
+
         for (const item of items) {
           checked += 1;
 
@@ -193,6 +190,10 @@ export function createRemovalSweeper(deps: RemoveSweepDeps): {
             );
             continue;
           }
+
+          // Mark this item as examined regardless of the verdict below
+          // so the stamp covers both removed and retained items.
+          examinedIds.push(item.id);
 
           // Persist every vote regardless of outcome. The votes table
           // is keyed by candidate_id; removal-sweep votes don't have a
@@ -266,6 +267,27 @@ export function createRemovalSweeper(deps: RemoveSweepDeps): {
                 requestId: input.requestId,
               },
               "list.remove: kept item",
+            );
+          }
+        }
+
+        // §4.4 rotation: stamp last_checked_at on every examined item
+        // so successive sweeps advance to the next un-checked batch.
+        // Fire-and-forget-safe: a stamp failure is non-fatal — the item
+        // will simply be re-checked sooner than ideal (not a correctness
+        // bug). Wrap in try/catch to keep the sweep result clean.
+        if (examinedIds.length > 0) {
+          try {
+            await store.stampRemovalSweepChecked(input.slug, examinedIds, new Date());
+          } catch (err) {
+            log?.warn?.(
+              {
+                slug: input.slug,
+                count: examinedIds.length,
+                error: err instanceof Error ? err.message : String(err),
+                requestId: input.requestId,
+              },
+              "list.remove: stampRemovalSweepChecked failed — items will be re-checked sooner",
             );
           }
         }

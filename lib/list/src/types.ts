@@ -40,6 +40,8 @@ export interface ItemRecord {
   discoveredByModel: string | null;
   discoveryRunId: string | null;
   duplicateOf: string | null;
+  /** §4.4 — set to now() by the removal sweep on every item it examines. NULL = never swept. */
+  lastCheckedAt: Date | null;
   createdAt: Date;
 }
 
