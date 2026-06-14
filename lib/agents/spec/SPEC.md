@@ -736,7 +736,9 @@ Auth: owner of this agent, the agent's own specialist, or master (§4.2
 tenancy check). A cross-tenant owner gets `404`. Returns the full
 definition including `env` (values masked unless caller is owner) and a
 computed `status` (`"enabled"`, `"running"`, `"disabled"`) plus the most
-recent `last_run` summary.
+recent `last_run` summary: `{ id, status, started_at, finished_at,
+duration_ms }` for the most recent `agent_runs` row ordered by
+`started_at DESC`, or `null` when no runs exist yet.
 
 ### 7.8 `GET /api/agents/:id/runs` — run history
 
