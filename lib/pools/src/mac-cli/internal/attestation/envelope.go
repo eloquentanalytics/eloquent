@@ -52,15 +52,17 @@ type Envelope struct {
 }
 
 // CanonicalBytes returns the envelope encoded as JSON with sorted
-// keys and no extra whitespace. Both ends compute SHA-256 over these
-// bytes so verification is reproducible.
+// keys, no extra whitespace, and NO HTML escaping of < > & — the
+// RFC 8785 JCS-style form pinned in desktop-app.md §14.2. Both ends
+// compute SHA-256 over these bytes so verification is reproducible
+// across the Go CLI and the Swift desktop app.
 func (e Envelope) CanonicalBytes() ([]byte, error) {
-	raw, err := json.Marshal(e)
+	raw, err := marshalNoHTMLEscape(e)
 	if err != nil {
 		return nil, fmt.Errorf("envelope marshal: %w", err)
 	}
-	var obj any
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	obj, err := parseJSONPreservingNumbers(raw)
+	if err != nil {
 		return nil, fmt.Errorf("envelope reparse: %w", err)
 	}
 	return canonical(obj), nil
@@ -77,12 +79,13 @@ func (e Envelope) CanonicalHashHex() (string, error) {
 }
 
 // CanonicalJSONSHA256Hex re-encodes an arbitrary JSON body in
-// canonical form (sorted keys, no whitespace) and returns its SHA-256
-// hex. Use this for promptHash / outputHash so the hash is stable
-// across whitespace and key-order differences in the input.
+// canonical form (sorted keys, no whitespace, no HTML escaping;
+// desktop-app.md §14.2) and returns its SHA-256 hex. Use this for
+// promptHash / outputHash so the hash is stable across whitespace and
+// key-order differences in the input and identical to the Swift side.
 func CanonicalJSONSHA256Hex(raw []byte) (string, error) {
-	var obj any
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	obj, err := parseJSONPreservingNumbers(raw)
+	if err != nil {
 		return "", fmt.Errorf("canonical hash: parse: %w", err)
 	}
 	canon := canonical(obj)
@@ -90,12 +93,60 @@ func CanonicalJSONSHA256Hex(raw []byte) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// canonical re-emits a parsed JSON value with sorted object keys and
-// no extraneous whitespace. Recursively walks objects and arrays.
+// parseJSONPreservingNumbers unmarshals into an interface{} tree while
+// keeping numeric tokens as json.Number (their original source text)
+// instead of float64. This avoids float re-formatting drift — large
+// integers like timestampMs keep full precision and integers are not
+// re-emitted in exponent form — so the canonical bytes match Swift's.
+func parseJSONPreservingNumbers(raw []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var obj any
+	if err := dec.Decode(&obj); err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
+
+// marshalNoHTMLEscape encodes v to JSON without HTML-escaping < > &.
+// The default json.Marshal escapes those to < > &, which
+// diverges from Swift's JSONEncoder; SetEscapeHTML(false) matches it.
+func marshalNoHTMLEscape(v any) ([]byte, error) {
+	var sb bytes.Buffer
+	enc := json.NewEncoder(&sb)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	// json.Encoder.Encode appends a trailing newline; trim it.
+	out := sb.Bytes()
+	if n := len(out); n > 0 && out[n-1] == '\n' {
+		out = out[:n-1]
+	}
+	return out, nil
+}
+
+// canonical re-emits a parsed JSON value with sorted object keys, no
+// extraneous whitespace, and no HTML escaping (RFC 8785 JCS-style;
+// desktop-app.md §14.2). Recursively walks objects and arrays.
 func canonical(v any) []byte {
 	var buf bytes.Buffer
 	writeCanonical(&buf, v)
 	return buf.Bytes()
+}
+
+// writeToken writes a single JSON scalar (string, number, etc.) using
+// the non-HTML-escaping encoder so < > & survive literally and the
+// emitted bytes match the Swift canonical form.
+func writeToken(buf *bytes.Buffer, v any) {
+	raw, err := marshalNoHTMLEscape(v)
+	if err != nil {
+		// Unencodable values shouldn't reach here for JSON-parsed
+		// input; emit null to keep output well-formed.
+		buf.WriteString("null")
+		return
+	}
+	buf.Write(raw)
 }
 
 func writeCanonical(buf *bytes.Buffer, v any) {
@@ -108,12 +159,15 @@ func writeCanonical(buf *bytes.Buffer, v any) {
 		} else {
 			buf.WriteString("false")
 		}
+	case json.Number:
+		// Carry the numeric token through verbatim — no float
+		// re-formatting, full integer precision.
+		buf.WriteString(val.String())
 	case float64:
-		raw, _ := json.Marshal(val)
-		buf.Write(raw)
+		// Fallback for trees parsed without UseNumber.
+		writeToken(buf, val)
 	case string:
-		raw, _ := json.Marshal(val)
-		buf.Write(raw)
+		writeToken(buf, val)
 	case map[string]any:
 		keys := make([]string, 0, len(val))
 		for k := range val {
@@ -125,8 +179,7 @@ func writeCanonical(buf *bytes.Buffer, v any) {
 			if i > 0 {
 				buf.WriteByte(',')
 			}
-			raw, _ := json.Marshal(k)
-			buf.Write(raw)
+			writeToken(buf, k)
 			buf.WriteByte(':')
 			writeCanonical(buf, val[k])
 		}
@@ -141,7 +194,6 @@ func writeCanonical(buf *bytes.Buffer, v any) {
 		}
 		buf.WriteByte(']')
 	default:
-		raw, _ := json.Marshal(val)
-		buf.Write(raw)
+		writeToken(buf, val)
 	}
 }
