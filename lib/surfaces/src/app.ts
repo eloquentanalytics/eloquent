@@ -98,6 +98,7 @@ export function createSurfacesApp(config: SurfacesConfig, opts: SurfacesAppOptio
     config: configWithContent,
     telemetry: opts.telemetry ?? defaultSink,
     resolvePrincipal: async (): Promise<Principal> => ({ kind: "anonymous" }),
+    ...(opts.logger ? { logger: opts.logger } : {}),
   });
 
   registerSurfacesWebSurfaces(app, {

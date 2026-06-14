@@ -732,6 +732,57 @@ surface needs sub-routers and a framework-neutral surface has no way to construc
 one. If a host mounts sub-apps in its own framework code outside the surface
 layer, tracing those is the host/adapter's problem, not the core contract.)
 
+### failure_detail_logging
+
+At the tracer error funnel — the `catch` blocks in `traceTerminal` and
+`tracePassthrough` — AFTER `commonErrorHandler(err, ctx)` runs (so `outcome` is
+set on the context), the tracer emits ONE structured log line to journald for
+every thrown surface or tool failure. This is a platform capability: every host
+service that routes through `mountAll` gets failure-detail logging for free without
+touching its own code.
+
+**Contract:**
+- **Level:** `error` when `outcome === "error"` (5xx / server fault); `warn` when
+  `outcome === "rejected"` (4xx / client fault). Both values come from `classify()`
+  in `errors.ts` via `commonErrorHandler`.
+- **Message:** the static string `"surface failure"`.
+- **Fields** (same names as the `surface_activation` telemetry event):
+  - `surface_id` — `meta.pattern_id`
+  - `request_id` — `ctx.get<string>("requestId")` (may be undefined on very early
+    failures; include when present, omit when absent)
+  - `tool` — `ctx.get<string>("tool")` (undefined for non-tool surfaces; omit
+    when absent)
+  - `error_name` — `err instanceof Error ? err.name : "Error"`
+  - `error_message` — `err instanceof Error ? err.message : String(err)`
+  - `error_stack` — `err instanceof Error ? err.stack : undefined`
+- **Logger:** carried as an optional `logger?: Logger` on the `TraceServices`
+  interface (imported from `./logger.js`). When `TraceServices.logger` is
+  undefined, the tracer logs nothing and does not throw — the field is intentionally
+  optional so existing mount callers and tests work unchanged.
+- **No duplication:** a single shared helper `logFailure(meta, err, ctx, services)`
+  is called from both `traceTerminal` and `tracePassthrough` catch blocks so the
+  two paths stay identical. The helper is an internal function, not exported.
+
+**Wiring:**
+- `TraceServices` gains `logger?: Logger` (import from `./logger.js`).
+- `mountAll` in `registry.ts` accepts an optional `logger` on `MountAllOptions`
+  (non-breaking — defaults to `undefined`) and threads it into the `TraceServices`
+  object it builds.
+- The surfaces package's own standalone server (`src/service.ts`) passes its
+  `createLogger({ service: "surfaces" })` logger into `mountAll` so the
+  capability is live end-to-end for the surfaces site itself.
+- Host service wiring (lib/account, lib/jobs, etc.) is a separate per-service
+  follow-on; each host service must pass its own logger into `mountAll` to enable
+  failure-detail logging for its surfaces.
+
+**What is NOT changed:**
+- `commonErrorHandler` mapping is unchanged; error taxonomy and RFC 9457 body
+  shape are untouched.
+- The `emitOnce` / `TelemetrySink` path is unchanged; the log line is in addition
+  to the telemetry event, not a replacement.
+- `MountAllOptions` callers that do not supply `logger` continue to receive a
+  `TraceServices` with `logger: undefined` and no log lines are emitted.
+
 ## public_api_sketch
 
 ```ts

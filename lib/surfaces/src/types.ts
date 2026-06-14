@@ -421,4 +421,11 @@ export interface MountAllOptions {
   resolvePrincipal?: (ctx: RequestContext) => Promise<Principal>;
   /** Request-side, per-tool presentation keyed by tool name. */
   presenters?: Record<string, Presenter>;
+  /**
+   * Optional pino logger. When provided, every thrown surface/tool failure
+   * emits one structured log line (error for 5xx, warn for 4xx) at the tracer
+   * error funnel. When absent, failure logging is silently skipped — existing
+   * callers are unaffected. See SPEC.md § failure_detail_logging.
+   */
+  logger?: import("./logger.js").Logger;
 }
