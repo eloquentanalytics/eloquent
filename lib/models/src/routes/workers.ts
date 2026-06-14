@@ -118,7 +118,11 @@ export function createWorkerRoutes(deps: WorkerRouteDeps): Hono {
     }
 
     const id = c.req.param("id");
-    const rows = await db`SELECT * FROM workers WHERE id = ${id}`;
+    const rows = await db`
+      SELECT w.* FROM workers w
+      JOIN account.specialists s ON s.id = w.specialist_id
+      WHERE w.id = ${id} AND s.owner_id = ${auth.specialistId}
+    `;
 
     if (rows.length === 0) {
       return c.json({ error: "Worker not found" }, 404);
@@ -135,7 +139,11 @@ export function createWorkerRoutes(deps: WorkerRouteDeps): Hono {
     }
 
     const id = c.req.param("id");
-    const existing = await db`SELECT * FROM workers WHERE id = ${id}`;
+    const existing = await db`
+      SELECT w.* FROM workers w
+      JOIN account.specialists s ON s.id = w.specialist_id
+      WHERE w.id = ${id} AND s.owner_id = ${auth.specialistId}
+    `;
 
     if (existing.length === 0) {
       return c.json({ error: "Worker not found" }, 404);
@@ -166,7 +174,11 @@ export function createWorkerRoutes(deps: WorkerRouteDeps): Hono {
     }
 
     const id = c.req.param("id");
-    const rows = await db`SELECT * FROM workers WHERE id = ${id}`;
+    const rows = await db`
+      SELECT w.* FROM workers w
+      JOIN account.specialists s ON s.id = w.specialist_id
+      WHERE w.id = ${id} AND s.owner_id = ${auth.specialistId}
+    `;
 
     if (rows.length === 0) {
       return c.json({ error: "Worker not found" }, 404);
