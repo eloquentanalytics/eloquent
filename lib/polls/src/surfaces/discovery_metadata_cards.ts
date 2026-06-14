@@ -1,7 +1,7 @@
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 import { listSurfaces } from "./registry.js";
 
-registerDocumentSurface({
+export const discoveryMetadataCardsSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "discovery_metadata_cards",
     category: "emerging",

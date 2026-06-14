@@ -1,7 +1,7 @@
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 import { config } from "../config.js";
 
-registerDocumentSurface({
+export const asyncapiEventApiSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "asyncapi_event_api_surface",
     category: "emerging",

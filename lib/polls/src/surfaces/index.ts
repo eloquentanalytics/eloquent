@@ -1,68 +1,54 @@
 /**
- * Surface registration for lib/polls (debulk_4 #6, #7).
+ * Surface registration for lib/polls (debulk_4 #6, #7, #9).
  *
- * Two registration paths:
+ * Every surface module — metadata-only (Category-A), document (Category-B),
+ * custom-route (Category-C), header (Category-D), and declaration-only
+ * (Category-E) — exports a neutral registration object: a neutral
+ * `SurfaceRegistration` for mount-less surfaces, or a polls
+ * `HonoSurfaceRegistration` for the ones carrying a `mount(app: Hono)` closure.
+ * NOTHING self-registers at import time. They are gathered into the explicit
+ * arrays below and registered here in one place. This makes the registration
+ * list visible and explicit, matching the pattern `lib/surfaces` already uses
+ * for its own `builtinSurfaces` array.
  *
- * 1. Category-B (document) and Category-D (header/middleware) modules are
- *    **self-registering side-effect imports** — they call
- *    `registerDocumentSurface` or `registerSurface` at import time.
- *
- * 2. Category-A (metadata-only), Category-C (custom-route), and Category-E
- *    (declaration-only) modules export a neutral registration object instead of
- *    calling `registerSurface` themselves. They are gathered into the explicit
- *    arrays below and registered here in one place. This makes the registration
- *    list visible and explicit, matching the pattern `lib/surfaces` already uses
- *    for its own `builtinSurfaces` array, and is what lets a later task delete
- *    polls' private registry.
+ * Document surfaces are built by `documentSurfaceRegistration` (the polls
+ * adapter over the shared `documentSurface` factory) and exported as
+ * `xxxSurface` objects, the same exported-object form the custom-route and
+ * metadata-only modules use.
  *
  * Because the catalog (`/api/surfaces`, `llms.txt`, OpenAPI) renders in
- * registration order, and the two paths above interleave (self-registering
- * imports run first), the final `applyCanonicalOrder` call pins the registry to
- * the exact original sequence so the catalog output is byte-identical.
+ * registration order, the final `applyCanonicalOrder` call pins the registry to
+ * the exact original sequence so the catalog output is byte-identical regardless
+ * of the array ordering below.
  */
 
 import { registerSurface, applyCanonicalOrder } from "./registry.js";
 
 // ---------------------------------------------------------------------------
-// Category-B/D: self-registering side-effect imports (order preserved)
+// Explicit registration arrays. Every module exports a neutral registration
+// object (metadata-only and declaration-only export a neutral
+// `SurfaceRegistration`; document, custom-route, and header surfaces export a
+// polls `HonoSurfaceRegistration` carrying a `mount(app: Hono)` closure). They
+// are registered below — nothing self-registers at import time.
 //
-// These remaining document (registerDocumentSurface) and header/middleware
-// modules still self-register at import time. The custom-route modules that
-// used to live here (Category-C) are now neutral exported objects gathered into
-// the explicit array below.
-// ---------------------------------------------------------------------------
-
-// Phase 1: Standard patterns — document surfaces
-import "./robots_txt_surface.js";
-import "./sitemap_xml_surface.js";
-
-// Phase 2: Emerging patterns — document + header surfaces
-import "./schema_first_routing_descriptions.js";
-import "./discovery_metadata_cards.js";
-import "./machine_readable_recovery_guidance.js";
-import "./api_catalog_surface.js";
-import "./mcp_server_card_surface.js";
-import "./agent_skills_index_surface.js";
-import "./a2a_agent_card_alias_surface.js";
-import "./asyncapi_event_api_surface.js";
-
-// Phase 3: Speculative patterns — document surfaces
-import "./behavioral_profile_risk_posture.js";
-
-// Phase 4: Payment & Identity — all billing/wallet surfaces moved to the account
-// service (account.eloquentanalytics.com). polls no longer mounts customer-facing
+// Payment & Identity: all billing/wallet surfaces moved to the account service
+// (account.eloquentanalytics.com). polls no longer mounts customer-facing
 // billing or wallet endpoints.
+// ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// Category-A (metadata-only) + Category-C (custom-route) + Category-E
-// (declaration-only): explicit array
-//
-// Custom-route modules (POST/auth/SSE/path-param/async-DB/dynamic-route) that
-// the metadata factory cannot host export a neutral `HonoSurfaceRegistration`
-// object (metadata + openapi? + mount(app)). They are listed alongside the
-// metadata-only surfaces and registered here in one place. `registerSurface`
-// stashes their Hono mount for `mountAllSurfaces` to replay.
-// ---------------------------------------------------------------------------
+// Cat-B: document surfaces — neutral HonoSurfaceRegistration objects built by
+// documentSurfaceRegistration (over the shared documentSurface factory).
+import { robotsTxtSurface } from "./robots_txt_surface.js";
+import { sitemapXmlSurface } from "./sitemap_xml_surface.js";
+import { schemaFirstRoutingDescriptionsSurface } from "./schema_first_routing_descriptions.js";
+import { discoveryMetadataCardsSurface } from "./discovery_metadata_cards.js";
+import { machineReadableRecoveryGuidanceSurface } from "./machine_readable_recovery_guidance.js";
+import { apiCatalogSurface } from "./api_catalog_surface.js";
+import { mcpServerCardSurface } from "./mcp_server_card_surface.js";
+import { agentSkillsIndexSurface } from "./agent_skills_index_surface.js";
+import { a2aAgentCardAliasSurface } from "./a2a_agent_card_alias_surface.js";
+import { asyncapiEventApiSurface } from "./asyncapi_event_api_surface.js";
+import { behavioralProfileRiskPostureSurface } from "./behavioral_profile_risk_posture.js";
 
 import { surface as canonicalApiSurface } from "./canonical_api_surface.js";
 import { surface as cliWrapperSurface } from "./cli_wrapper.js";
@@ -99,6 +85,25 @@ import { typedClientDownloadSurface } from "./typed_client_download_surface.js";
 import { userHomeMirrorSkillsSurface } from "./user_home_mirror_skills.js";
 import { webBotAuthSurface } from "./web_bot_auth_surface.js";
 import { webmcpSurface } from "./webmcp_surface.js";
+
+// Document surfaces (Cat-B), registered in the same order they previously
+// self-registered (Phase 1 → Phase 3) so the catalog ordering is unchanged.
+const documentSurfaces = [
+  // Phase 1: Standard patterns
+  robotsTxtSurface,
+  sitemapXmlSurface,
+  // Phase 2: Emerging patterns
+  schemaFirstRoutingDescriptionsSurface,
+  discoveryMetadataCardsSurface,
+  machineReadableRecoveryGuidanceSurface,
+  apiCatalogSurface,
+  mcpServerCardSurface,
+  agentSkillsIndexSurface,
+  a2aAgentCardAliasSurface,
+  asyncapiEventApiSurface,
+  // Phase 3: Speculative patterns
+  behavioralProfileRiskPostureSurface,
+];
 
 const metadataSurfaces = [
   // Standard
@@ -146,6 +151,10 @@ const customRouteSurfaces = [
   webBotAuthSurface,
 ];
 
+for (const reg of documentSurfaces) {
+  registerSurface(reg);
+}
+
 for (const reg of metadataSurfaces) {
   registerSurface(reg);
 }
@@ -158,11 +167,11 @@ for (const reg of customRouteSurfaces) {
 // Canonical catalog order
 //
 // The catalog (`/api/surfaces`, `llms.txt`, OpenAPI) renders in registration
-// order. Self-registering document/header imports register at import time
-// (before the explicit arrays above), so the raw registration order no longer
-// matches the historical sequence. Pin it back to the exact original order so
-// the catalog output stays byte-identical. This is pure reordering — no surface
-// is added, removed, or changed.
+// order. The explicit arrays above register the document, metadata-only, and
+// custom-route surfaces in that sequence, which does not match the historical
+// catalog order. Pin it back to the exact original order so the catalog output
+// stays byte-identical. This is pure reordering — no surface is added, removed,
+// or changed.
 // ---------------------------------------------------------------------------
 const CANONICAL_SURFACE_ORDER = [
   "typed_client_download",

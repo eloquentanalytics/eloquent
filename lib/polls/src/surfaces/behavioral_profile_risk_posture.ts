@@ -1,4 +1,4 @@
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 
 const PROFILES: Record<string, {
   name: string;
@@ -30,7 +30,7 @@ const PROFILES: Record<string, {
   },
 };
 
-registerDocumentSurface({
+export const behavioralProfileRiskPostureSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "behavioral_profile_risk_posture",
     category: "speculative",

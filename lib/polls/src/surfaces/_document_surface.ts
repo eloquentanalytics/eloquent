@@ -1,30 +1,35 @@
 /**
- * Polls-local adapter that registers a Category-B "document" surface built by
- * the shared `documentSurface` factory in `eloquentsurfaces` (debulk_4 #3).
+ * Polls-local adapter that builds a Category-B "document" surface from the
+ * shared `documentSurface` factory in `eloquentsurfaces` (debulk_4 #3) into the
+ * polls-internal `HonoSurfaceRegistration` shape (debulk_4 #9).
  *
  * The factory produces a framework-NEUTRAL `SurfaceRegistration` whose
  * `mount(router, mountCtx)` runs against a `SurfaceRouter` + neutral
- * `RequestContext`. polls' registry bridge (see `registry.ts`) still mounts
- * surfaces as Hono closures replayed through the activation proxy, so this
- * helper bridges the two: it hands the neutral mount a `SurfaceRouter` backed by
- * the proxied Hono app via `honoAdapter`, threading the `MountContext` the
- * bridge passes (so body builders read `cfg.baseUrl` instead of polls' `config`
- * singleton).
+ * `RequestContext`. polls' registry bridge (see `registry.ts`) mounts surfaces
+ * as Hono closures replayed through the activation proxy, so this helper bridges
+ * the two: it wraps the neutral mount in a `mount(app: Hono)` closure that hands
+ * it a `SurfaceRouter` backed by the proxied Hono app via `honoAdapter`,
+ * threading the `MountContext` the bridge passes (so body builders read
+ * `cfg.baseUrl` instead of polls' `config` singleton).
  *
- * Behavior is byte-identical to the prior hand-written modules: same body, same
+ * Document surfaces no longer self-register at import time: each module now does
+ * `export const xxxSurface = documentSurfaceRegistration({...})` and `index.ts`
+ * gathers them into the single explicit registration array alongside the
+ * metadata-only and custom-route surfaces — so NOTHING self-registers on import.
+ * The returned registration object is byte-identical to what the old
+ * self-registering path passed to `registerSurface`: same body, same
  * `Content-Type` (the adapter's `text()` preserves a pre-set Content-Type
  * verbatim, including the charset casing Hono emits), same `Cache-Control` (or
  * its absence when `cacheControl: null`), same OpenAPI fragment (passed through
  * verbatim as the exact paths map), same `pattern_id`, and the same surface
- * activation event (routes still register through the activation proxy). The
- * factory only removes the per-module registration + header ceremony.
+ * activation event (routes still register through the activation proxy).
  */
 
 import type { Hono } from "hono";
 import { documentSurface } from "eloquentsurfaces";
 import type { DocumentSurfaceSpec, MountContext, SurfacesConfig } from "eloquentsurfaces";
 import { honoAdapter } from "eloquentsurfaces/hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { config } from "../config.js";
 
 /**
@@ -40,14 +45,17 @@ const fallbackConfig: SurfacesConfig = {
 };
 
 /**
- * Build a document surface from `spec` and register it on the polls registry.
- * The neutral mount is replayed against the proxied Hono app so its routes still
- * flow through the activation middleware. The `MountContext` the bridge passes
- * as the second argument carries the live `SurfacesConfig`.
+ * Build a document surface from `spec` into a polls `HonoSurfaceRegistration`.
+ * The neutral mount is wrapped so its routes replay against the proxied Hono app
+ * and still flow through the activation middleware. The `MountContext` the bridge
+ * passes as the second argument carries the live `SurfacesConfig`.
+ *
+ * Returns the registration object; `index.ts` is responsible for registering it
+ * (via `registerSurface`) so the document surfaces no longer self-register.
  */
-export function registerDocumentSurface(spec: DocumentSurfaceSpec): void {
+export function documentSurfaceRegistration(spec: DocumentSurfaceSpec): HonoSurfaceRegistration {
   const reg = documentSurface(spec);
-  registerSurface({
+  return {
     metadata: reg.metadata,
     openapi: reg.openapi,
     // polls' registry types `mount` as `(app: Hono) => void`, but the bridge
@@ -56,5 +64,5 @@ export function registerDocumentSurface(spec: DocumentSurfaceSpec): void {
       const router = honoAdapter(app);
       reg.mount!(router, mountCtx ?? { backend: { handlers: {} }, config: fallbackConfig });
     }) as (app: Hono) => void,
-  });
+  };
 }

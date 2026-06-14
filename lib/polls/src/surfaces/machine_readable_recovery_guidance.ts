@@ -1,4 +1,4 @@
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 
 interface ProblemDetail {
   type: string;
@@ -82,7 +82,7 @@ const ERROR_CATALOG: Record<string, ProblemDetail> = {
   },
 };
 
-registerDocumentSurface({
+export const machineReadableRecoveryGuidanceSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "machine_readable_recovery_guidance",
     category: "emerging",

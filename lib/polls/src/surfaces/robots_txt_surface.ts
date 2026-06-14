@@ -1,6 +1,6 @@
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 
-registerDocumentSurface({
+export const robotsTxtSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "robots_txt_surface",
     category: "standard",

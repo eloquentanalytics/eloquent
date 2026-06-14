@@ -1,8 +1,8 @@
 import { createHash } from "crypto";
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 import { SKILL_SLUG } from "./user_home_mirror_skills.js";
 
-registerDocumentSurface({
+export const agentSkillsIndexSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "agent_skills_index_surface",
     category: "emerging",
