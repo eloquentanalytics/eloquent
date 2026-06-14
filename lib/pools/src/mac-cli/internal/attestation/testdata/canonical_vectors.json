@@ -1,0 +1,45 @@
+{
+  "_comment": "Cross-client canonical-JSON contract vectors for desktop-app.md §14.2 (RFC 8785 JCS-style). Both the Go CLI and the Swift desktop app MUST re-encode `input` to exactly `expectedCanonical` (UTF-8 bytes), then SHA-256 those bytes. Rules: sorted object keys, no insignificant whitespace, UTF-8, NO HTML escaping of < > &, slashes NOT escaped, numbers preserved verbatim from the input text (no float re-formatting). `input` is the raw JSON text fed to the canonicalizer; `expectedCanonical` is the exact canonical byte string. Keep Go (canonical_vectors_test.go) and Swift test harnesses pointed at THIS file so the two implementations cannot drift.",
+  "vectors": [
+    {
+      "name": "key_sorting_simple",
+      "input": "{\"b\":2,\"a\":1}",
+      "expectedCanonical": "{\"a\":1,\"b\":2}"
+    },
+    {
+      "name": "html_chars_not_escaped",
+      "input": "{\"text\":\"a<b>c&d\"}",
+      "expectedCanonical": "{\"text\":\"a<b>c&d\"}"
+    },
+    {
+      "name": "html_tag_payload",
+      "input": "{\"htmlTag\":\"<script>alert(1)</script> & friends\"}",
+      "expectedCanonical": "{\"htmlTag\":\"<script>alert(1)</script> & friends\"}"
+    },
+    {
+      "name": "unicode_and_escapes_preserved",
+      "input": "{\"emoji\":\"héllo é 中\",\"q\":\"\\\"quote\\\" and \\\\ slash / and \\n\"}",
+      "expectedCanonical": "{\"emoji\":\"héllo é 中\",\"q\":\"\\\"quote\\\" and \\\\ slash / and \\n\"}"
+    },
+    {
+      "name": "numbers_preserved_verbatim",
+      "input": "{\"big\":1717977600000,\"small\":3,\"neg\":-42,\"flt\":1.5}",
+      "expectedCanonical": "{\"big\":1717977600000,\"flt\":1.5,\"neg\":-42,\"small\":3}"
+    },
+    {
+      "name": "nested_objects_arrays_with_html",
+      "input": "{\"nested\":{\"z\":\"<x>\",\"a\":\"&\"},\"arr\":[1,\"<2>\",true,null]}",
+      "expectedCanonical": "{\"arr\":[1,\"<2>\",true,null],\"nested\":{\"a\":\"&\",\"z\":\"<x>\"}}"
+    },
+    {
+      "name": "slash_not_escaped",
+      "input": "{\"url\":\"https://example.com/a/b\"}",
+      "expectedCanonical": "{\"url\":\"https://example.com/a/b\"}"
+    },
+    {
+      "name": "ampersand_only",
+      "input": "{\"a\":\"Tom & Jerry\"}",
+      "expectedCanonical": "{\"a\":\"Tom & Jerry\"}"
+    }
+  ]
+}
