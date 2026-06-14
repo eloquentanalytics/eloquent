@@ -36,7 +36,9 @@ describe("scheduler.tick", () => {
       const processed = await sched.tick();
       expect(processed).toBe(1);
       expect(complete.calls).toHaveLength(1);
-      expect(complete.calls[0]!.userPrompt).toBe("What is x?");
+      // The scheduler appends a freshness suffix to the stored prompt on each
+      // refresh (SPEC §3.3.1/§5.1), so the assessed prompt contains the base.
+      expect(complete.calls[0]!.userPrompt).toContain("What is x?");
 
       const history = await store.listAssessments({ key: "k", limit: 10, offset: 0 });
       expect(history[0]!.value).toBe("fresh");
@@ -237,6 +239,68 @@ describe("scheduler.tick", () => {
       // bumpNextRefreshSkipped must NOT have been called — success path bumps
       // next_refresh_at via insertAssessment, not via the skip mechanism.
       expect(bumpSpy).not.toHaveBeenCalled();
+    } finally {
+      await sched.stop();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Freshness suffix tests (SPEC §3.3.1 / §5.1 step 3 — scheduler appends a
+  // freshness suffix so the hash differs on every refresh cycle).
+  // -------------------------------------------------------------------------
+
+  it("passes a freshness-suffixed prompt to assessor.assess on each refresh (SPEC §3.3.1/§5.1)", async () => {
+    const store = createMemoryKeyStore();
+    await store.upsertKey({ key: "fresh-key", refreshIntervalHours: 24 });
+    const basePrompt = "What is the average CPC for Google Ads?";
+    await store.recordPrompt("fresh-key", basePrompt, "h-fresh");
+    // Seed a past assessment so next_refresh_at is in the past (key is due).
+    await store.insertAssessment({
+      key: "fresh-key",
+      value: "old",
+      confidence: 0.8,
+      source: "llm",
+      assessedAt: new Date(Date.now() - 48 * 3_600_000),
+    });
+
+    // Fake assessor that captures the prompt it receives.
+    let capturedPrompt: string | undefined;
+    const capturingAssessor: Assessor = {
+      async assess(input) {
+        capturedPrompt = input.prompt;
+        const a = await store.insertAssessment({
+          key: input.key,
+          value: "fresh",
+          confidence: 0.9,
+          source: "llm",
+          assessedAt: new Date(),
+        });
+        return { ok: true, assessment: a };
+      },
+    };
+
+    const now = new Date("2026-06-14T10:00:00.000Z");
+    const sched = startScheduler({
+      store,
+      assessor: capturingAssessor,
+      intervalMs: 1_000_000,
+      batchSize: 10,
+      defaultModel: "claude-sonnet-4",
+    });
+
+    try {
+      await sched.tick(now);
+
+      // (a) The prompt received by assessor must contain the base prompt text.
+      expect(capturedPrompt).toBeDefined();
+      expect(capturedPrompt!).toContain(basePrompt);
+
+      // (b) The prompt must contain the freshness suffix derived from `now`,
+      //     making it distinct from the bare stored prompt.
+      expect(capturedPrompt!).toContain(now.toISOString());
+
+      // (c) The composite prompt must NOT equal the bare stored prompt.
+      expect(capturedPrompt!).not.toBe(basePrompt);
     } finally {
       await sched.stop();
     }

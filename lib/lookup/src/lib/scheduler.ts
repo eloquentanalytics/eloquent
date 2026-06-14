@@ -50,13 +50,21 @@ export function startScheduler(opts: SchedulerOptions): SchedulerHandle {
           log?.warn({ key: row.key }, "scheduler_skip_no_prompt");
           continue;
         }
+        // Build a refresh prompt by appending a freshness suffix to the stored
+        // prompt (SPEC §3.3.1 / §5.1 step 3). The suffix includes the tick's
+        // `now` ISO timestamp so the composite hash differs each cycle, causing
+        // recordPrompt + insertAssessment to write a new, time-aware entry.
+        // The stored prompt in the prompts table is never mutated.
+        const freshnessSuffix = `\n\nLast checked ${now.toISOString()}.`;
+        const refreshPrompt = `${row.latestPrompt}${freshnessSuffix}`;
+
         // Retry up to MAX_ASSESS_ATTEMPTS times, breaking on first success
         // (SPEC §5.1 step 5 — "On failure (3 retries), log and skip until next cycle.").
         let outcome: Awaited<ReturnType<typeof assessor.assess>> = { ok: false, error: "not attempted" };
         for (let attempt = 1; attempt <= MAX_ASSESS_ATTEMPTS; attempt++) {
           outcome = await assessor.assess({
             key: row.key,
-            prompt: row.latestPrompt,
+            prompt: refreshPrompt,
             model: defaultModel,
           });
           if (outcome.ok) break;

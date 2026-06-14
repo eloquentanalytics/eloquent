@@ -388,6 +388,30 @@ prompt was used for that specific assessment. The `prompts` table is the
 ordered history of prompts registered for the key, independent of
 whether an assessment was triggered.
 
+#### 3.3.1 Whole-history prompt dedup
+
+`recordPrompt` uses `INSERT … ON CONFLICT (key, prompt_hash) DO NOTHING`
+(backed by a unique index on `(key, prompt_hash)`). This is intentional:
+the prompts table is a deduplicated vocabulary of distinct question
+wordings, not a log of every time the same question was asked. Inserting
+the same prompt text a second time is a no-op that returns quietly.
+
+The consequence is that re-running the **same stored prompt verbatim**
+each cycle is not meaningfully fresh: `recordPrompt` skips re-inserting the
+duplicate prompt (whole-history dedup above), and the prompt itself carries
+no signal that time has passed, so the model has no basis to revise its
+answer. (`insertAssessment` does not dedup, so a row would still be
+written — it would just be a redundant, non-time-aware duplicate.)
+
+The scheduler achieves per-cycle freshness by appending a **freshness
+suffix** to the stored prompt before passing it to `assessor.assess` (see
+§5.1). The suffix includes the current ISO timestamp, which makes the
+composite prompt text — and therefore its SHA-256 hash — unique per
+refresh cycle. A distinct hash means `recordPrompt` inserts a new row and
+`insertAssessment` records a new, time-aware assessment. The stored prompt
+in the `prompts` table is never mutated; only the ephemeral composite
+string passed to `assess` changes.
+
 ---
 
 ## 4. Resolution
@@ -461,9 +485,22 @@ every `LOOKUP_SCHEDULER_INTERVAL_MS`:
    `next_refresh_at` carries a stale value (see §3.1.2).
 2. For each, look up the most recent prompt from `prompts`. Skip keys
    with no prompt history (they can't be LLM-assessed).
-3. Submit an LLM assessment using that prompt.
-4. On success, set `next_refresh_at = now() + refresh_interval_hours`.
-5. On failure (3 retries), log and skip until next cycle.
+3. Build a **refresh prompt** by appending a freshness suffix to the
+   stored prompt:
+   ```
+   <stored prompt>\n\nLast checked <ISO timestamp>.
+   ```
+   where the ISO timestamp is the tick's `now` value (the same `Date`
+   used for the `next_refresh_at <= now()` comparison). The suffix
+   makes the composite prompt text — and thus its SHA-256 hash — unique
+   per refresh cycle so that `recordPrompt` inserts a new vocabulary
+   entry and `insertAssessment` records a fresh, time-aware assessment
+   (see §3.3.1). The stored prompt in the `prompts` table is never
+   mutated; the freshness suffix is ephemeral, computed only at dispatch
+   time.
+4. Submit an LLM assessment using the refresh prompt.
+5. On success, set `next_refresh_at = now() + refresh_interval_hours`.
+6. On failure (3 retries), log and skip until next cycle.
 
 ### 5.2 Cost ceiling
 
