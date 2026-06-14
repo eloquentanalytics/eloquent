@@ -417,6 +417,38 @@ the later module migration can read `cfg.baseUrl` instead of importing polls'
 
 ---
 
+## 7b. Category-B surface migration onto `documentSurface` (debulk_4 #3+)
+
+The **module port** anticipated by §7a/§8 begins with the "Category-B" document
+surfaces: modules whose entire body is *metadata + an OpenAPI stanza + a single
+GET that serves one document with a `Content-Type` and (usually) a one-day
+`Cache-Control`*. These now build that shape from the shared
+`documentSurface({ metadata, path, contentType, cacheControl?, body, openapi, extraRoutes? })`
+factory in `eloquentsurfaces` instead of hand-rolling the registration, the
+`new Response`/`c.json`/`c.text` header ceremony, and the OpenAPI `responses`
+block. A thin polls-local adapter (`src/surfaces/_document_surface.ts`,
+`registerDocumentSurface`) turns the factory's neutral `SurfaceRegistration`
+into the Hono mount the §7a bridge still replays through the activation proxy:
+it runs the neutral `mount` against a `SurfaceRouter` backed by the proxied Hono
+app via `honoAdapter`, threading the `MountContext` so body builders read
+`cfg.baseUrl` instead of polls' `config` singleton.
+
+This is a **byte-parity** migration: served body, response headers
+(`Content-Type` verbatim — including the exact charset casing Hono emits — and
+`Cache-Control`, or its absence), the aggregated OpenAPI fragment, the
+`/api/surfaces` listing, and the `/llms.txt` Discovery section are identical
+before and after. `pattern_id`s (the `_surface` suffix included) and each
+module's `metadata` are passed through the factory verbatim. The OpenAPI stanza
+is supplied as the exact existing paths map (not the factory's synthesized form)
+so the response-content media type and descriptions stay unchanged. Batch 1
+(`debulk_4 #3`) covers `robots_txt_surface`, `sitemap_xml_surface`,
+`api_catalog_surface`, `mcp_server_card_surface`, `agent_skills_index_surface`,
+`schema_first_routing_descriptions`, `discovery_metadata_cards` (two routes via
+`extraRoutes`), and `machine_readable_recovery_guidance`. Later batches follow
+the same shape.
+
+---
+
 ## 8. Deferred (0002 migration)
 
 > **Status: deferred.** Everything below is specified during the full

@@ -1,0 +1,200 @@
+{
+  "/robots.txt": {
+    "get": {
+      "operationId": "getRobotsTxt",
+      "summary": "Robots.txt with AI bot rules",
+      "description": "Standard robots.txt file with User-agent directives for AI crawlers (GPTBot, Claude-Web, Google-Extended) and Content-Signal directives declaring usage permissions for training, search, and agent input.",
+      "tags": [
+        "Discovery"
+      ],
+      "responses": {
+        "200": {
+          "description": "Robots.txt file",
+          "content": {
+            "text/plain": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "/sitemap.xml": {
+    "get": {
+      "operationId": "getSitemap",
+      "summary": "XML sitemap",
+      "description": "Standard sitemap.xml listing all public pages and key API endpoints with last modification dates and change frequencies.",
+      "tags": [
+        "Discovery"
+      ],
+      "responses": {
+        "200": {
+          "description": "XML sitemap",
+          "content": {
+            "application/xml": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "/.well-known/api-catalog": {
+    "get": {
+      "operationId": "getApiCatalog",
+      "summary": "API catalog (RFC 9727)",
+      "description": "RFC 9727 API catalog in linkset+json format. Provides links to OpenAPI spec (service-desc), documentation (service-doc), and health endpoint (status) for automated API discovery.",
+      "tags": [
+        "Discovery"
+      ],
+      "responses": {
+        "200": {
+          "description": "API catalog linkset",
+          "content": {
+            "application/linkset+json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "/.well-known/mcp/server-card.json": {
+    "get": {
+      "operationId": "getMcpServerCard",
+      "summary": "MCP Server Card (SEP-1649)",
+      "description": "Model Context Protocol server card describing server info, transport endpoint, capabilities (tools, resources, prompts), and authentication requirements.",
+      "tags": [
+        "Discovery"
+      ],
+      "responses": {
+        "200": {
+          "description": "MCP server card",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "/.well-known/agent-skills/index.json": {
+    "get": {
+      "operationId": "getAgentSkillsIndex",
+      "summary": "Agent Skills index",
+      "description": "Agent Skills Discovery index (RFC v0.2.0) listing all available skills with name, type, description, URL, and SHA256 digest for content verification.",
+      "tags": [
+        "Discovery"
+      ],
+      "responses": {
+        "200": {
+          "description": "Agent skills index",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "/api/routing-descriptions.json": {
+    "get": {
+      "operationId": "getRoutingDescriptions",
+      "summary": "Machine-readable routing descriptions",
+      "description": "Returns enhanced route metadata with x-agent-hints including cost estimates, latency estimates, and usage guidance for each endpoint.",
+      "tags": [
+        "Agent Discovery"
+      ],
+      "responses": {
+        "200": {
+          "description": "Routing descriptions with agent hints",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "/.well-known/ai-plugin.json": {
+    "get": {
+      "operationId": "getAIPluginManifest",
+      "summary": "AI plugin manifest",
+      "description": "OpenAI-compatible plugin manifest for agent discovery. Describes the service, authentication, and links to the OpenAPI spec.",
+      "tags": [
+        "Agent Discovery"
+      ],
+      "responses": {
+        "200": {
+          "description": "AI plugin manifest",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "/api/agent-card": {
+    "get": {
+      "operationId": "getAgentCard",
+      "summary": "Unified agent card",
+      "description": "Comprehensive agent card listing all capabilities, authentication methods, interfaces (REST, MCP, A2A), and the full interaction-surfaces catalog.",
+      "tags": [
+        "Agent Discovery"
+      ],
+      "responses": {
+        "200": {
+          "description": "Agent card",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "/api/errors/catalog": {
+    "get": {
+      "operationId": "getErrorCatalog",
+      "summary": "Error catalog with recovery actions",
+      "description": "Returns all known error codes with RFC 9457 Problem Details format and machine-readable recovery actions.",
+      "tags": [
+        "Developer Tools"
+      ],
+      "responses": {
+        "200": {
+          "description": "Error catalog",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
