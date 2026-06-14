@@ -2142,7 +2142,9 @@ beyond the API key it issued itself.
 
 1. **Challenge.** The client posts an Ethereum address. The server:
    - Validates the address (EIP-55 / `isAddress`).
-   - Generates a fresh `nanoid(16)` nonce.
+   - Generates a fresh nonce via siwe's `generateNonce()` (not `nanoid` —
+     nanoid's default alphabet emits hyphens/underscores that violate
+     EIP-4361's alphanumeric ABNF and are rejected by `SiweMessage`).
    - Inserts a `siwe_nonces` row with `expires_at = <now> + 5min`.
    - Returns a SIWE message string (`SiweMessage.prepareMessage()`) plus
      the nonce. The message bundles `domain`, `address` (checksummed),
