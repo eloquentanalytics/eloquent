@@ -234,6 +234,6 @@ Tool invocations produce events with `tool: "list_surfaces"` or `tool: "get_surf
 
 **How do homepage overrides and distributions work?** The `resolveHomepageHtml` function checks three tiers: (1) a prebuilt `Distribution` in `config.distributions`, (2) a renderer in `config.overrides`, (3) the stock renderer. This lets hosts serve a fully built SPA, a server-rendered page, or accept the generic default. See "Three-tier homepage resolution" in the Homepage section.
 
-**What is `humanAppPath`?** `SurfacesConfig.humanAppPath` (default `/app`) tells the agent console where to link for "switch to human view." Hosts that serve their human SPA at a different path can override it. The stock renderers and the service both respect this field.
+**What is `humanAppPath`?** `SurfacesConfig.humanAppPath` (default `/app`) tells the agent console where to link for "switch to human view," and the `link_headers` surface appends `Link: <base+humanAppPath>; rel="alternate"` to every `GET /` HTML response so a human who lands on the agent page can reach the human-facing app. Hosts that serve their human SPA at a different path can override it. The stock renderers and the service both respect this field. `llms.txt` is agents-only and does NOT reference `humanAppPath`.
 
 **Why `resetSurfaces()` at the top of `createSurfacesApp`?** The library's registry is a global singleton. Without the reset, calling `createSurfacesApp` twice (in tests, or if the module is re-imported) would throw "Surface already registered" errors.

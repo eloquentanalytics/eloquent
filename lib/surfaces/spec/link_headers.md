@@ -43,13 +43,24 @@ Link header present in response to GET /
 - **tools:** none (document surface or generic dispatch)
 - **openapi:** no
 
+## Routing contract — humanAppPath advertisement
+
+The surface appends a `Link: <base+humanAppPath>; rel="alternate"` entry to
+every `GET /` HTML response. This lets a human who lands on the agent page
+discover and navigate to the human-facing app. The value comes from
+`config.humanAppPath ?? "/app"`, prefixed with `config.baseUrl`. Existing Link
+entries (api-catalog, agent-card, mcp-server-card, sitemap, llms.txt) are
+preserved — the alternate entry is appended, not substituted.
+
+`llms.txt` is agents-only and does NOT advertise `humanAppPath`.
+
 ## Cross-refs
 
 | leg | path |
 | --- | --- |
 | spec | `spec/link_headers.md` (this file) |
 | impl | `src/surfaces/link_headers.ts` |
-| test | `test/app.test.ts` (link_headers telemetry suite; no dedicated surface test yet) |
+| test | `test/surfaces/link-headers.test.ts` |
 
 ## Host notes
 
