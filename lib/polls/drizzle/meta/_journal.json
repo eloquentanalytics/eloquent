@@ -57,6 +57,20 @@
       "when": 1777347265349,
       "tag": "0007_unique_warlock",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1781398000000,
+      "tag": "0008_poll_subscriptions",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1781398529174,
+      "tag": "0009_drop_siwe_and_deposits",
+      "breakpoints": true
     }
   ]
 }

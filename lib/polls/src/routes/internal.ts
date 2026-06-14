@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import { config } from "../config.js";
 import { db, epResults, users } from "../db.js";
 import { eq, isNull, and, gt, sql } from "drizzle-orm";
-import { cleanExpiredNonces } from "../lib/siwe.js";
 import { setSessionCookie } from "eloquentsurfaces/auth";
 import { accountClient, pollsAuth } from "../lib/auth-instances.js";
 import { SESSION_COOKIE_NAME } from "../lib/auth-module.js";
@@ -76,10 +75,7 @@ internal.post("/api/internal/reconcile-meter-events", async (c) => {
     }
   }
 
-  // Clean up expired SIWE nonces
-  const noncesCleared = await cleanExpiredNonces();
-
-  return c.json({ reconciled, failed, total: orphanResults.length, nonces_cleared: noncesCleared });
+  return c.json({ reconciled, failed, total: orphanResults.length });
 });
 
 internal.post("/api/internal/provision", async (c) => {

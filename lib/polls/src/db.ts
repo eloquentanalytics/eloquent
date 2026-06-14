@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { config } from "./config.js";
 
-export { users, epInputs, epResults, processedEvents, processedDeposits, siweNonces, pollFeedback, pollSubscriptions } from "./db/schema.js";
+export { users, epInputs, epResults, processedEvents, pollFeedback, pollSubscriptions } from "./db/schema.js";
 
 /**
  * The underlying postgres.js client. Drizzle wraps it for the ORM API, but
