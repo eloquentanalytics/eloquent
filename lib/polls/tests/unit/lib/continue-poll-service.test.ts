@@ -4,14 +4,29 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 /*  Mocks — must be declared before any imports of code under test    */
 /* ------------------------------------------------------------------ */
 
+// Config mock prevents required() from throwing on missing env vars at load time
+vi.mock("../../../src/config.js", () => ({
+  config: {
+    DATABASE_URL: "postgresql://test:test@localhost:5432/test",
+    AUTH0_SECRET: "test-secret",
+    get E2E_TEST_MODE() { return process.env.E2E_TEST_MODE === "true"; },
+  },
+}));
+
 vi.mock("../../../src/lib/dial/evaluate.js", () => ({
   runPoll: vi.fn(),
 }));
 
-vi.mock("../../../src/lib/stripe.js", () => ({
-  ensureStripeCustomer: vi.fn(),
-  getEffectiveBalance: vi.fn(),
-  sendMeterEvent: vi.fn(),
+// accountClient mock — continue-poll-service now uses accountClient instead of stripe.js directly
+const mockEnsureCustomer = vi.fn();
+const mockGetBalance = vi.fn();
+const mockMeterBilling = vi.fn();
+vi.mock("../../../src/lib/auth-instances.js", () => ({
+  accountClient: {
+    ensureCustomer: (...args: unknown[]) => mockEnsureCustomer(...args),
+    getBalance: (...args: unknown[]) => mockGetBalance(...args),
+    meterBilling: (...args: unknown[]) => mockMeterBilling(...args),
+  },
 }));
 
 vi.mock("../../../src/lib/model-selector.js", () => ({
@@ -85,16 +100,8 @@ import {
 } from "../../../src/lib/continue-poll-service.js";
 import { runPoll } from "../../../src/lib/dial/evaluate.js";
 import { tallyVotes } from "../../../src/lib/dial/tally.js";
-import {
-  sendMeterEvent,
-  ensureStripeCustomer,
-  getEffectiveBalance,
-} from "../../../src/lib/stripe.js";
 
 const mockRunPoll = vi.mocked(runPoll);
-const mockSendMeter = vi.mocked(sendMeterEvent);
-const mockEnsureStripe = vi.mocked(ensureStripeCustomer);
-const mockGetBalance = vi.mocked(getEffectiveBalance);
 const mockTallyVotes = vi.mocked(tallyVotes);
 
 /* ------------------------------------------------------------------ */
@@ -349,14 +356,14 @@ describe("continuePoll", () => {
     );
   });
 
-  it("sends Stripe meter event for incremental cost only", async () => {
+  it("meters billing via accountClient for incremental cost only", async () => {
     // Disable E2E_TEST_MODE so billing runs
     delete process.env.E2E_TEST_MODE;
 
     setupDbSelectChain([EXISTING_RESULT], [EXISTING_INPUT]);
 
-    mockEnsureStripe.mockResolvedValue("cus_test_123");
-    mockGetBalance.mockResolvedValue({ balance_cents: 1000, usage_cents: 0 } as never);
+    mockEnsureCustomer.mockResolvedValue(undefined);
+    mockGetBalance.mockResolvedValue({ balance_cents: 1000, usage_cents: 0 });
 
     await continuePoll({
       userId: "user-1",
@@ -365,12 +372,21 @@ describe("continuePoll", () => {
       modelIds: ["model-c"],
     });
 
-    // sendMeterEvent should be called with the NEW incremental cost only (not total)
+    // ensureCustomer called with specialistId
+    expect(mockEnsureCustomer).toHaveBeenCalledWith(
+      { specialistId: "user-1", email: "test@test.com" },
+      undefined,
+    );
+
+    // meterBilling called with the NEW incremental cost only (not total)
     // costMills = Math.ceil(0.001 * 10000) = 10
-    expect(mockSendMeter).toHaveBeenCalledWith(
-      "cus_test_123",
-      Math.ceil(NEW_POLL_RESULT.costs.total_estimated_cost * 10000),
-      expect.stringContaining("ep-EP-2026-04-27-abc123-cont-"),
+    expect(mockMeterBilling).toHaveBeenCalledWith(
+      {
+        specialistId: "user-1",
+        costMills: Math.ceil(NEW_POLL_RESULT.costs.total_estimated_cost * 10000),
+        identifier: expect.stringContaining("ep-EP-2026-04-27-abc123-cont-"),
+      },
+      undefined,
     );
   });
 
@@ -385,9 +401,9 @@ describe("continuePoll", () => {
       modelIds: ["model-c"],
     });
 
-    expect(mockEnsureStripe).not.toHaveBeenCalled();
+    expect(mockEnsureCustomer).not.toHaveBeenCalled();
     expect(mockGetBalance).not.toHaveBeenCalled();
-    expect(mockSendMeter).not.toHaveBeenCalled();
+    expect(mockMeterBilling).not.toHaveBeenCalled();
   });
 
   // ── Retry tests ─────────────────────────────────────────────
