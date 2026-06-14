@@ -557,6 +557,16 @@ bug-for-bug compatible with the pre-adoption code):
 6. Auth paths log structured JSON via the injected logger instead of
    `console.error`.
 
+### 4.8 Request logging
+
+`createModelsApp` mounts `installHonoLogging` (from `eloquentsurfaces/hono`)
+before all routes, using the service logger (`createLogger({ service: "models" })`
+unless a `logger` is injected). Each request emits one structured `http_request`
+JSON line and sets an `X-Request-Id` response header; logs are pino-to-stdout,
+collected by the Docker journald driver (no remote log shipping). The
+unhandled-error handler and auth paths log via the same injected logger, never
+`console.*` (§4.7).
+
 ---
 
 ## 5. Model registry
