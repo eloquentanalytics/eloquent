@@ -651,14 +651,15 @@ const lookupServiceProfile: ServiceProfile = {
   summary:
     "A key-value store where values are determined by LLM assessment " +
     "and improve over time. Each key has a history of observations " +
-    "with confidence scores. The resolved value is an interpretation " +
-    "of that history. Request a minimum confidence threshold — if " +
-    "nothing meets it, you get null.",
+    "with confidence scores. Reads walk the history newest-first and " +
+    "return the first assessment whose decayed confidence clears the " +
+    "caller's threshold. Request a minimum confidence — if nothing " +
+    "meets it, you get null.",
   useWhen: [
     "You need a value that is uncertain or changes over time.",
     "You want to know something and have a prompt for how to figure it out.",
     "You need to track how confident you are in a piece of knowledge.",
-    "You want multiple LLM observations aggregated into a single answer.",
+    "You want to memoize LLM observations with decay.",
   ],
   doNotUseWhen: [
     "You need to store operational data with a single authoritative value.",
@@ -674,7 +675,7 @@ const lookupServiceProfile: ServiceProfile = {
   ],
   outputs: [
     "A value with a confidence score, or null.",
-    "Assessment history with full provenance.",
+    "Full assessment history with provenance.",
   ],
   decisionRule:
     "Choose lookup when you need a value that benefits from LLM " +
