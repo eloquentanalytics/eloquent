@@ -364,10 +364,12 @@ Three auth paths, checked in order:
 3. **Whitelist by IP address.** If no bearer token is provided (or
    the token doesn't match), the service checks the caller's IP
    against `whitelist` rows where `auth_type = 'ip'`,
-   `is_active = true`, and `expires_at` is in the future. If a
-   match is found, the request is authorized with that row's scopes.
-   This is the path used by the owner's phone/browser after the
-   auto-whitelist login hook (§5.2) — no token needed.
+   `is_active = true`, and `expires_at` is null (permanent,
+   non-expiring entry) or in the future. If a match is found, the
+   request is authorized with that row's scopes. A null `expires_at`
+   means the entry never expires — symmetric with the token-hash path
+   (path 2). This is the path used by the owner's phone/browser after
+   the auto-whitelist login hook (§5.2) — no token needed.
 
 If none match, the request is rejected with `403`.
 
