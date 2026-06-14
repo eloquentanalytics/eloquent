@@ -17,8 +17,11 @@ declared in `package.json`:
 - `eloquentsurfaces` -- registry, error classes, types, telemetry sink
 - `eloquentsurfaces/hono` -- the `honoAdapter` that bridges Hono's routing to
   the library's neutral `SurfaceRouter`
-- `eloquentsurfaces/static` -- prebuilt distribution loading and mounting
 - `eloquentsurfaces/logger` -- shared pino logger
+- `eloquentsurfaces/static` -- prebuilt distribution loading and mounting
+- `eloquentsurfaces/service` -- ServiceModule entrypoint for monorepo services
+- `eloquentsurfaces/auth` -- authentication & session management
+- `eloquentsurfaces/read-tools` -- catalog query tools
 
 The deployable is wired through `src/service.ts` (the `ServiceModule` contract
 shared with every other service in this monorepo). It is built with `tsc`; the
@@ -28,36 +31,65 @@ service runs the compiled `dist/`.
 
 ```
 src/
+  main.ts                             Node entrypoint; starts Hono listener
   service.ts                          ServiceModule { name, createApp(env) }
-  app.ts                              createSurfacesApp(deps): Hono + mountAll
+  app.ts                              createSurfacesApp(config, opts): Hono + mountAll
   backend.ts                          createSurfacesBackend(): { list_surfaces, get_surface }
   config.ts                           env parsing (PORT, BASE_URL, SERVICE_NAME, CONTACT)
+  index.ts                            Public API exports (types, registry, telemetry, etc.)
   homepage.ts                         renderAgentHomepage / renderHumanHomepage overrides
+  registry.ts                         registerSurface, resetSurfaces, mountAll, etc.
+  tracer.ts                           RequestContext + dispatch tracing
+  telemetry.ts                        SurfaceActivationEvent + telemetry sink
+  logger.ts                           Pino logger factory
+  types.ts                            SurfaceRegistration, Backend, etc.
+  errors.ts                           ValidationError, BackendError taxonomy
   handlers/
     list_surfaces.ts                  ToolHandler for list_surfaces
     get_surface.ts                    ToolHandler for get_surface
+  adapters/
+    hono.ts                           honoAdapter(app): ConfigurableRouter
+    hono-logger.ts                    Hono middleware for telemetry
+    static.ts                         loadDistributions, DistributionDirs
+  catalog/
+    boot.ts                           registerSelfCatalog (persisted catalog self-registration)
+    data.ts                           CatalogStore (persisted catalog backend)
+    tools.ts                          createCatalogBackend + catalog read/mutate tools
+    homepage.ts                       renderCatalogAgentHomepage
+    types.ts                          CatalogSurface, Experiment, etc.
   web/
     mount.ts                          registerSurfacesWebSurfaces + static asset serving
     agent/                            agent console distribution (index.html + app.js)
     human/                            human landing page distribution (index.html, app.js)
   surfaces/
+    index.ts                          builtinSurfaces[] array (explicit, not auto-imported)
     site_tool_invocation.ts           SurfaceRegistration with mount() + openapi
+    a2a_agent_card.ts                 A2A discovery card at /.well-known/agent.json
+    [26 more builtin surfaces]
+  auth/
+    index.ts                          Authentication entrypoint
+    middleware.ts                     Auth gating middleware
+    principal.ts                      Principal type
+    [key derivation, session, OIDC support]
 ```
 
 ## Wiring sequence (app.ts)
 
-`createSurfacesApp(deps)` runs the following sequence:
+`createSurfacesApp(config, opts)` runs the following sequence:
 
 1. `resetSurfaces()` -- clear the global registry (safe for repeated calls in tests)
-2. Register all `builtinSurfaces` (robots_txt, sitemap_xml, a2a_agent_card, mcp_server_card, oauth_discovery, api_catalog, llms_txt, link_headers, agent_homepage, human_homepage)
-3. Register `siteToolInvocationSurface` (the service's own active surface for tool dispatch)
-4. Build a `configWithOverrides` that merges `renderAgentHomepage` and `renderHumanHomepage` into `config.overrides` so the builtin homepage surfaces render service-specific content
-5. Create a Hono app
-6. Create the backend via `createSurfacesBackend()`
-7. Call `mountAll(honoAdapter(app), { backend, config: configWithOverrides, telemetry, resolvePrincipal })` -- this validates tool references, wires dispatch/fail/principal into the adapter, and mounts every enabled surface (including agent_homepage which serves GET /) with tracing
-8. Call `registerSurfacesWebSurfaces(app, distributions)` from `web/mount.ts` to wire static-asset serving for the prebuilt agent + human distributions and the `/app/*` SPA shell
+2. Register all `builtinSurfaces` (33 surfaces total, including Phase 1 builtins + 6 document surfaces + 6 interactive surfaces + 4 browser/middleware surfaces + 7 heavy surfaces + 4 payment surfaces)
+3. Register `siteToolInvocationSurface` (tool dispatch surface)
+4. Optionally register `siteCatalogModifiersSurface` (catalog write tools, only when a persisted store is wired)
+5. Load prebuilt distributions if `opts.distributionDirs` is supplied
+6. Build a `configWithContent` that merges homepage overrides + optional catalog homepage renderer
+7. Create a Hono app
+8. Create the backend: either `createCatalogBackend(store)` (when persisted store is wired) or `createSurfacesBackend()` (registry fallback)
+9. Call `mountAll(honoAdapter(app), { backend, config: configWithContent, telemetry, resolvePrincipal })` -- validates tool references, wires dispatch/fail/principal, mounts every enabled surface with tracing
+10. Call `registerSurfacesWebSurfaces(app, opts)` to wire static-asset serving for prebuilt distributions and the `/app/*` SPA shell
+11. Optionally fire off async `registerSelfCatalog()` to upsert the site's own fleet into the persisted catalog (non-blocking, fire-and-retry)
 
-The homepage is now a builtin surface (`agent_homepage`) with full tracing and catalog presence. The service overrides the stock renderer via `config.overrides`.
+The homepage is a builtin surface (`agent_homepage`) with full tracing and catalog presence. The service uses override renderers from `config.overrides` and optionally the persisted catalog projection.
 
 ## ServiceModule contract (service.ts)
 
@@ -173,44 +205,56 @@ Both override renderers use minimal inline CSS, no external dependencies, no cli
 
 ## Running
 
-The service runs through the monorepo composition root. From the repo root:
+### Local dev
+
+Build the library and start the server with Node:
 
 ```sh
 npm run build --workspace=lib/surfaces
-PORT=3000 BASE_URL=http://localhost:3000 \
-  node --experimental-vm-modules -e \
-    "import('./lib/surfaces/dist/service.js').then(m => m.default.createApp(process.env)).then(app => import('@hono/node-server').then(s => s.serve({fetch:app.fetch,port:Number(process.env.PORT)})))"
+PORT=3000 BASE_URL=http://localhost:3000 node lib/surfaces/dist/main.js
 ```
 
-In production the same `service.default.createApp(env)` is invoked by the
-monorepo's main process. The deployable URL is
-`https://surfaces.eloquentanalytics.com`.
+The compiled `dist/main.js` imports the `ServiceModule` from `dist/service.js`, calls `createApp(process.env)`, and starts the Hono listener. Environment:
+
+- `PORT` (default 3000)
+- `BASE_URL` (default `http://localhost:${PORT}`)
+- `SERVICE_NAME` (default "Eloquent Surfaces")
+- `CONTACT` (default "ops@eloquentanalytics.com")
+- `SURFACES_DATABASE_URL` (optional; enables persisted catalog backend)
+
+### Production
+
+In production the monorepo's main process lazy-loads the `ServiceModule` from `lib/surfaces/src/service.ts` and invokes `service.createApp(env)` with production environment variables. The deployable URL is `https://surfaces.eloquentanalytics.com`.
 
 ## Endpoints
 
 ### Builtin discovery surfaces (from the library)
 
-| Endpoint | Surface |
-|---|---|
-| `GET /robots.txt` | robots_txt |
-| `GET /sitemap.xml` | sitemap_xml |
-| `GET /.well-known/agent.json` | a2a_agent_card |
-| `GET /.well-known/mcp.json` | mcp_server_card |
-| `GET /.well-known/oauth-protected-resource` | oauth_discovery (RFC 9728) |
-| `GET /api/surfaces` | surface_catalog (intrinsic) |
-| `GET /api/openapi` | api_catalog (intrinsic) |
-| `GET /llms.txt` | llms_txt |
-| `GET /` | agent_homepage (agent console) |
-| `GET /app` or `GET /app/` | human shell (marketing/exploration site) |
-| `GET /?view=human` | legacy fallback, served by agent_homepage |
-| `* (all requests)` | link_headers (pass-through) |
+| Endpoint | Surface | Notes |
+|---|---|---|
+| `GET /robots.txt` | robots_txt | Search engine directives |
+| `GET /sitemap.xml` | sitemap_xml | Sitemap for crawlers |
+| `GET /.well-known/agent.json` | a2a_agent_card | A2A protocol discovery (agent card ownership) |
+| `GET /.well-known/agent-card.json` | a2a_agent_card | A2A protocol discovery (alias) |
+| `GET /.well-known/mcp.json` | mcp_server_card | MCP server card |
+| `GET /.well-known/mcp/server-card.json` | mcp_server_card | MCP server card (alternate path) |
+| `GET /.well-known/oauth-protected-resource` | oauth_discovery | RFC 9728 OAuth discovery |
+| `GET /.well-known/openid-configuration` | oauth_discovery | OpenID configuration |
+| `GET /api/surfaces` | Built-in intrinsic endpoint | Surface catalog listing |
+| `GET /api/openapi` | api_catalog | OpenAPI document (merged from all surfaces) |
+| `GET /llms.txt` | llms_txt | LLM model discovery |
+| `GET /` | agent_homepage | Agent console (semantic, screenshot-legible) |
+| `GET /app` or `GET /app/*` | human_homepage or distribution | Human shell (SPA or static distribution) |
+| `GET /?view=human` | agent_homepage | Legacy fallback (inline view toggle) |
+| `Link: <...>` | link_headers | Pass-through middleware (all requests) |
 
-### Site-specific
+### Site-specific endpoints
 
-| Endpoint | Purpose |
-|---|---|
-| `POST /api/tools/list_surfaces` | Tool: query surface catalog |
-| `POST /api/tools/get_surface` | Tool: get one surface by pattern_id |
+| Endpoint | Purpose | Handler |
+|---|---|---|
+| `POST /api/tools/list_surfaces` | Tool: list available surfaces | listSurfacesHandler |
+| `POST /api/tools/get_surface` | Tool: get one surface by pattern_id | getSurfaceHandler |
+| `POST /api/tools/list_modifiers` | Tool: list catalog modifiers (persisted catalog only) | catalogBackend |
 
 ## Telemetry
 
