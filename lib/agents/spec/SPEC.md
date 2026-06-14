@@ -457,7 +457,11 @@ controlled bridge that:
    (RFC 1918, link-local, loopback) unless `NODE_ENV=development`. The
    check is applied to **every IP a hostname resolves to**, not just the
    literal hostname string, and is re-applied to **every redirect hop**.
-2. Enforces a per-request timeout of `min(10_000, remaining_execution_time)` ms.
+2. Enforces a per-request timeout of `min(10_000, timeout_ms)` ms — the
+   per-request budget is the run's full `timeout_ms`, not a per-call
+   remaining slice. The sandbox's `executionTimeout` (= `timeout_ms`, the
+   wall-clock row below) bounds the overall run, so a late fetch cannot
+   extend the run past the wall-clock budget.
 3. Adds a `User-Agent: EloquentAgent/<definition-id>` header (not
    overridable by the script).
 4. Executes the request via the host's native `fetch`.

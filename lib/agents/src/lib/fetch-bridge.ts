@@ -6,7 +6,8 @@
  *    covers every IP a hostname resolves to (DNS rebinding), canonical IP
  *    normalization (decimal/hex/octal IPv4, IPv4-mapped IPv6), the full
  *    fc00::/7 unique-local block, and every redirect hop (§5.2.1).
- * 2. Per-request timeout — min(10_000, remaining_execution_time).
+ * 2. Per-request timeout — min(10_000, timeout_ms) (the run's full budget;
+ *    the sandbox executionTimeout = timeout_ms bounds the overall run).
  * 3. User-Agent injection — EloquentAgent/<definition-id>.
  * 4. Cookie stripping — no cookie forwarding.
  * 5. Simplified response — { status, statusText, headers, body, encoding }.
