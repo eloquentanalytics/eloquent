@@ -340,6 +340,63 @@ Changes for the library:
   name a surface references resolves to a `Backend.handlers` entry, failing fast
   at mount time.
 
+### surface_factory
+
+Most shipped active surfaces are the **same shape**: a metadata literal, one
+`GET` route that builds a document body, stamps a `Content-Type` and a one-day
+`Cache-Control`, and an `openapi` stanza that is 90% identical (an
+`operationId`, a `summary`, a `description`, `tags: ["Discovery"]`, and a single
+`200` response wrapping one content-type). Hand-writing that boilerplate per
+module — the `new ... / setHeader / setHeader / text` ceremony plus the nested
+`responses` block — is exactly the bulk `documentSurface` removes. This is the
+"Category-B" target catalogued in
+`lib/polls/dev/SURFACE_TEMPLATIZATION_DESIGN.md`.
+
+`documentSurface(spec)` returns a plain `SurfaceRegistration` — there is no new
+runtime type and no new registration path. A surface built by the factory is
+indistinguishable from a hand-written twin: it registers via `registerSurface`,
+mounts via the same scoped/traced router, contributes the same `openapi`
+fragment to `collectOpenApiPaths`, and emits the same `surface_activation`
+event. The factory provides the **shape only**; callers keep byte-parity bodies.
+
+What the factory synthesizes from `spec`:
+
+- **The GET route.** `spec.path` is mounted as a single `GET` on the
+  `SurfaceRouter` it is handed at mount time. The handler calls `spec.body(cfg,
+  ctx)` where `cfg` is `MountContext.config` (so the body reads `cfg.baseUrl` /
+  `cfg.serviceName` from the neutral config, never a service-local `config`
+  singleton — this is what makes the factory consumable by any host). A `string`
+  return is served verbatim via `ctx.text`; any other value is `JSON.stringify`d
+  first, matching how the hand-written twins already serialize object bodies.
+- **The `Content-Type` header**, set to `spec.contentType`.
+- **The `Cache-Control` header**, defaulting to `public, max-age=86400` (the
+  value the Category-B modules already share). Pass `spec.cacheControl` to
+  override, or `null` to omit the header entirely.
+- **The `openapi` stanza.** When `spec.openapi` is already a full
+  `Record<string, object>` paths map it is passed through unchanged. When it is
+  the `{ operationId, summary, description, responseDescription?, tags? }` form,
+  the factory synthesizes `{ [path]: { get: { operationId, summary, description,
+  tags, responses: { "200": { description, content: { [contentType]: { schema }
+  }}}}}}`. `tags` defaults to `["Discovery"]`; the `200` description defaults to
+  the operation `summary`; the response `schema` is `{ type: "string" }` for
+  text/xml content-types and `{ type: "object" }` otherwise.
+
+`spec.metadata` is passed through **verbatim** — the factory never rewrites
+`pattern_id` or any other metadata field, because tests, `/api/surfaces`, and
+llms.txt content assert exact ids. Migrating a module onto the factory is a
+shape change, not an identity change.
+
+The signature reserves an `extraRoutes(router, cfg)` hook for the handful of
+Category-B modules that carry a second endpoint alongside the templated one; it
+runs after the primary GET is mounted, against the same scoped router and
+config. The single-route core is what ships now; the multi-route modules adopt
+the hook in a later migration batch.
+
+`documentSurface` lives in `src/surfaces/factory.ts` and is exported from the
+package root (`eloquentsurfaces`) alongside `builtinSurfaces`, so any service
+can import it without depending on a framework — it imports only the neutral
+`types.ts` contract, consistent with the dependency-free core rule.
+
 ### tool_call
 
 This is the concept that is implicit today and should become explicit. When a
@@ -731,6 +788,35 @@ export function generateSurfacesMarkdown(): string;
 // these alongside its own registrations.
 export const builtinSurfaces: SurfaceRegistration[];
 
+// documentSurface — factory for the "Category-B" surface shape: a metadata
+// literal + one GET route serving a document with a fixed content-type and a
+// default 1-day cache TTL + the near-identical OpenAPI Discovery stanza. It
+// synthesizes the repeated shape so a caller supplies only the genuinely unique
+// parts (its metadata, the served path, the content-type, the body builder, and
+// three openapi strings). Returns a plain SurfaceRegistration identical in shape
+// to the hand-written twins, so a migrated module is behaviorally identical.
+// Framework-neutral: the body builder reads `cfg.baseUrl`/`cfg.serviceName` from
+// the MountContext config, NEVER a service-local config singleton, so any host
+// can consume it. See `surface_factory`.
+export interface DocumentSurfaceSpec {
+  metadata: SurfaceMetadata;                 // passed through verbatim — no id/metadata rewriting
+  path: string;                              // single served path, e.g. "/.well-known/api-catalog"
+  contentType: string;                       // response media type, e.g. "application/linkset+json"
+  cacheControl?: string | null;              // default "public, max-age=86400"; null omits the header
+  // Builds the body from mount config + the live request. A string is served
+  // verbatim; any other value is JSON.stringify'd. `cfg` is MountContext.config.
+  body: (cfg: SurfacesConfig, ctx: RequestContext) => unknown;
+  // Either a ready openapi map (passed through), or the fields the factory needs
+  // to synthesize the canonical Discovery stanza (the 90%-identical case).
+  openapi:
+    | Record<string, object>
+    | { operationId: string; summary: string; description: string; responseDescription?: string; tags?: string[] };
+  // Reserved escape hatch for the ~5 Category-B modules with a second endpoint.
+  // Runs after the primary GET is mounted, against the same scoped router/config.
+  extraRoutes?: (router: SurfaceRouter, cfg: SurfacesConfig) => void;
+}
+export function documentSurface(spec: DocumentSurfaceSpec): SurfaceRegistration;
+
 export interface MountAllOptions {
   backend: Backend;
   config: SurfacesConfig;                                                          // threaded into every MountContext
@@ -787,6 +873,7 @@ eloquentsurfaces/
       # import-for-side-effect) so mount order is deterministic and `enable` can
       # filter them.
       index.ts                # export const builtinSurfaces: SurfaceRegistration[]
+      factory.ts              # documentSurface — the Category-B surface factory (see surface_factory)
       robots_txt.ts
       sitemap_xml.ts
       oauth_discovery.ts
