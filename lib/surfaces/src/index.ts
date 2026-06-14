@@ -142,3 +142,10 @@ export {
   stripeCheckoutSurface,
   x402DepositSurface,
 } from "./surfaces/index.js";
+
+// documentSurface — factory for the Category-B surface shape (metadata + one
+// GET document route + the canonical OpenAPI Discovery stanza + default cache
+// TTL). Framework-neutral; any host imports it from the package root. See
+// spec/SPEC.md → surface_factory.
+export { documentSurface } from "./surfaces/factory.js";
+export type { DocumentSurfaceSpec, DocumentOpenApiSpec } from "./surfaces/factory.js";
