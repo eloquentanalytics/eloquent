@@ -20,29 +20,12 @@ function optional(name: string, defaultValue = ""): string {
 }
 
 export const config = {
+  // Boot-time validators: required() throws at import if the var is absent.
+  // The values themselves are re-read by service.ts from process.env directly.
   DATABASE_URL: required("DATABASE_URL"),
   ELOQUENT_API_KEY: required("ELOQUENT_API_KEY"),
 
-  // Primary env vars (SPEC §6). Deprecated COMPLETE_* fallback is handled
-  // in service.ts via resolveJobsEnv — not surfaced here to keep config.ts clean.
-  JOBS_BASE_URL: optional("JOBS_BASE_URL"),
-  JOBS_API_KEY: optional("JOBS_API_KEY"),
-  JOBS_SPECIALIST_ID: optional("JOBS_SPECIALIST_ID"),
-
-  APP_BASE_URL: optional("APP_BASE_URL", "http://localhost:3000"),
+  // PORT is the only value consumed via config.X (by index.ts).
+  // All other env vars are parsed by service.ts — see SPEC §6.
   PORT: parseInt(optional("PORT", "3000"), 10),
-  NODE_ENV: optional("NODE_ENV", "development"),
-
-  LOOKUP_SCHEDULER_ENABLED: optional("LOOKUP_SCHEDULER_ENABLED", "true") === "true",
-  LOOKUP_SCHEDULER_INTERVAL_MS: parseInt(optional("LOOKUP_SCHEDULER_INTERVAL_MS", "60000"), 10),
-  LOOKUP_SCHEDULER_BATCH_SIZE: parseInt(optional("LOOKUP_SCHEDULER_BATCH_SIZE", "10"), 10),
-  LOOKUP_MAX_ASSESSMENT_COST_USD: parseFloat(optional("LOOKUP_MAX_ASSESSMENT_COST_USD", "0.50")),
-  LOOKUP_DEFAULT_MODEL: optional("LOOKUP_DEFAULT_MODEL", "claude-sonnet-4"),
-
-  // Optional account service integration (SPEC §7.2 touchLastUsed).
-  // Both BASE_URL and API_KEY must be set to enable the touch path.
-  ACCOUNT_BASE_URL: optional("ACCOUNT_BASE_URL"),
-  ACCOUNT_API_KEY: optional("ACCOUNT_API_KEY"),
-  // Reserved for future gated endpoints (auth.md §6.1 HMAC layer).
-  ACCOUNT_INTERNAL_SECRET: optional("ACCOUNT_INTERNAL_SECRET"),
 };

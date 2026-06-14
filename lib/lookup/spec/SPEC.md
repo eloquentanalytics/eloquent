@@ -527,23 +527,30 @@ assessments when someone actually needs the value.
 
 ## 6. Configuration
 
+All env vars are read from `process.env` by `service.ts` directly at
+startup. `config.ts` is a thin bootstrap shim that (a) loads `.env.local`
+in non-production, (b) fail-fast validates `DATABASE_URL` and
+`ELOQUENT_API_KEY` at import time, and (c) exposes `PORT` as the sole
+parsed value (`config.PORT`) consumed by `index.ts`. Every other variable
+below is parsed by `service.ts`.
+
 | Variable | Required | Default | Purpose |
 |----------|----------|---------|---------|
-| `DATABASE_URL` | yes | — | Postgres connection (`lookup` role). |
-| `JOBS_BASE_URL` | no | — | Origin of the jobs service for LLM calls. Required when LLM assessment is needed; omit to disable the assessment pipeline (routes/assess returns 503). Accepts the deprecated `COMPLETE_BASE_URL` as a fallback (logged at warn level) during the compat window. |
-| `JOBS_API_KEY` | no | — | Bearer token for the jobs service. Required alongside `JOBS_BASE_URL`. Accepts `COMPLETE_API_KEY` as a fallback (logged at warn level). |
-| `JOBS_SPECIALIST_ID` | no | — | Specialist UUID stamped on every chat-completions call. Accepts `COMPLETE_SPECIALIST_ID` as a fallback (logged at warn level). |
-| `ELOQUENT_API_KEY` | yes | — | Master key for admin routes. |
-| `APP_BASE_URL` | no | `http://localhost:3000` | Public origin. |
-| `PORT` | no | `3000` | HTTP listen port. |
-| `LOOKUP_SCHEDULER_ENABLED` | no | `true` | Enable/disable background refresh. |
-| `LOOKUP_SCHEDULER_INTERVAL_MS` | no | `60000` | Scheduler tick interval. |
-| `LOOKUP_SCHEDULER_BATCH_SIZE` | no | `10` | Keys per tick. |
-| `LOOKUP_MAX_ASSESSMENT_COST_USD` | no | `0.50` | Per-assessment cost ceiling. |
-| `LOOKUP_DEFAULT_MODEL` | no | `claude-sonnet-4` | Default model for assessments. |
-| `ACCOUNT_BASE_URL` | no | — | Account service origin. Required for touchLastUsed (§7.2). |
-| `ACCOUNT_API_KEY` | no | — | Bearer token for account service. Required for touchLastUsed (§7.2). |
-| `ACCOUNT_INTERNAL_SECRET` | no | — | HMAC secret for account internal gate (§7.2). Reserved for future use. |
+| `DATABASE_URL` | yes | — | Postgres connection (`lookup` role). Validated at boot by `config.ts`. |
+| `ELOQUENT_API_KEY` | yes | — | Master key for admin routes. Validated at boot by `config.ts`. |
+| `PORT` | no | `3000` | HTTP listen port. Parsed by `config.ts`; consumed by `index.ts`. |
+| `JOBS_BASE_URL` | no | — | Origin of the jobs service for LLM calls. Required when LLM assessment is needed; omit to disable the assessment pipeline (routes/assess returns 503). Accepts the deprecated `COMPLETE_BASE_URL` as a fallback (logged at warn level) during the compat window. Parsed by `service.ts`. |
+| `JOBS_API_KEY` | no | — | Bearer token for the jobs service. Required alongside `JOBS_BASE_URL`. Accepts `COMPLETE_API_KEY` as a fallback (logged at warn level). Parsed by `service.ts`. |
+| `JOBS_SPECIALIST_ID` | no | — | Specialist UUID stamped on every chat-completions call. Accepts `COMPLETE_SPECIALIST_ID` as a fallback (logged at warn level). Parsed by `service.ts`. |
+| `APP_BASE_URL` | no | `http://localhost:<PORT>` | Public origin used for web mounts. Parsed by `service.ts`. |
+| `LOOKUP_SCHEDULER_ENABLED` | no | `true` | Enable/disable background refresh (`!== "false"` semantics). Parsed by `service.ts`. |
+| `LOOKUP_SCHEDULER_INTERVAL_MS` | no | `60000` | Scheduler tick interval. Parsed by `service.ts`. |
+| `LOOKUP_SCHEDULER_BATCH_SIZE` | no | `10` | Keys per tick. Parsed by `service.ts`. |
+| `LOOKUP_MAX_ASSESSMENT_COST_USD` | no | `0.50` | Per-assessment cost ceiling. Documented for ops; read at the assessor layer. |
+| `LOOKUP_DEFAULT_MODEL` | no | `claude-sonnet-4` | Default model for assessments. Parsed by `service.ts`. |
+| `ACCOUNT_BASE_URL` | no | — | Account service origin. Required for touchLastUsed (§7.2). Parsed by `service.ts`. |
+| `ACCOUNT_API_KEY` | no | — | Bearer token for account service. Required for touchLastUsed (§7.2). Parsed by `service.ts`. |
+| `ACCOUNT_INTERNAL_SECRET` | no | — | HMAC secret for account internal gate (§7.2). Reserved for future use. Parsed by `service.ts`. |
 
 ---
 
