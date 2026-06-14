@@ -1,8 +1,7 @@
-import type { Hono } from "hono";
-import { registerSurface, listSurfaces } from "./registry.js";
-import { config } from "../config.js";
+import { registerDocumentSurface } from "./_document_surface.js";
+import { listSurfaces } from "./registry.js";
 
-registerSurface({
+registerDocumentSurface({
   metadata: {
     pattern_id: "discovery_metadata_cards",
     category: "emerging",
@@ -14,6 +13,11 @@ registerSurface({
     detection_rule: "GET request to /.well-known/ai-plugin.json or /api/agent-card",
     standard_refs: ["OpenAI Plugin Manifest"],
   },
+  // Primary route: the OpenAI-style plugin manifest. Both routes previously
+  // served via c.json() with no explicit Cache-Control, so none is emitted.
+  path: "/.well-known/ai-plugin.json",
+  contentType: "application/json",
+  cacheControl: null,
   openapi: {
     "/.well-known/ai-plugin.json": {
       get: {
@@ -39,37 +43,33 @@ registerSurface({
       },
     },
   },
-  mount(app: Hono) {
-    // OpenAI-style plugin manifest
-    app.get("/.well-known/ai-plugin.json", (c) => {
-      return c.json({
-        schema_version: "v1",
-        name_for_human: "Eloquent Poll",
-        name_for_model: "eloquent_poll",
-        description_for_human: "Run multi-model consensus polls to get reliable answers to decision questions.",
-        description_for_model: "Use Eloquent Poll when you need to make a decision between discrete options and want multi-model consensus rather than a single model's opinion. Submit a question with 2-10 options, and 50-100+ AI models vote independently. Returns the winning option with vote tallies and confidence metrics. Costs $0.01-0.50 per poll.",
-        auth: {
-          type: "service_http",
-          authorization_type: "bearer",
-        },
-        api: {
-          type: "openapi",
-          url: `${config.APP_BASE_URL}/api/openapi.json`,
-        },
-        logo_url: `${config.APP_BASE_URL}/static/logo.png`,
-        contact_email: "support@eloquentpoll.com",
-        legal_info_url: `${config.APP_BASE_URL}/terms`,
-      });
-    });
-
-    // Unified agent card with all surfaces
-    app.get("/api/agent-card", (c) => {
+  body: (cfg) => ({
+    schema_version: "v1",
+    name_for_human: "Eloquent Poll",
+    name_for_model: "eloquent_poll",
+    description_for_human: "Run multi-model consensus polls to get reliable answers to decision questions.",
+    description_for_model: "Use Eloquent Poll when you need to make a decision between discrete options and want multi-model consensus rather than a single model's opinion. Submit a question with 2-10 options, and 50-100+ AI models vote independently. Returns the winning option with vote tallies and confidence metrics. Costs $0.01-0.50 per poll.",
+    auth: {
+      type: "service_http",
+      authorization_type: "bearer",
+    },
+    api: {
+      type: "openapi",
+      url: `${cfg.baseUrl}/api/openapi.json`,
+    },
+    logo_url: `${cfg.baseUrl}/static/logo.png`,
+    contact_email: "support@eloquentpoll.com",
+    legal_info_url: `${cfg.baseUrl}/terms`,
+  }),
+  // Second route: the unified agent card with the full surfaces catalog.
+  extraRoutes: (router, cfg) => {
+    router.get("/api/agent-card", (ctx) => {
       const surfaces = listSurfaces();
-      return c.json({
+      return ctx.json({
         name: "Eloquent Poll",
         version: "1.0.0",
         description: "Multi-model consensus polling service. 50-100+ AI models vote on your question, results tallied via FPTP with automatic early termination.",
-        base_url: config.APP_BASE_URL,
+        base_url: cfg.baseUrl,
         capabilities: {
           polling: true,
           streaming: true,
@@ -98,7 +98,7 @@ registerSurface({
         pricing: {
           model: "usage_based",
           estimate: "$0.01-0.50 per poll",
-          details_url: `${config.APP_BASE_URL}/pricing`,
+          details_url: `${cfg.baseUrl}/pricing`,
         },
       });
     });

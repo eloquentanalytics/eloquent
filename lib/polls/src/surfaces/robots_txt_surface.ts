@@ -1,8 +1,6 @@
-import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
-import { config } from "../config.js";
+import { registerDocumentSurface } from "./_document_surface.js";
 
-registerSurface({
+registerDocumentSurface({
   metadata: {
     pattern_id: "robots_txt_surface",
     category: "standard",
@@ -14,6 +12,10 @@ registerSurface({
     detection_rule: "GET request to /robots.txt",
     standard_refs: ["RFC 9309", "Content Signals v1"],
   },
+  path: "/robots.txt",
+  // Hono's c.text normalized the prior module's `text/plain; charset=utf-8` to
+  // uppercase UTF-8; preserved here for byte-parity.
+  contentType: "text/plain; charset=UTF-8",
   openapi: {
     "/robots.txt": {
       get: {
@@ -30,9 +32,7 @@ registerSurface({
       },
     },
   },
-  mount(app: Hono) {
-    app.get("/robots.txt", (c) => {
-      const robotsTxt = `# robots.txt for Eloquent Poll
+  body: (cfg) => `# robots.txt for Eloquent Poll
 # RFC 9309: Robots Exclusion Protocol
 # Content Signals: https://contentsignals.org/
 
@@ -78,12 +78,6 @@ User-agent: cohere-ai
 Allow: /
 
 # Sitemap reference
-Sitemap: ${config.APP_BASE_URL}/sitemap.xml
-`;
-
-      c.header("Content-Type", "text/plain; charset=utf-8");
-      c.header("Cache-Control", "public, max-age=86400");
-      return c.text(robotsTxt);
-    });
-  },
+Sitemap: ${cfg.baseUrl}/sitemap.xml
+`,
 });

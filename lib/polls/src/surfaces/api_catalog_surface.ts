@@ -1,8 +1,6 @@
-import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
-import { config } from "../config.js";
+import { registerDocumentSurface } from "./_document_surface.js";
 
-registerSurface({
+registerDocumentSurface({
   metadata: {
     pattern_id: "api_catalog_surface",
     category: "emerging",
@@ -14,6 +12,8 @@ registerSurface({
     detection_rule: "GET request to /.well-known/api-catalog with Accept: application/linkset+json",
     standard_refs: ["RFC 9727", "RFC 9264"],
   },
+  path: "/.well-known/api-catalog",
+  contentType: "application/linkset+json",
   openapi: {
     "/.well-known/api-catalog": {
       get: {
@@ -32,56 +32,46 @@ registerSurface({
       },
     },
   },
-  mount(app: Hono) {
-    app.get("/.well-known/api-catalog", (c) => {
-      const baseUrl = config.APP_BASE_URL;
-
-      const catalog = {
-        linkset: [
-          {
-            anchor: `${baseUrl}/api`,
-            links: [
-              {
-                rel: "service-desc",
-                href: `${baseUrl}/api/openapi.json`,
-                type: "application/json",
-              },
-              {
-                rel: "service-doc",
-                href: `${baseUrl}/api/docs`,
-                type: "text/html",
-              },
-              {
-                rel: "status",
-                href: `${baseUrl}/api/health`,
-                type: "application/json",
-              },
-            ],
-          },
-          {
-            anchor: `${baseUrl}/api/mcp`,
-            links: [
-              {
-                rel: "service-desc",
-                href: `${baseUrl}/.well-known/mcp/server-card.json`,
-                type: "application/json",
-              },
-              {
-                rel: "service-doc",
-                href: `${baseUrl}/llms-full.txt`,
-                type: "text/plain",
-              },
-            ],
-          },
-        ],
-      };
-
-      return new Response(JSON.stringify(catalog), {
-        headers: {
-          "Content-Type": "application/linkset+json",
-          "Cache-Control": "public, max-age=86400",
+  body: (cfg) => {
+    const baseUrl = cfg.baseUrl;
+    return {
+      linkset: [
+        {
+          anchor: `${baseUrl}/api`,
+          links: [
+            {
+              rel: "service-desc",
+              href: `${baseUrl}/api/openapi.json`,
+              type: "application/json",
+            },
+            {
+              rel: "service-doc",
+              href: `${baseUrl}/api/docs`,
+              type: "text/html",
+            },
+            {
+              rel: "status",
+              href: `${baseUrl}/api/health`,
+              type: "application/json",
+            },
+          ],
         },
-      });
-    });
+        {
+          anchor: `${baseUrl}/api/mcp`,
+          links: [
+            {
+              rel: "service-desc",
+              href: `${baseUrl}/.well-known/mcp/server-card.json`,
+              type: "application/json",
+            },
+            {
+              rel: "service-doc",
+              href: `${baseUrl}/llms-full.txt`,
+              type: "text/plain",
+            },
+          ],
+        },
+      ],
+    };
   },
 });

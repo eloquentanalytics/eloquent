@@ -1,5 +1,4 @@
-import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import { registerDocumentSurface } from "./_document_surface.js";
 
 interface ProblemDetail {
   type: string;
@@ -83,7 +82,7 @@ const ERROR_CATALOG: Record<string, ProblemDetail> = {
   },
 };
 
-registerSurface({
+registerDocumentSurface({
   metadata: {
     pattern_id: "machine_readable_recovery_guidance",
     category: "emerging",
@@ -94,6 +93,11 @@ registerSurface({
     artifacts: ["GET /api/errors/catalog", "Error middleware for Accept: application/problem+json"],
     detection_rule: "Request with Accept: application/problem+json or X-Machine-Client: true header",
   },
+  path: "/api/errors/catalog",
+  contentType: "application/json",
+  // The prior module served via c.json() without an explicit Cache-Control, so
+  // no Cache-Control header is emitted; preserved for byte-parity.
+  cacheControl: null,
   openapi: {
     "/api/errors/catalog": {
       get: {
@@ -107,15 +111,10 @@ registerSurface({
       },
     },
   },
-  mount(app: Hono) {
-    // Error catalog endpoint
-    app.get("/api/errors/catalog", (c) => {
-      return c.json({
-        errors: Object.entries(ERROR_CATALOG).map(([code, detail]) => ({
-          code,
-          ...detail,
-        })),
-      });
-    });
-  },
+  body: () => ({
+    errors: Object.entries(ERROR_CATALOG).map(([code, detail]) => ({
+      code,
+      ...detail,
+    })),
+  }),
 });
