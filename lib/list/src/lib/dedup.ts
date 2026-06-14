@@ -33,6 +33,15 @@ export interface DedupInput {
   slug: string;
   candidateId: string;
   requestId?: string;
+  /**
+   * Optional per-call cap for this invocation. When set, the effective
+   * per-candidate pair-call limit becomes
+   * `Math.min(maxPairsPerCandidate, maxPairs)`. Callers use this to
+   * enforce a run-level total budget across all candidates (SPEC §6.3:
+   * LIST_DEDUP_MAX_PAIRS caps pair calls per run, not candidates). If 0
+   * or negative, no pair calls are made and pairCallsMade returns 0.
+   */
+  maxPairs?: number;
 }
 
 export interface DedupOutcome {
@@ -41,6 +50,13 @@ export interface DedupOutcome {
   matchedItemId: string | null;
   reasoning: string | null;
   pairsChecked: number;
+  /**
+   * Total LLM pair calls issued by this invocation (successful calls
+   * only — failed complete() calls are skipped and not counted here).
+   * The run orchestrator uses this field to track the per-run pair-call
+   * budget (LIST_DEDUP_MAX_PAIRS / SPEC §6.3).
+   */
+  pairCallsMade: number;
   costUsd: number;
   error?: string;
 }
@@ -184,6 +200,7 @@ function failure(
     matchedItemId: null,
     reasoning: null,
     pairsChecked,
+    pairCallsMade: pairsChecked,
     costUsd: 0,
     error,
   };
@@ -191,6 +208,8 @@ function failure(
 
 export function createDeduper(deps: DedupDeps): Deduper {
   const { store, complete, model, confidenceThreshold, maxPairsPerCandidate, log } = deps;
+  // Per-candidate soft cap from config. May be further narrowed by the
+  // per-invocation input.maxPairs budget passed from the run orchestrator.
   const cap = Math.max(1, maxPairsPerCandidate);
 
   return {
@@ -263,9 +282,19 @@ export function createDeduper(deps: DedupDeps): Deduper {
         return failure(`failed to load dedup pool: ${msg}`);
       }
 
-      const survivors = prefilter(candidate.normalizedKey, pool, cap);
+      // Effective per-candidate pair-call limit: the configured cap further
+      // narrowed by the caller's run-level budget (input.maxPairs). A value
+      // of 0 means the budget is exhausted — skip all pair calls for this
+      // candidate and return unique (no store write yet; the run orchestrator
+      // will not dedup this candidate this run).
+      const effectiveCap =
+        input.maxPairs !== undefined
+          ? Math.min(cap, Math.max(0, input.maxPairs))
+          : cap;
 
-      // 3. Zero prefilter survivors → unique.
+      const survivors = prefilter(candidate.normalizedKey, pool, effectiveCap);
+
+      // 3. Zero prefilter survivors (or effectiveCap=0) → unique.
       if (survivors.length === 0) {
         try {
           await store.updateCandidateDedup(input.candidateId, "unique", null, null);
@@ -283,6 +312,7 @@ export function createDeduper(deps: DedupDeps): Deduper {
           matchedItemId: null,
           reasoning: null,
           pairsChecked: 0,
+          pairCallsMade: 0,
           costUsd: 0,
         };
       }
@@ -391,6 +421,7 @@ export function createDeduper(deps: DedupDeps): Deduper {
         matchedItemId,
         reasoning,
         pairsChecked,
+        pairCallsMade: pairsChecked,
         // v1: token cost not yet derived. The pipeline driver will sum
         // run-level cost from a model price table once it exists.
         costUsd: 0,
