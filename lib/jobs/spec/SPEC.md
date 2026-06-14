@@ -616,9 +616,6 @@ be `503`. Used by docker-compose health checks and the deploy
 verification step (see `lib/account/.claude/skills/deploy-production.md`
 for the pattern).
 
-Status: v1 source still returns 200 in the degraded case; tracked under
-Taskwarrior `complete D20-followup` (added 2026-06-11).
-
 
 ### 5.8 `GET /v1/jobs/{id}` — status
 
