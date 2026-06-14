@@ -16,6 +16,7 @@ import {
   AccountClientError,
 } from "eloquentsurfaces/auth";
 import { MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, DEFAULT_HOLD_COST_MILLS } from "../config.js";
+import { validateCron } from "../lib/cron.js";
 
 export interface AgentRouteDeps {
   db: postgres.Sql;
@@ -47,10 +48,10 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
       return c.json({ error: "cron_expression is required" }, 400);
     }
 
-    // Cron validation (SPEC §7.2 step 1)
-    const cronParts = cron_expression.trim().split(/\s+/);
-    if (cronParts.length !== 5) {
-      return c.json({ error: "Invalid cron expression: must be five fields" }, 422);
+    // Cron validation (SPEC §7.2 step 1) — full parse via croner
+    const cronError = validateCron(cron_expression);
+    if (cronError) {
+      return c.json({ error: cronError }, 422);
     }
 
     // Timezone validation (SPEC §7.2 step 2)
@@ -305,14 +306,11 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
 
     const body = await c.req.json();
 
-    // Validate cron if provided (SPEC §7.5)
+    // Validate cron if provided (SPEC §7.5) — full parse via croner
     if (body.cron_expression !== undefined) {
-      const parts = body.cron_expression.trim().split(/\s+/);
-      if (parts.length !== 5) {
-        return c.json(
-          { error: "Invalid cron expression: must be five fields" },
-          422,
-        );
+      const cronError = validateCron(body.cron_expression);
+      if (cronError) {
+        return c.json({ error: cronError }, 422);
       }
     }
 
