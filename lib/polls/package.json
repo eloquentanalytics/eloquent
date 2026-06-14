@@ -34,7 +34,6 @@
     "openai": "^6.34.0",
     "postgres": "^3.4.5",
     "siwe": "^3.0.0",
-    "stripe": "^17.4.0",
     "viem": "^2.47.6"
   },
   "devDependencies": {

@@ -14,7 +14,6 @@ async function main() {
   assertRuntimeSecurity({
     NODE_ENV: config.NODE_ENV,
     e2eTestMode: config.E2E_TEST_MODE,
-    STRIPE_SECRET_KEY: config.STRIPE_SECRET_KEY,
   });
 
   await initDialai();
