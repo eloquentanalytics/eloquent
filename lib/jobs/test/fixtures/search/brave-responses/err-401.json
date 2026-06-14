@@ -1,0 +1,9 @@
+{
+  "type": "ErrorResponse",
+  "error": {
+    "id": "abc",
+    "status": 401,
+    "code": "UNAUTHORIZED",
+    "detail": "Invalid subscription token"
+  }
+}
