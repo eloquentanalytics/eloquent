@@ -35,12 +35,16 @@
     <fieldset class="svc-filters">
       <legend>Services</legend>
       <label class="svc-chip" data-svc="account" style="--svc-color:#3b82f6"><input type="checkbox" checked> <span class="svc-full">account</span><span class="svc-abbr">acc</span></label>
-      <label class="svc-chip" data-svc="complete" style="--svc-color:#10b981"><input type="checkbox" checked> <span class="svc-full">complete</span><span class="svc-abbr">cmp</span></label>
-      <label class="svc-chip" data-svc="polls" style="--svc-color:#f59e0b"><input type="checkbox" checked> <span class="svc-full">polls</span><span class="svc-abbr">pol</span></label>
-      <label class="svc-chip" data-svc="surfaces" style="--svc-color:#8b5cf6"><input type="checkbox" checked> <span class="svc-full">surfaces</span><span class="svc-abbr">srf</span></label>
       <label class="svc-chip" data-svc="agents" style="--svc-color:#ef4444"><input type="checkbox" checked> <span class="svc-full">agents</span><span class="svc-abbr">agt</span></label>
       <label class="svc-chip" data-svc="caddy" style="--svc-color:#06b6d4"><input type="checkbox" checked> <span class="svc-full">caddy</span><span class="svc-abbr">cdy</span></label>
+      <label class="svc-chip" data-svc="jobs" style="--svc-color:#10b981"><input type="checkbox" checked> <span class="svc-full">jobs</span><span class="svc-abbr">jbs</span></label>
+      <label class="svc-chip" data-svc="list" style="--svc-color:#f97316"><input type="checkbox" checked> <span class="svc-full">list</span><span class="svc-abbr">lst</span></label>
+      <label class="svc-chip" data-svc="lookup" style="--svc-color:#a855f7"><input type="checkbox" checked> <span class="svc-full">lookup</span><span class="svc-abbr">lkp</span></label>
+      <label class="svc-chip" data-svc="models" style="--svc-color:#0ea5e9"><input type="checkbox" checked> <span class="svc-full">models</span><span class="svc-abbr">mdl</span></label>
+      <label class="svc-chip" data-svc="polls" style="--svc-color:#f59e0b"><input type="checkbox" checked> <span class="svc-full">polls</span><span class="svc-abbr">pol</span></label>
       <label class="svc-chip" data-svc="redis" style="--svc-color:#ec4899"><input type="checkbox" checked> <span class="svc-full">redis</span><span class="svc-abbr">rds</span></label>
+      <label class="svc-chip" data-svc="surfaces" style="--svc-color:#8b5cf6"><input type="checkbox" checked> <span class="svc-full">surfaces</span><span class="svc-abbr">srf</span></label>
+      <label class="svc-chip" data-svc="tail" style="--svc-color:#84cc16"><input type="checkbox" checked> <span class="svc-full">tail</span><span class="svc-abbr">tal</span></label>
     </fieldset>
     <fieldset class="level-filters">
       <legend>Min level</legend>
@@ -99,7 +103,7 @@
     <form id="wl-add-form" class="wl-form">
       <label>Label <input name="label" required placeholder="Monitoring agent"></label>
       <label>Token <input name="token" required placeholder="tail_abc123..."></label>
-      <label>Services <input name="services" placeholder='* or complete,polls'></label>
+      <label>Services <input name="services" placeholder='* or jobs,polls'></label>
       <label>Level
         <select name="level">
           <option value="debug">debug</option>
