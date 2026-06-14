@@ -12,13 +12,14 @@ import (
 // HardwareProfile.swift — same field names so the server treats both
 // clients' submissions identically.
 type HardwareProfile struct {
-	Chip            string `json:"chip"`
-	ChipFamily      string `json:"chipFamily"`
-	TotalRAMBytes   uint64 `json:"totalRAMBytes"`
-	OSVersion       string `json:"osVersion"`
-	ModelIdentifier string `json:"modelIdentifier"`
-	SIPEnabled      bool   `json:"sipEnabled"`
-	BootArgsEmpty   bool   `json:"bootArgsEmpty"`
+	Chip                string `json:"chip"`
+	ChipFamily          string `json:"chipFamily"`
+	TotalRAMBytes       uint64 `json:"totalRAMBytes"`
+	OSVersion           string `json:"osVersion"`
+	ModelIdentifier     string `json:"modelIdentifier"`
+	SIPEnabled          bool   `json:"sipEnabled"`
+	BootArgsEmpty       bool   `json:"bootArgsEmpty"`
+	SoftwareUpdateLevel string `json:"softwareUpdateLevel"`
 }
 
 // CurrentHardware reads the live profile from system APIs. Cheap
@@ -26,13 +27,14 @@ type HardwareProfile struct {
 func CurrentHardware() HardwareProfile {
 	chip := sysctlString("machdep.cpu.brand_string")
 	return HardwareProfile{
-		Chip:            chip,
-		ChipFamily:      chipFamily(chip),
-		TotalRAMBytes:   sysctlUint64("hw.memsize"),
-		OSVersion:       osVersion(),
-		ModelIdentifier: sysctlString("hw.model"),
-		SIPEnabled:      sipEnabled(),
-		BootArgsEmpty:   bootArgsEmpty(),
+		Chip:                chip,
+		ChipFamily:          chipFamily(chip),
+		TotalRAMBytes:       sysctlUint64("hw.memsize"),
+		OSVersion:           osVersion(),
+		ModelIdentifier:     sysctlString("hw.model"),
+		SIPEnabled:          sipEnabled(),
+		BootArgsEmpty:       bootArgsEmpty(),
+		SoftwareUpdateLevel: softwareUpdateLevel(),
 	}
 }
 
@@ -106,4 +108,29 @@ func bootArgsEmpty() bool {
 		return strings.TrimSpace(line[i+1:]) == ""
 	}
 	return true
+}
+
+// softwareUpdateLevel reports whether the host has pending OS / Safari
+// updates, per the spec's hardware profile (desktop-app.md §16.1).
+// Probed with `softwareupdate -l --no-scan`: it reuses the most recent
+// system scan instead of triggering a fresh (slow, network-bound) one,
+// keeping the profile cheap to build like the other probes here.
+//
+//   - "current"          — no new software available
+//   - "updates-pending"  — one or more updates are waiting
+//   - "unknown"          — the probe is unavailable (sandbox) or errored
+func softwareUpdateLevel() string {
+	out, err := exec.Command("/usr/sbin/softwareupdate", "-l", "--no-scan").CombinedOutput()
+	if err != nil {
+		return "unknown"
+	}
+	text := strings.ToLower(string(out))
+	switch {
+	case strings.Contains(text, "no new software available"):
+		return "current"
+	case strings.Contains(text, "found the following"):
+		return "updates-pending"
+	default:
+		return "unknown"
+	}
 }

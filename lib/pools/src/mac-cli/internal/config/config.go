@@ -49,8 +49,9 @@ type RelaySlot struct {
 	LastVerified string `json:"last_verified,omitempty"` // RFC3339
 }
 
-// defaultPoolURL is the production pool service. Overrides via
-// ELOQUENT_POOL_URL env var (useful for staging / local dev).
+// defaultPoolURL is the production pool service, used when the config
+// file omits pool_base_url. Override it by editing pool_base_url in the
+// on-disk config (see Load / Save).
 const (
 	defaultPoolURL = "https://pools.eloquentanalytics.com"
 	defaultJobsURL = "https://jobs.eloquentanalytics.com"

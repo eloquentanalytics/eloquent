@@ -565,7 +565,11 @@ func isSupportedRelay(provider string) bool {
 }
 
 func looksLikeClosedFrontierKey(key string) bool {
-	prefixes := []string{"sk-ant-", "sk-proj-", "sk-svcacct-"}
+	// "AIza" is Google's API-key prefix (Gemini / Generative Language
+	// API). Google is a closed-frontier vendor, so flag it like the
+	// OpenAI/Anthropic shapes below; none of the open-weights relays use
+	// this prefix.
+	prefixes := []string{"sk-ant-", "sk-proj-", "sk-svcacct-", "AIza"}
 	for _, p := range prefixes {
 		if len(key) > len(p) && key[:len(p)] == p {
 			return true

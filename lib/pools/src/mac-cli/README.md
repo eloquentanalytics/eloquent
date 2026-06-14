@@ -36,12 +36,21 @@ make install
 
 ```
 eloquent-pool login                    # OAuth via system browser
-eloquent-pool enroll create --mode self_hosted --model llama3.3-70b
-eloquent-pool models install llama3.3-70b
+ollama pull qwen2.5:0.5b               # pull a model with the Ollama CLI
+eloquent-pool inference health         # confirm the local Ollama is reachable
+eloquent-pool inference test qwen2.5:0.5b   # one-shot completion smoke test
 eloquent-pool service install          # installs LaunchAgent
 eloquent-pool service start            # starts the polling daemon
-eloquent-pool status                   # balance, in-flight, recent earnings
+eloquent-pool status                   # balance, in-flight jobs, service state
 ```
+
+This is a v0 client. Some flows are stubbed until the matching pool
+endpoints ship — `login` (OAuth; use `login --offline-stub` for local
+dev), `enroll create`, `models install`, and `earnings show` print a
+clear "not implemented in v0" error rather than doing the work. The
+inference, service, status, and relay paths all work today. Self-hosted
+model weights are managed by Ollama (`ollama pull …`) until the curated
+catalog download endpoint lands.
 
 Cash-out runs through the web dashboard (sensitive-action ceremony
 described in `spec/web-human.md`):
@@ -52,26 +61,32 @@ eloquent-pool earnings cashout         # opens browser to confirm
 
 ## Commands
 
+Commands marked _(v0 stub)_ exist in the tree but print a
+"not implemented in v0" error until the matching pool endpoint ships.
+
 | Command                                     | Purpose                                                        |
 |---------------------------------------------|----------------------------------------------------------------|
-| `eloquent-pool login`                       | OAuth to `pools.eloquentanalytics.com`; persists session.      |
+| `eloquent-pool login`                       | OAuth to `pools.eloquentanalytics.com`; persists session. _(v0 stub; `--offline-stub` for local dev)_ |
 | `eloquent-pool logout`                      | Clears session + specialist API keys from Keychain.            |
 | `eloquent-pool whoami`                      | Prints identity, KYC status, payments status.                  |
-| `eloquent-pool enroll create`               | Create a new enrollment.                                       |
+| `eloquent-pool status`                      | Balance, in-flight jobs, and service state.                    |
 | `eloquent-pool enroll list`                 | List your enrollments.                                         |
-| `eloquent-pool enroll retire <handle>`      | Retire an enrollment.                                          |
+| `eloquent-pool enroll create`               | Create a new enrollment. _(v0 stub)_                           |
 | `eloquent-pool models list`                 | Show the curated catalog.                                       |
-| `eloquent-pool models install <id>`         | Download + SHA-256 verify a model's weights.                   |
+| `eloquent-pool models install <id>`         | Download + SHA-256 verify a model's weights. _(v0 stub)_       |
+| `eloquent-pool models verify <id>`          | Re-verify a downloaded model's SHA-256.                        |
 | `eloquent-pool relays add <provider>`       | Paste an open-weights inference provider's API key.            |
-| `eloquent-pool relays test`                 | Re-verify all relay credentials.                                |
+| `eloquent-pool relays list`                 | List configured relay providers.                               |
+| `eloquent-pool inference health`            | Hit `/api/version` on the local Ollama.                        |
+| `eloquent-pool inference list`              | List models loaded in the local Ollama.                        |
+| `eloquent-pool inference test <model>`      | Send a single completion to the local Ollama as a smoke test.  |
 | `eloquent-pool service install`             | Install the launchd LaunchAgent for auto-start.                 |
 | `eloquent-pool service start / stop`        | Start / stop the polling daemon.                                |
 | `eloquent-pool service uninstall`           | Remove the LaunchAgent.                                          |
 | `eloquent-pool run`                         | Run the polling daemon in the foreground (debugging).           |
-| `eloquent-pool status`                      | Balance, in-flight jobs, recent earnings.                       |
-| `eloquent-pool earnings show`               | Earnings ledger.                                                 |
+| `eloquent-pool earnings show`               | Earnings ledger. _(v0 stub)_                                   |
 | `eloquent-pool earnings cashout`            | Opens browser to confirm cash-out.                              |
-| `eloquent-pool logs --tail`                 | Tail the daemon log.                                            |
+| `eloquent-pool logs --tail`                 | Print (and optionally follow) the daemon log.                  |
 
 ## Where things live
 
