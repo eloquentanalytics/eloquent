@@ -238,8 +238,8 @@ module methods:
 | `accountCreateCreditGrant`      | `creditBilling({ specialistId, amountCents, idempotencyKey, category })` (gated) — sends `specialist_id` |
 | `accountSendMeterEvent`         | `meterBilling({ specialistId, costMills, identifier })` (gated) — sends `specialist_id` |
 | `accountGetBalance`             | `getBalance(specialistId)` (bearer-only)                 |
-| `accountCreateApiKey`           | `createSpecialistKey(specialistId, body)` (bearer-only)  |
-| `accountRevokeApiKey`           | `deleteSpecialistKey(specialistId, keyId)` (bearer-only) |
+| `accountCreateApiKey`           | *not used by polls* — key creation delegated to account service |
+| `accountRevokeApiKey`           | *not used by polls* — key revocation delegated to account service |
 
 `getSpecialistById` (`lib/account-billing-reads.ts`) is an account-schema
 SELECT used by polls' MCP flow to read a specialist's Stripe customer
