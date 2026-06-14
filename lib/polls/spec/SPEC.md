@@ -449,6 +449,52 @@ the same shape.
 
 ---
 
+## 7c. Category-A/E surface metadata sweep (debulk_4 #6)
+
+The 10 Category-A (metadata-only) and 1 Category-E (declaration-only) surface
+modules are converted from self-registering side-effect modules into **plain
+exported `SurfaceRegistration` objects** registered explicitly from `index.ts`.
+
+**Category-A (10 modules)** — no `mount`, no `openapi`:
+`canonical_api_surface`, `cli_wrapper`, `installable_client_libraries`,
+`llms_txt_and_markdown_docs_surface`, `mcp_tool_annotations_surface`,
+`mcp_tool_surface`, `package_registry_presence`, `react_web_ui`,
+`schema_org_webapi_surface`, `zero_context_invocation`.
+
+Each module changes from:
+```ts
+import { registerSurface } from "./registry.js";
+registerSurface({ metadata: { pattern_id: "...", ... } });
+```
+to:
+```ts
+import type { SurfaceRegistration } from "eloquentsurfaces";
+export const surface: SurfaceRegistration = {
+  metadata: { pattern_id: "...", ... },
+};
+```
+
+**Category-E (1 module)** — `openapi` but no `mount`:
+`free_unauthenticated_quick_poll`. This module also exports `handleFreePoll`
+and `getOrCreateAnonymousUser` for use by the poll route; those exports stay.
+Only the `registerSurface` side-effect call is replaced by an exported
+`SurfaceRegistration` object carrying `metadata` + `openapi`.
+
+**`index.ts` rewrite**: the Cat-A/E modules are gathered into an explicit
+ordered array. Each entry is registered via `registerSurface` from
+`./registry.js`. The Cat-B document surfaces and Cat-C/D custom-route/header
+surfaces continue to self-register via side-effect imports (their modules call
+`registerDocumentSurface` or `registerSurface` at import time and are imported
+normally; no change to those files).
+
+**Parity guarantee** (`/api/surfaces`, `llms.txt`, `llms-full.txt`, OpenAPI):
+every `pattern_id` and all metadata fields are preserved verbatim; registration
+order relative to the Cat-B/C/D surfaces is preserved (Cat-A/E are registered
+after the side-effect modules execute, matching the original import order in
+`index.ts`). Tests must pass with no expected-value changes.
+
+---
+
 ## 8. Deferred (0002 migration)
 
 > **Status: deferred.** Everything below is specified during the full
