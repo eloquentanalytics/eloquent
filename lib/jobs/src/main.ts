@@ -17,6 +17,11 @@ import { mountCompleteSurfaces, COMPLETE_VERSION } from "./surfaces-mount.js";
 import { BraveBackend, type SearchBackend } from "./search/index.js";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import {
+  DEFAULT_WAIT_BUDGET_MS,
+  DEFAULT_POLL_INTERVAL_MS,
+  DEFAULT_JOB_DEADLINE_MS,
+} from "./config.js";
 
 const port = parseInt(process.env.PORT ?? "3000", 10);
 const eloquentApiKey = process.env.ELOQUENT_API_KEY ?? "";
@@ -38,9 +43,9 @@ const keyCacheTtlMs = parseInt(
   process.env.KEY_CACHE_TTL_MS ?? String(DEFAULT_KEY_CACHE_TTL_MS),
   10,
 );
-const waitBudgetMs = parseInt(process.env.WAIT_BUDGET_MS ?? "60000", 10);
-const pollIntervalMs = parseInt(process.env.POLL_INTERVAL_MS ?? "2000", 10);
-const jobDeadlineMs = parseInt(process.env.JOB_DEADLINE_MS ?? "300000", 10);
+const waitBudgetMs = DEFAULT_WAIT_BUDGET_MS;
+const pollIntervalMs = DEFAULT_POLL_INTERVAL_MS;
+const jobDeadlineMs = DEFAULT_JOB_DEADLINE_MS;
 const claimWindowMs = parseInt(process.env.CLAIM_WINDOW_MS ?? "30000", 10);
 const sweepIntervalMs = parseInt(process.env.SWEEP_INTERVAL_MS ?? "5000", 10);
 const masterCallerSpecialistId =
