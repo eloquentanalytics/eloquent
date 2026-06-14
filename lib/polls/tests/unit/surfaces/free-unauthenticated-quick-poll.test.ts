@@ -29,11 +29,11 @@ vi.mock("../../../src/lib/dial/evaluate.js", () => ({
   EP_POLL_MACHINE: { machineName: "eloquentpolls" },
 }));
 
-vi.mock("../../../src/lib/stripe.js", () => ({
-  ensureStripeCustomer: vi.fn(),
-  getEffectiveBalance: vi.fn(),
-  sendMeterEvent: vi.fn(),
-}));
+// auth-instances.js is NOT mocked here — the real pollsAuth (including oidc)
+// is constructed from .env.local at test-runner startup, the same way other
+// surface tests that import app.ts work (e.g. web-bot-auth-surface.test.ts).
+// Free-theme polls bypass billing entirely (isFree check in poll-service.ts),
+// so accountClient methods are never called for these requests.
 
 // Mock registry to avoid real HTTP fetch to LiteLLM proxy during tests
 vi.mock("../../../src/lib/dial/registry.js", () => ({

@@ -4,12 +4,6 @@ vi.mock("../../../src/lib/dial/evaluate.js", () => ({
   runPoll: vi.fn(),
 }));
 
-vi.mock("../../../src/lib/stripe.js", () => ({
-  ensureStripeCustomer: vi.fn(),
-  getEffectiveBalance: vi.fn(),
-  sendMeterEvent: vi.fn(),
-}));
-
 vi.mock("../../../src/lib/model-selector.js", () => ({
   selectModelsForPoll: vi.fn().mockResolvedValue([
     "direct_anthropic::anthropic::anthropic::claude-sonnet-4-5-20250929",
@@ -60,14 +54,10 @@ vi.mock("../../../src/db.js", () => ({
 
 import { executePoll, InsufficientBalanceError } from "../../../src/lib/poll-service.js";
 import { runPoll } from "../../../src/lib/dial/evaluate.js";
-import { ensureStripeCustomer, getEffectiveBalance, sendMeterEvent } from "../../../src/lib/stripe.js";
 import { selectModelsForPoll, selectModelsForPreset } from "../../../src/lib/model-selector.js";
 import { db } from "../../../src/db.js";
 
 const mockRunPoll = vi.mocked(runPoll);
-const mockEnsureStripe = vi.mocked(ensureStripeCustomer);
-const mockGetBalance = vi.mocked(getEffectiveBalance);
-const mockSendMeter = vi.mocked(sendMeterEvent);
 const mockSelectPreset = vi.mocked(selectModelsForPreset);
 const mockSelectPoll = vi.mocked(selectModelsForPoll);
 
