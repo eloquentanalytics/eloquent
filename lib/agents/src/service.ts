@@ -14,7 +14,7 @@ import { createLogger } from "eloquentsurfaces/logger";
 import { createAgentsApp } from "./app.js";
 import { ensureSchema } from "./schema.js";
 import { createSandboxExecutor } from "./lib/sandbox.js";
-import { startScheduler, MutexSet } from "./lib/scheduler.js";
+import { crashRecovery, startScheduler, MutexSet } from "./lib/scheduler.js";
 
 export interface ServiceModule {
   name: "agents";
@@ -113,6 +113,13 @@ const service: ServiceModule = {
       // Web surfaces not available (build step not run), continue headless
       console.warn("agents: web surfaces not mounted (distributions not found)");
     }
+
+    // Boot crash recovery (SPEC §6.3): unconditional — runs whether or not the
+    // scheduler is enabled so that stale 'running' rows are always cleaned up
+    // on restart, including in library-import / scheduler-disabled mode.
+    crashRecovery({ db: sql, accountClient, sandbox, nodeEnv }).catch((err) => {
+      console.error("Crash recovery failed:", err);
+    });
 
     // Start scheduler if enabled (SPEC §1). Pass the shared mutex so the
     // cron loop and the manual trigger enforce one at-most-once lock set.

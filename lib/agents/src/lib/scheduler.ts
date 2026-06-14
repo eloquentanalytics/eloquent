@@ -270,11 +270,6 @@ export function startScheduler(
   mutex: MutexSet = new MutexSet(),
 ): () => void {
 
-  // Run crash recovery on boot
-  crashRecovery(deps).catch((err) => {
-    console.error("Crash recovery failed:", err);
-  });
-
   const interval = setInterval(() => {
     schedulerTick(deps, mutex).catch((err) => {
       console.error("Scheduler tick failed:", err);
