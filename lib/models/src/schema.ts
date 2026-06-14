@@ -183,6 +183,11 @@ export async function ensureSchema(sql: postgres.Sql): Promise<void> {
   `;
 
   await sql`
+    CREATE INDEX IF NOT EXISTS variants_access_tech
+    ON variants (access_technology_id)
+  `;
+
+  await sql`
     CREATE INDEX IF NOT EXISTS variants_model_id
     ON variants (model_id)
   `;
