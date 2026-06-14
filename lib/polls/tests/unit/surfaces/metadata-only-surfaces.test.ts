@@ -3,6 +3,8 @@ import { app } from "../../../src/app.js";
 
 const VALID_USER_TYPES = new Set(["human", "coding_agent", "browser_agent"]);
 
+// free_trial_credits_surface and prepaid_api_key_surface moved to lib/account
+// and are no longer registered by the polls service.
 const METADATA_ONLY_SURFACES = [
   { pattern_id: "canonical_api_surface", category: "standard" },
   { pattern_id: "mcp_tool_surface", category: "standard" },
@@ -11,12 +13,10 @@ const METADATA_ONLY_SURFACES = [
   { pattern_id: "installable_client_libraries", category: "standard" },
   { pattern_id: "package_registry_presence", category: "standard" },
   { pattern_id: "llms_txt_and_markdown_docs_surface", category: "emerging" },
-  { pattern_id: "free_trial_credits_surface", category: "standard" },
-  { pattern_id: "prepaid_api_key_surface", category: "speculative" },
 ];
 
 describe("Metadata-only surfaces", () => {
-  it("all 9 metadata-only surfaces are registered", async () => {
+  it("all 7 metadata-only surfaces are registered", async () => {
     const res = await app.request("/api/surfaces");
     expect(res.status).toBe(200);
     const body = await res.json();
