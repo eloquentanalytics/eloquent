@@ -1,0 +1,46 @@
+{
+  "/.well-known/agent-card.json": {
+    "get": {
+      "operationId": "getA2AAgentCardAlias",
+      "summary": "A2A agent card (alias)",
+      "description": "Alias for /.well-known/agent.json. Returns the same A2A agent card for newer clients.",
+      "tags": [
+        "Agent Discovery"
+      ],
+      "responses": {
+        "200": {
+          "description": "A2A agent card",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "/asyncapi.json": {
+    "get": {
+      "operationId": "getAsyncApiSpec",
+      "summary": "AsyncAPI specification for SSE streaming",
+      "description": "Returns the AsyncAPI 3.0 specification describing the Server-Sent Events streaming endpoint.",
+      "tags": [
+        "Discovery"
+      ],
+      "responses": {
+        "200": {
+          "description": "AsyncAPI specification",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
