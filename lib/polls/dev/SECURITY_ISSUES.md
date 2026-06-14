@@ -1,7 +1,8 @@
 # Security Audit: Eloquent Poll
 
 Audit date: 2026-03-29
-Stack: Hono + Auth0 + Stripe + Neon Postgres + Drizzle ORM + Cloudflare R2 + OpenRouter
+Stack: Hono + Auth0 + Neon Postgres + Drizzle ORM + Cloudflare R2 + OpenRouter
+Note: Stripe operations are delegated to the account service via AccountClient; polls holds no Stripe config.
 
 Findings are deduplicated across four audit passes (auth/middleware, payments, database/secrets, LLM abuse) and prioritized by a combined effort/impact score. Impact measures damage if exploited. Effort measures developer time to fix.
 
@@ -16,7 +17,7 @@ Findings are deduplicated across four audit passes (auth/middleware, payments, d
 | 3 | [OAuth state parameter never verified (login CSRF)](#3-oauth-state-parameter-never-verified-login-csrf) | HIGH | 30 min | Cookie + check |
 | 4 | [Session cookie missing Secure flag](#4-session-cookie-missing-secure-flag) | HIGH | 5 min | One token |
 | 5 | [AUTH0_SECRET marked optional (can be empty)](#5-auth0_secret-marked-optional) | HIGH | 5 min | Change to required |
-| 6 | [STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET optional](#6-stripe-secrets-optional) | HIGH | 5 min | Change to required |
+| 6 | ~~STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET optional~~ | RESOLVED | — | Removed: polls delegates all Stripe ops to AccountClient |
 | 7 | [MCP endpoint uses auth0UserId as API key](#7-mcp-endpoint-uses-auth0userid-as-api-key) | HIGH | 2 hr | API key table |
 | 8 | [MCP poll_question bypasses all billing](#8-mcp-poll_question-bypasses-all-billing) | HIGH | 1 hr | Mirror poll.ts checks |
 | 9 | [No rate limiting on any endpoint](#9-no-rate-limiting-on-any-endpoint) | HIGH | 2 hr | Middleware + store |
@@ -116,16 +117,9 @@ In production, the cookie can be sent over HTTP if a user hits the non-HTTPS URL
 
 ---
 
-### 6. Stripe secrets optional
+### 6. ~~Stripe secrets optional~~ — RESOLVED
 
-**Impact: HIGH | Effort: 5 min**
-
-`src/config.ts:41-44` -- `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_METER_ID`, `STRIPE_PRICE_ID` are all `optional()`. The app starts without them and fails unpredictably at runtime. An empty `STRIPE_WEBHOOK_SECRET` could weaken signature verification.
-
-**Fix:** Change to `required()` for `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` at minimum. Or add a runtime guard in the webhook handler:
-```typescript
-if (!config.STRIPE_WEBHOOK_SECRET) return c.json({ error: "Webhook not configured" }, 503);
-```
+**Resolved:** `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_METER_ID`, and `STRIPE_PRICE_ID` have been removed from `src/config.ts` entirely. polls performs no Stripe operations; all billing flows through `AccountClient` which delegates to the account service. No Stripe env vars are required or accepted by polls.
 
 ---
 

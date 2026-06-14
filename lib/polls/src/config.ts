@@ -76,11 +76,8 @@ export const config = {
    *  but bearer auth still works. SPEC §3. */
   ACCOUNT_INTERNAL_SECRET: optional("ACCOUNT_INTERNAL_SECRET"),
 
-  // Stripe
-  STRIPE_SECRET_KEY: required("STRIPE_SECRET_KEY"),
-  STRIPE_WEBHOOK_SECRET: required("STRIPE_WEBHOOK_SECRET"),
-  STRIPE_METER_ID: optional("STRIPE_METER_ID"),
-  STRIPE_PRICE_ID: optional("STRIPE_PRICE_ID"),
+  // Billing — polling service delegates all Stripe ops to the account service
+  // (AccountClient). No direct Stripe config is needed here.
   SERVICE_FEE_RATE: parseFloat(optional("SERVICE_FEE_RATE", "0.10")),
 
   // LiteLLM proxy (model registry)

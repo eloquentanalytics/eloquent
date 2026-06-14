@@ -72,7 +72,6 @@ vi.mock("../../../src/config.js", () => ({
     DATABASE_URL: "postgres://test",
     NODE_ENV: "test",
     E2E_TEST_MODE: false,
-    STRIPE_SECRET_KEY: undefined,
     PORT: 0,
     CRON_SECRET: undefined,
   },
