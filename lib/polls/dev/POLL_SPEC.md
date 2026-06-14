@@ -176,3 +176,31 @@ costs:                { total_estimated_cost: 0.18 }
 ## 7. Cost Tracking
 
 Each vote records input and output token counts. Cost is estimated at a flat rate ($0.003/1k input, $0.015/1k output) and summed across all models actually invoked. Early termination means the caller pays only for the models needed to reach a decision, not the full roster. The total feeds Stripe usage metering.
+
+---
+
+## 8. Dry-Run Endpoint
+
+`POST /api/poll/dry-run` validates a poll payload and returns cost/latency estimates **without** dispatching any LLM calls. No credits are consumed.
+
+Auth: **optional** — anonymous callers may use this endpoint freely, consistent with `POST /api/poll`'s free-poll path. Authenticated callers are also accepted.
+
+The request body is the same shape as `POST /api/poll`. The response:
+
+```json
+{
+  "dry_run": true,
+  "valid": true,
+  "errors": [],
+  "estimates": {
+    "preset": "fast_and_cheap",
+    "total_models": 30,
+    "estimated_models_invoked": 15,
+    "estimated_cost_usd": 0.0405,
+    "max_cost_usd": 0.081,
+    "estimated_latency_ms": 15000
+  }
+}
+```
+
+`valid` is `false` and `errors` is non-empty when the payload fails input validation; in that case `estimates` still reflects the requested preset's size so callers can understand the cost ceiling even for a rejected request.
