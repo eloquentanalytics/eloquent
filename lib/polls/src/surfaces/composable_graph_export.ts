@@ -1,10 +1,10 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { db, epResults, epInputs } from "../db.js";
 import { eq } from "drizzle-orm";
 import { config } from "../config.js";
 
-registerSurface({
+export const composableGraphExportSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "composable_graph_export",
     category: "speculative",
@@ -137,4 +137,4 @@ registerSurface({
       });
     });
   },
-});
+};

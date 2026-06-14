@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { config } from "../config.js";
 
 const EXAMPLES: Record<string, { content_type: string; content: string }> = {
@@ -105,7 +105,7 @@ if __name__ == "__main__":
   },
 };
 
-registerSurface({
+export const sdkGeneratedExamplesSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "sdk_generated_examples_and_quickstarts",
     category: "emerging",
@@ -166,4 +166,4 @@ registerSurface({
       });
     });
   },
-});
+};

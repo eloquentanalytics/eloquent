@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 
 /** In-memory idempotency cache. TTL: 24 hours. */
 const cache = new Map<string, { status: number; body: string; timestamp: number }>();
@@ -13,7 +13,7 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000).unref();
 
-registerSurface({
+export const idempotencyKeyRetrySafetySurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "idempotency_key_retry_safety_surface",
     category: "emerging",
@@ -73,4 +73,4 @@ registerSurface({
       }
     });
   },
-});
+};

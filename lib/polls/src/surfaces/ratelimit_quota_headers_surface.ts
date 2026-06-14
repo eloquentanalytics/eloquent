@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 
-registerSurface({
+export const ratelimitQuotaHeadersSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "ratelimit_quota_headers_surface",
     category: "emerging",
@@ -37,4 +37,4 @@ registerSurface({
       }
     });
   },
-});
+};

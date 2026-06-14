@@ -3,7 +3,7 @@ import { readFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 import { createHash } from "crypto";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -17,7 +17,7 @@ const CLIENT_SOURCE = readFileSync(
 
 const ETAG = `W/"${createHash("md5").update(CLIENT_SOURCE).digest("hex").slice(0, 16)}"`;
 
-registerSurface({
+export const typedClientDownloadSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "typed_client_download",
     category: "emerging",
@@ -57,4 +57,4 @@ registerSurface({
       return c.body(CLIENT_SOURCE);
     });
   },
-});
+};

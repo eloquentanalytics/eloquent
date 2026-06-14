@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 
 const INTENT_SIGNATURES = [
   {
@@ -36,7 +36,7 @@ const INTENT_SIGNATURES = [
   },
 ];
 
-registerSurface({
+export const intentSignatureMatchingSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "intent_signature_matching",
     category: "speculative",
@@ -121,4 +121,4 @@ registerSurface({
       });
     });
   },
-});
+};

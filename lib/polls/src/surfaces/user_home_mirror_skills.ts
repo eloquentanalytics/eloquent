@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { config } from "../config.js";
 
 /** Stable skill id / directory name (hyphenated), aligned with Cursor & Claude Code conventions. */
@@ -226,7 +226,7 @@ function openapiPaths(): Record<string, object> {
   return o;
 }
 
-registerSurface({
+export const userHomeMirrorSkillsSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "user_home_mirror_skills",
     category: "emerging",
@@ -249,4 +249,4 @@ registerSurface({
       app.get(`/%7E/` + f, () => markdownResponse(buildRootHomeAgentMarkdown(f)));
     }
   },
-});
+};

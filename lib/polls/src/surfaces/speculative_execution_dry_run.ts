@@ -1,10 +1,10 @@
 import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import type { HonoSurfaceRegistration } from "./registry.js";
 import { requireAuth } from "../middleware/auth.js";
 import { getPreset, DEFAULT_PRESET } from "../lib/dial/presets.js";
 import { collectPollInputErrors } from "../lib/poll-validation.js";
 
-registerSurface({
+export const speculativeExecutionDryRunSurface: HonoSurfaceRegistration = {
   metadata: {
     pattern_id: "speculative_execution_dry_run",
     category: "speculative",
@@ -105,4 +105,4 @@ registerSurface({
       });
     });
   },
-});
+};
