@@ -471,9 +471,31 @@ endpoint has been removed.
 
 Even after auth succeeds, the connection's effective scope is the
 intersection of what the caller requests (via filter parameters) and what
-the whitelist row allows. If a whitelisted principal with
+the whitelist row allows.
+
+**Service scope.** If a whitelisted principal with
 `scopes.services: ["complete"]` requests `?service=polls`, the
 connection is rejected with `403` (not silently filtered to nothing).
+When the principal omits the `service` parameter entirely, the scope's
+allowed service list is injected into the filters automatically — the
+caller gets only their permitted services without having to enumerate them.
+
+**Level scope.** The scope's `level` field is the minimum severity the
+principal may observe. When the principal omits the `level` parameter,
+the effective level is clamped up to `max("info", scopes.level)` by
+severity order — symmetric with the service-injection behavior above:
+
+- If the scope minimum is at or below `"info"` (e.g. `"debug"`, `"info"`),
+  the default `"info"` is preserved — the default is never lowered below
+  `"info"` even for permissive scopes.
+- If the scope minimum is above `"info"` (e.g. `"warn"`, `"error"`), the
+  effective level is set to the scope minimum. No `403` is returned — the
+  caller simply gets the most verbose stream their scope allows.
+
+When the principal supplies an **explicit** `level` parameter that is below
+the scope minimum (more verbose than allowed), the connection is rejected
+with `403`. Only an explicitly-requested out-of-scope level is an error;
+an omitted level is always accommodated by clamping.
 
 ---
 
