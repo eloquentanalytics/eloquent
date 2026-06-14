@@ -184,7 +184,7 @@ export function mountAll(router: SurfaceRouter, opts: MountAllOptions): void {
     }
   }
 
-  const services: TraceServices = { sink, siteId };
+  const services: TraceServices = { sink, siteId, logger: opts.logger };
 
   // Catalog endpoint — itself a traced surface (no unwrapped registration path).
   scopedRouter(router, CATALOG_META, services).get("/api/surfaces", (ctx: RequestContext) =>
