@@ -426,10 +426,9 @@ the library just formalizes who sets it.
    code. This is what makes "separate module pointed at some backend server"
    real.
 
-For a backend that needs zero business logic, the library ships the `llm` and
-`mirror` reference handlers (see `reference_app`): `llm` answers any tool call by
-hallucinating a response, `mirror` echoes the call back. They make a deployment
-live before any real tool exists.
+The library takes a `Backend` object that maps tool names to handlers. The host
+supplies this implementation — a simple backend might return mock/hallucinated
+responses, while a production backend implements real domain logic.
 
 ### dispatch
 
@@ -755,23 +754,14 @@ export function httpProxyHandler(opts: { baseUrl: string; auth?: AuthConfig }): 
 // can be added without a breaking change (see open_questions).
 export interface AuthConfig { kind: "none" | "bearer"; token?: string; }
 
-// Reference backend tools (see reference_app). NOTE: llmHandler/mirrorHandler are
-// new code with no equivalent in the reference repo; "echo" = mirror,
-// "complete" = llm. commonErrorHandler is also new shared code.
-export function llmHandler(opts: { model: string; apiKey?: string }): ToolHandler; // "complete": hallucinate a response
-export const mirrorHandler: ToolHandler;                                           // "echo": return the request + tool_call
+// Shared error handling
 export function commonErrorHandler(err: unknown, ctx: RequestContext): Response;   // maps the error taxonomy -> RFC 9457 problem+json + outcome
 
-// Framework adapters and the reference app live in SEPARATE entry points so the
-// core (everything above) imports no framework and stays dep-free. createReferenceApp
-// is NOT exported from the core index — importing it pulls Hono, which is why it
-// lives under its own entry. Its return type is the host framework's app type.
+// Framework adapter entry point. The core (everything above) imports no framework
+// and stays dep-free. Hono appears only in adapters.
 
 // eloquentsurfaces/hono
 export function honoAdapter(app: Hono): SurfaceRouter;
-
-// eloquentsurfaces/reference
-export function createReferenceApp(config: SurfacesConfig): Hono; // fully deployable demo wired to { mirror, llm } + commonErrorHandler
 ```
 
 ## package_layout
@@ -806,30 +796,19 @@ eloquentsurfaces/
       llms_txt.ts             # body generated from registry + config
       link_headers.ts
       ...
-    reference/
-      # tools live on the BACKEND side of tool_call — they are handlers, not
-      # surfaces (see two_layers_paradigm). The surface fleet above routes to them.
-      backend.ts            # reference Backend: { mirror, llm } handler map
-      mirror_handler.ts     # mirrorHandler: ToolHandler — echo the tool_call
-      llm_handler.ts        # llmHandler(): ToolHandler — hallucinate via LLM
-      errors.ts             # commonErrorHandler (RFC 9457) + optional error middleware
-      app.ts                # createReferenceApp(config) — wires surfaces + backend; imports Hono
-  examples/
-    reference/              # runnable entrypoint: `node examples/reference`
   test/
 ```
 
-The `exports` map exposes three entry points: the core (`.`, framework-free),
-`./hono` (the adapter), and `./reference` (the deployable demo). Hono is a
-dependency only of the latter two.
+The `exports` map exposes two entry points: the core (`.`, framework-free) and
+`./hono` (the adapter). Hono is a dependency only of the latter.
 
 The split that matters: **core (`src/index.ts` + registry + telemetry +
 tool-call + types) has zero framework dependencies.** Hono appears only under
-`adapters/` and `reference/`. The shipped surfaces in `src/surfaces/` are part of
-the core and therefore use the framework-neutral `RequestContext`, not Hono's
-`Context` (see `framework_adapter` for why that decision is load-bearing). This
-keeps the door open for an Express/Fetch/Node-http adapter later without touching
-the core or the surfaces.
+`adapters/`. The shipped surfaces in `src/surfaces/` are part of the core and
+therefore use the framework-neutral `RequestContext`, not Hono's `Context` (see
+`framework_adapter` for why that decision is load-bearing). This keeps the door
+open for an Express/Fetch/Node-http adapter later without touching the core or the
+surfaces.
 
 The library-provided discovery surfaces are the load-bearing point for the
 consistent-tracing requirement. They are configured by data — a `SurfacesConfig` supplies the
@@ -852,76 +831,9 @@ same traced middleware pipeline as everything else. There is deliberately no
 So the config object configures *content*; the surface/middleware/tracer spine
 governs *delivery and attribution*, uniformly.
 
-## reference_app
+## error_handling
 
-Because the abstraction is abstract, the library ships a small, **fully
-deployable** reference app (`examples/reference`, also exported as
-`createReferenceApp(config)`). Its only job is to make the spine concrete: spin
-it up, point any agent at it, hit any registered surface, and watch the
-activation telemetry. It is the skeleton a real host clones and then swaps the
-backend on.
-
-The whole point is that the reference app proves you can stand up the entire
-surface fleet — every discovery document, MCP card, OpenAPI, llms.txt, the API
-endpoints — with a backend that has essentially no business logic. It makes the
-two-layer split (see `two_layers_paradigm`) concrete: the surfaces are unchanged
-middleware; the backend carries the tools.
-
-### reference_tools
-
-The reference `Backend` is complete with exactly two tools, `mirror` and `llm`.
-They are `ToolHandler`s in the `Backend.handlers` map — backend code, not
-surfaces — grouped here by access pattern:
-
-#### Read tools
-
-Read tools observe and have no side effects; a host (or sibling service)
-may import and invoke them in-process. (When a read tool touches the
-shared Postgres, cross-schema grants are SELECT-only, so the database
-enforces read-only access.)
-
-- **`mirror`** — echoes back exactly what the caller sent (method, path,
-  headers, parsed body, and the `tool_call` it received). No business logic at
-  all. It lets you see precisely how a surface normalized an inbound request into
-  a `tool_call` with nothing in the way — a deployable request inspector.
-
-#### Mutate tools
-
-Mutate tools effect state (or spend, in the case of an upstream LLM
-call) and are only legitimately reachable through the hosting service's
-HTTP boundary (auth, audit); callers outside the container must use
-HTTP, never an import.
-
-- **`llm`** — takes the normalized `tool_call` arguments and sends them to an
-  LLM, returning whatever the model hallucinates. This shows a route does not
-  need a hand-written implementation to be live — its tool can bottom out in a
-  single LLM call that fabricates a plausible answer.
-
-The surfaces in the reference app (the standard discovery + API + MCP fleet) are
-unchanged middleware; in the reference deployment their `tool_call`s simply route
-to `mirror` or `llm`. Selecting which tool a surface targets is config
-(per-surface or per-request), so the same deployment runs in "echo" or
-"hallucinate" mode. A real host registers its own tools in `Backend.handlers`
-and points surfaces at them — the surface layer never changes.
-
-**The "free tier" posture is generic, not poll-specific.** The reference repo's
-`free_unauthenticated_quick_poll` looks domain-specific because of its name, but
-strip the poll details and what remains applies to *any* surface routed to the
-`llm` ("complete") tool: an unauthenticated, anonymous-principal request whose
-backend uses rate-limited free models and therefore has an **unpredictable
-completion date** (it may be queued, throttled, or slow). That is a posture a
-surface adopts — anonymous principal + route to a free/rate-limited tool — not
-business logic. The library expresses it as configuration: a surface can resolve
-an anonymous `Principal` and target the free tier of whatever tool it points at,
-and the `llm` handler (or a host's own handler) is free to back that tier with
-cheap, rate-limited models and make no latency guarantee. So "free,
-unauthenticated, eventually-completes" is a reusable mode of the surface->tool
-routing, available to every surface, not a one-off poll feature.
-
-### error_handling
-
-Error handling spans both layers via shared library code — it is the one thing
-both surfaces and tools lean on:
+Error handling spans the request and backend layers via shared library code:
 - a **typed error taxonomy** the library throws and recognizes (see
   `public_api_sketch`): `ValidationError` (400, `rejected`), `UnauthorizedError`
   (401, `rejected`), `ToolNotFoundError` (500, `error` — the surface chose the
@@ -942,11 +854,6 @@ both surfaces and tools lean on:
   — this is where outcome is set, not at the app edge. An app-edge handler may
   still exist as a last-resort net for throws that escape the surface layer, but
   it is not the primary path.
-
-With those two tools and the shared error code, the reference app is a
-self-contained, deployable demonstration of the entire architecture — assembled
-out of the same middleware-plus-shared-code pieces a host uses, with nothing
-special reserved for the library.
 
 ## out_of_scope
 
@@ -970,9 +877,9 @@ app logic and must NOT be pulled into the library design:
 Note that `free_unauthenticated_quick_poll.ts` is **not** in this list, despite
 its name. The poll-specific parts of it (theme/model selection, `executePoll`)
 are out of scope, but the *shape* it represents is generic and applies to any
-surface — see the "free tier" note in `reference_tools`. It is the clearest
-reference example of routing to a free, rate-limited backend tool, so the library
-generalizes that posture rather than discarding it as poll logic.
+surface. An unauthenticated, anonymous-principal request whose backend uses
+rate-limited free models is a reusable posture a surface can adopt, not a
+poll-specific feature.
 
 How a host wires it up: import `eloquentsurfaces`, register `builtinSurfaces` and
 its own surfaces via `registerSurface`, implement a `Backend` (handlers +
@@ -1421,10 +1328,11 @@ mutate endpoints, and the `siteToolInvocationSurface` registration — lives in
 `spec/website.md`. The page-level specs for the two web shells live in
 `spec/web-agent.md` and `spec/web-human.md`.
 
-The catalog site is the canonical deployable. The `mirror` + `llm` reference-tool
-sketch described in `reference_app` above documents the *library protocol* (Part
-1) — it is the illustration of how a host wires a `Backend`, not a deployed
-service. There is no separate `src/reference/` entry point or
+The catalog site is the canonical deployable. It is a real service that uses the
+library protocol (Part 1) to expose its tools — an illustration of how any host
+wires a `Backend`, not a library-shipped reference implementation. The library
+defines the framework; the catalog site is a concrete example of a host that uses
+it. There is no separate library-shipped `src/reference/` entry point or
 `eloquentsurfaces/reference` public export.
 
 ## open_questions
