@@ -117,8 +117,11 @@ createAuthMiddleware(v: KeyValidator, opts: {
 ```
 
 - `required: true` — single mandatory middleware (everyone but complete).
-- `required: false` — resolve-only; pair with `requireAuth()` for
-  complete's soft/hard split.
+- `required: false` — resolve-only; the middleware populates `eqAuth` when
+  a valid key is present but never rejects an unauthenticated request.
+  A consumer service (e.g. complete/jobs) builds its own hard-gate helper
+  (e.g. `requireAuth`) on top of `getAuth(c)` to implement a soft/hard
+  split — surfaces does not export `requireAuth`.
 - On success sets ONE context key: `c.set("eqAuth", AuthResult)`.
   Accessor `getAuth(c): AuthResult | null` is the only sanctioned read.
   The legacy per-service keys (`specialistId`, `callerSpecialistId`,
