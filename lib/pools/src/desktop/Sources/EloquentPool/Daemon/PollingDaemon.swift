@@ -290,7 +290,7 @@ public actor PollingDaemon {
         req.setValue(envelopeBytes.base64EncodedString(), forHTTPHeaderField: "X-Eq-Attestation-Envelope")
         req.setValue(assertion.base64EncodedString(), forHTTPHeaderField: "X-Eq-Attestation-Signature")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "response": try JSONSerialization.jsonObject(with: responseJSON)
+            "result": try JSONSerialization.jsonObject(with: responseJSON)
         ])
         let (_, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse,
