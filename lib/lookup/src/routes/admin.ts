@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { requireMaster } from "../middleware/auth.js";
 import type { KeyStore } from "../lib/store.js";
+import { detectNumericOutlier } from "../outliers.js";
 
 export interface AdminRouteDeps {
   store: KeyStore;
@@ -91,6 +92,9 @@ export function createAdminRoutes(deps: AdminRouteDeps): Hono {
             errors.push({ key: item.key, error: "invalid assessed_at" });
             continue;
           }
+          const prior = await store.listAssessments({ key: item.key, limit: 100, offset: 0 });
+          const priorValues = prior.filter((p) => !p.isOutlier).map((p) => p.value);
+          const isOutlier = detectNumericOutlier(a.value, priorValues);
           await store.insertAssessment({
             key: item.key,
             value: a.value,
@@ -99,6 +103,7 @@ export function createAdminRoutes(deps: AdminRouteDeps): Hono {
             model: a.model ?? null,
             reasoning: a.reasoning ?? null,
             assessedAt,
+            isOutlier,
           });
           assessmentsImported += 1;
         }
