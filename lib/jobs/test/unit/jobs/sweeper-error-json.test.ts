@@ -10,7 +10,7 @@ import { CapturingPool } from "./_pool.js";
  *
  *   error_json IS NOT NULL ⇔ status IN ('failed','expired')
  *
- * Spec §7.9 mandates the exact envelope:
+ * Spec §7.5 mandates the exact envelope in the sweeper pseudocode:
  *
  *   error_json = '{"type":"timeout","message":"job deadline exceeded"}'::jsonb
  *
@@ -45,7 +45,7 @@ function rowAt(over: Partial<JobRow> = {}): JobRow {
   };
 }
 
-describe("§7.9 / §2.17 — sweepStale expired UPDATE writes error_json", () => {
+describe("§7.5 / §2.17 — sweepStale expired UPDATE writes error_json", () => {
   it("the expire UPDATE statement contains an error_json clause with the timeout envelope", async () => {
     const expiredRow = rowAt({
       id: "00000000-0000-0000-0000-00000000ee01",
@@ -72,7 +72,7 @@ describe("§7.9 / §2.17 — sweepStale expired UPDATE writes error_json", () =>
     );
     expect(expireUpdate, "expire UPDATE statement not found").toBeDefined();
 
-    // The fix: the UPDATE must SET error_json to the §7.9 envelope.
+    // The fix: the UPDATE must SET error_json to the §7.5 envelope.
     expect(expireUpdate!.text).toMatch(/error_json\s*=/i);
     expect(expireUpdate!.text).toMatch(/timeout/);
     expect(expireUpdate!.text).toMatch(/job deadline exceeded/);
