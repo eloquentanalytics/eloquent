@@ -112,7 +112,7 @@ export function createTailAuthMiddleware(
         WHERE auth_type = 'ip'
           AND ip_address = ${clientIp}
           AND is_active = true
-          AND expires_at > now()
+          AND (expires_at IS NULL OR expires_at > now())
         LIMIT 1
       `;
 
