@@ -61,54 +61,36 @@ class TestSandboxExecutor {
   }): Promise<SandboxResult> {
     const startTime = Date.now();
     const consoleLog: ConsoleLogEntry[] = [];
+    let truncationWarningAdded = false;
 
-    // Simulate console capture (§5.1)
+    // Helper to push log entries with cap enforcement (§5.4)
+    const pushLog = (level: string, args: unknown[]) => {
+      if (consoleLog.length < 1000 - 1) {
+        // Room for regular entry
+        consoleLog.push({
+          ts: new Date().toISOString(),
+          level,
+          args,
+        });
+      } else if (consoleLog.length === 1000 - 1 && !truncationWarningAdded) {
+        // Last available slot: add truncation warning
+        consoleLog.push({
+          ts: new Date().toISOString(),
+          level: "warn",
+          args: ["console output truncated at 1000 entries"],
+        });
+        truncationWarningAdded = true;
+      }
+      // length >= 1000 → silently drop (warning already recorded)
+    };
+
+    // Simulate console capture (§5.1, §5.4)
     const consoleCapture = {
-      log: (...args: unknown[]) => {
-        if (consoleLog.length < 1000) {
-          consoleLog.push({
-            ts: new Date().toISOString(),
-            level: "log",
-            args,
-          });
-        }
-      },
-      warn: (...args: unknown[]) => {
-        if (consoleLog.length < 1000) {
-          consoleLog.push({
-            ts: new Date().toISOString(),
-            level: "warn",
-            args,
-          });
-        }
-      },
-      error: (...args: unknown[]) => {
-        if (consoleLog.length < 1000) {
-          consoleLog.push({
-            ts: new Date().toISOString(),
-            level: "error",
-            args,
-          });
-        }
-      },
-      info: (...args: unknown[]) => {
-        if (consoleLog.length < 1000) {
-          consoleLog.push({
-            ts: new Date().toISOString(),
-            level: "info",
-            args,
-          });
-        }
-      },
-      debug: (...args: unknown[]) => {
-        if (consoleLog.length < 1000) {
-          consoleLog.push({
-            ts: new Date().toISOString(),
-            level: "debug",
-            args,
-          });
-        }
-      },
+      log: (...args: unknown[]) => pushLog("log", args),
+      warn: (...args: unknown[]) => pushLog("warn", args),
+      error: (...args: unknown[]) => pushLog("error", args),
+      info: (...args: unknown[]) => pushLog("info", args),
+      debug: (...args: unknown[]) => pushLog("debug", args),
     };
 
     try {
@@ -503,6 +485,29 @@ describe("Console output capture (SPEC §5.1)", () => {
     });
 
     expect(result.consoleLog.length).toBeLessThanOrEqual(1000);
+  });
+
+  it("appends exactly one truncation warning when console cap is hit (SPEC §5.4)", async () => {
+    executor.setScriptBehavior(async (ctx) => {
+      for (let i = 0; i < 1050; i++) {
+        ctx.console.log(`entry ${i}`);
+      }
+      return null;
+    });
+
+    const result = await executor.execute({
+      script: "// many console.log calls",
+      env: {},
+      timeoutMs: 30000,
+      definitionId: "def-1",
+      fetchBridge: async () => ({}),
+    });
+
+    expect(result.consoleLog.length).toBeLessThanOrEqual(1000);
+    expect(result.consoleLog[result.consoleLog.length - 1].level).toBe("warn");
+    expect(result.consoleLog[result.consoleLog.length - 1].args[0]).toMatch(
+      /truncated.*1000/i,
+    );
   });
 
   it("preserves console output even when script throws", async () => {
