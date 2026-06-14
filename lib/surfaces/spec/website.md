@@ -39,7 +39,7 @@ src/
   web/
     mount.ts                          registerSurfacesWebSurfaces + static asset serving
     agent/                            agent console distribution (index.html + app.js)
-    human/                            human dashboard distribution (index.html, app.js, styles.css)
+    human/                            human landing page distribution (index.html, app.js)
   surfaces/
     site_tool_invocation.ts           SurfaceRegistration with mount() + openapi
 ```
