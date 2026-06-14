@@ -365,13 +365,69 @@ used by the MCP route.
 
 ---
 
+## 7a. Interaction-surface registry bridge (debulk_4 #2)
+
+polls' surface modules (`src/surfaces/*_surface.ts`) self-register through
+`src/surfaces/registry.ts`. As of the `debulk_4 #2` bridge that local
+registry is **no longer the source of truth** for the catalog: it
+**delegates storage, listing, OpenAPI collection, and markdown generation
+to the neutral `eloquentsurfaces` registry**. This is a *non-migrating
+bridge* — the ~43 surface modules are untouched and keep calling the same
+`registerSurface({ metadata, openapi?, mount? })` API with a Hono-coupled
+`mount(app: Hono)`. Only the registry plumbing under them moved.
+
+**What delegates to `eloquentsurfaces`:**
+
+- `listSurfaces()`, `collectOpenApiPaths()`, and `generateSurfacesMarkdown()`
+  are re-exported from `eloquentsurfaces`. The neutral `Map` is the catalog
+  source of truth; `GET /api/surfaces`, the aggregated OpenAPI `paths`, and
+  the `/llms.txt` Discovery section all read from it. `pattern_id`s are
+  preserved exactly (the `_surface` suffix included) — the neutral registry
+  stores polls' metadata verbatim, no id rewriting.
+- `generateSurfacesMarkdown()` is called with `serviceName = "Eloquent Poll"`
+  so the rendered "exposes N interaction surfaces" line is byte-identical to
+  the pre-bridge output.
+
+**What stays polls-local (the part the neutral registry cannot carry):**
+
+- The **Hono mount path**. polls' modules supply `mount(app: Hono)` with Hono
+  `Context` handlers (`c.json`/`c.text`/`c.header`); the neutral registry's
+  `mountAll` expects neutral `RequestContext` handlers and cannot mount them.
+  So `registerSurface` stashes each module's Hono `mount` in a polls-local
+  map keyed by `pattern_id`, and `mountAllSurfaces(app, config)` replays them
+  through the unchanged **activation proxy** (`createActivationProxy` +
+  `createSurfaceActivationMiddleware`). Porting the modules onto the neutral
+  `SurfaceRouter`/`RequestContext` is the later `b1/b2/b3` work, out of scope
+  here.
+
+**Telemetry shape is preserved.** `SurfaceActivationEvent` emitted to polls'
+consumers (and asserted by `surface-activation.test.ts`) is produced by polls'
+own `src/lib/surface-events.ts` middleware, unchanged. The bridge does **not**
+route telemetry through the neutral tracer (`tracer.ts`/`buildActivationEvent`),
+which adds `surface_role`/`outcome`/`site_id` fields polls' consumers do not
+expect. Telemetry parity is therefore by construction: the same middleware
+emits the same event shape on the same mount path.
+
+**Config wiring.** `app.ts` builds a `SurfacesConfig` (`serviceName`,
+`baseUrl`, `humanAppPath`) from polls' `config` and threads it into
+`mountAllSurfaces`, which makes it available to each module's `mount` via a
+`MountContext`. The current Hono-coupled modules ignore it; it is wired now so
+the later module migration can read `cfg.baseUrl` instead of importing polls'
+`config` singleton.
+
+---
+
 ## 8. Deferred (0002 migration)
 
 > **Status: deferred.** Everything below is specified during the full
 > 0002 migration, not here:
 >
-> - The interaction-surface registry (port of ~43 local surface modules
->   onto the eloquentsurfaces registry).
+> - The interaction-surface **module** port — moving the ~43 surface modules
+>   off the Hono-coupled `mount(app)` onto the neutral
+>   `SurfaceRouter`/`RequestContext` so polls can mount via
+>   `eloquentsurfaces`' own `mountAll`. The registry **storage/listing**
+>   already delegates to the neutral registry (§7a); only the mount path and
+>   the per-module handler shapes remain polls-local.
 > - `principalFromAuth` as `resolvePrincipal` into the surfaces mount
 >   (auth.md §7) — polls still passes the anonymous stub until the
 >   registry port.

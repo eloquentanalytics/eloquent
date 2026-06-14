@@ -19,6 +19,7 @@ import { oidc } from "./lib/auth-instances.js";
 import { bodyLimit } from "hono/body-limit";
 import { globalRateLimit, authRateLimit, mcpRateLimit } from "./middleware/rate-limit.js";
 import { installHonoLogging } from "eloquentsurfaces/hono";
+import type { SurfacesConfig } from "eloquentsurfaces";
 import { log } from "./lib/logger.js";
 import "./surfaces/index.js";
 import { mountAllSurfaces } from "./surfaces/registry.js";
@@ -116,8 +117,17 @@ app.use("/api/*", globalRateLimit);
 app.use("/api/auth/login", authRateLimit);
 app.use("/api/mcp", mcpRateLimit);
 
+// Neutral surfaces config threaded into every surface's MountContext (debulk_4
+// #2; SPEC §7a). The current Hono-coupled modules ignore it; it is wired now so
+// the later module port can read cfg.baseUrl instead of polls' config singleton.
+const surfacesConfig: SurfacesConfig = {
+  serviceName: "Eloquent Poll",
+  baseUrl: config.APP_BASE_URL,
+  humanAppPath: "/app",
+};
+
 // Mount all registered interaction surfaces (before API routes so middleware applies)
-mountAllSurfaces(app);
+mountAllSurfaces(app, surfacesConfig);
 
 // API Routes
 app.route("/", health);
