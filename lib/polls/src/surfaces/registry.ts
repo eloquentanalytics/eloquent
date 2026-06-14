@@ -29,6 +29,7 @@ import type {
   SurfacesConfig,
   SurfaceMetadata as NeutralSurfaceMetadata,
   SurfaceUserType as NeutralSurfaceUserType,
+  SurfaceRegistration as NeutralSurfaceRegistration,
 } from "eloquentsurfaces";
 import { createSurfaceActivationMiddleware } from "../lib/surface-events.js";
 
@@ -42,13 +43,22 @@ export type SurfaceUserType = NeutralSurfaceUserType;
 export type SurfaceMetadata = NeutralSurfaceMetadata;
 
 /**
- * polls' Hono-coupled registration shape. This stays polls-local: the neutral
- * `SurfaceRegistration.mount` is `(router: SurfaceRouter, ctx) => void` over a
- * neutral RequestContext, whereas polls' modules supply `mount(app: Hono)`.
- * Until the modules are ported (b1/b2/b3) the Hono mount cannot live on the
- * neutral registration, so polls keeps this type and stashes the mount locally.
+ * Re-export the neutral SurfaceRegistration as polls' canonical registration
+ * type (single source of truth). Cat-A/E metadata-only modules export objects
+ * typed as this same neutral type and pass them directly to `registerSurface`.
  */
-export interface SurfaceRegistration {
+export type SurfaceRegistration = NeutralSurfaceRegistration;
+
+/**
+ * Polls-internal Hono-coupled registration shape used by Cat-B/C/D modules
+ * that self-register with a `mount(app: Hono)` closure. The neutral
+ * `SurfaceRegistration.mount` is `(router: SurfaceRouter, ctx) => void` over a
+ * neutral RequestContext, whereas polls' self-registering modules supply
+ * `mount(app: Hono)`. Until those modules are ported (b1/b2/b3) the Hono
+ * mount cannot live on the neutral registration — it is stashed locally in
+ * `mountMap` and replayed by `mountAllSurfaces` through the activation proxy.
+ */
+interface HonoSurfaceRegistration {
   metadata: SurfaceMetadata;
   mount?: (app: Hono) => void;
   openapi?: Record<string, object>;
@@ -60,7 +70,7 @@ export interface SurfaceRegistration {
  * holds the part the neutral registry cannot carry (the Hono mount) so
  * `mountAllSurfaces` can replay it through the activation proxy.
  */
-const mountMap = new Map<string, NonNullable<SurfaceRegistration["mount"]>>();
+const mountMap = new Map<string, NonNullable<HonoSurfaceRegistration["mount"]>>();
 
 /**
  * Register a surface. Metadata + openapi delegate to the neutral registry;
@@ -68,8 +78,12 @@ const mountMap = new Map<string, NonNullable<SurfaceRegistration["mount"]>>();
  * pattern_id overwrites when VITEST is set (so `vi.resetModules()` can reload
  * the app graph) and throws otherwise — same semantics as before, and the
  * neutral registry enforces the same VITEST-gated guard.
+ *
+ * Accepts both the neutral `SurfaceRegistration` (Cat-A/E metadata-only modules
+ * that have no Hono mount) and the polls-internal `HonoSurfaceRegistration`
+ * (Cat-B/C/D self-registering modules that carry a `mount(app: Hono)` closure).
  */
-export function registerSurface(reg: SurfaceRegistration): void {
+export function registerSurface(reg: SurfaceRegistration | HonoSurfaceRegistration): void {
   const id = reg.metadata.pattern_id;
   if (mountMap.has(id) && !process.env.VITEST) {
     throw new Error(`Surface already registered: ${id}`);
@@ -80,7 +94,12 @@ export function registerSurface(reg: SurfaceRegistration): void {
   // it itself via mountAllSurfaces.
   neutralRegisterSurface({ metadata: reg.metadata, openapi: reg.openapi });
   if (reg.mount) {
-    mountMap.set(id, reg.mount);
+    // Cast to the Hono-coupled signature. At runtime only Cat-B/C/D modules
+    // supply a mount, and those always pass `(app: Hono) => void`. Cat-A/E
+    // neutral registrations never carry a mount so this branch is unreachable
+    // for them. The cast is safe because the neutral registration type defines
+    // mount as optional and the Cat-A/E modules do not set it.
+    mountMap.set(id, reg.mount as (app: Hono) => void);
   } else {
     // Keep the local membership view in lockstep with the neutral registry even
     // for mount-less (declaration-only / metadata-only) surfaces.
