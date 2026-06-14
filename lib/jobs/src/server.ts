@@ -299,11 +299,11 @@ export function createApp(deps: HandlerDeps, opts?: AppOptions): OpenAPIHono {
       db = "error";
     }
     return c.json({
-      status: "ok",
+      status: db === "ok" ? "ok" : "degraded",
       service: "complete",
       db,
       timestamp: new Date().toISOString(),
-    }, 200);
+    }, db === "ok" ? 200 : 503);
   });
 
   // Correlation ID bridge for /v1/* call sites (server.ts:chat handler,
