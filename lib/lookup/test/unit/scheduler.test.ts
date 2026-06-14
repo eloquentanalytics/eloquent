@@ -1,8 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createAssessor } from "../../src/lib/assess.js";
 import { startScheduler } from "../../src/lib/scheduler.js";
 import { createMemoryKeyStore } from "../_memory-store.js";
 import { createFakeJobsClient } from "../_fake-jobs.js";
+import type { Assessor } from "../../src/lib/assess.js";
 
 describe("scheduler.tick", () => {
   it("runs an assessment for a due key with a prompt", async () => {
@@ -123,6 +124,175 @@ describe("scheduler.tick", () => {
     try {
       const processed = await sched.tick();
       expect(processed).toBe(2);
+    } finally {
+      await sched.stop();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Retry / skip tests (SPEC §5.1 step 5 — "On failure (3 retries), log and
+  // skip until next cycle.")
+  // -------------------------------------------------------------------------
+
+  it("retries assess 3 times on persistent failure then skips the key (SPEC §5.1 step 5)", async () => {
+    const store = createMemoryKeyStore();
+    await store.upsertKey({ key: "failing", refreshIntervalHours: 24 });
+    await store.recordPrompt("failing", "Will always fail?", "hfail");
+    // Seed a past assessment so nextRefreshAt is in the past (key is due).
+    await store.insertAssessment({
+      key: "failing",
+      value: "stale",
+      confidence: 0.5,
+      source: "llm",
+      assessedAt: new Date(Date.now() - 48 * 3_600_000),
+    });
+
+    // Spy on bumpNextRefreshSkipped to confirm it is called.
+    const originalBump = store.bumpNextRefreshSkipped.bind(store);
+    const bumpSpy = vi.fn(originalBump);
+    store.bumpNextRefreshSkipped = bumpSpy;
+
+    // Fake assessor that always fails.
+    let assessCallCount = 0;
+    const failingAssessor: Assessor = {
+      async assess() {
+        assessCallCount += 1;
+        return { ok: false, error: "simulated failure" };
+      },
+    };
+
+    const now = new Date();
+    const sched = startScheduler({
+      store,
+      assessor: failingAssessor,
+      intervalMs: 1_000_000,
+      batchSize: 10,
+      defaultModel: "claude-sonnet-4",
+    });
+
+    try {
+      await sched.tick(now);
+
+      // Must have attempted exactly 3 times (MAX_ASSESS_ATTEMPTS = 3, SPEC §5.1 step 5).
+      expect(assessCallCount).toBe(3);
+
+      // Must have called bumpNextRefreshSkipped to skip the key until next cycle.
+      expect(bumpSpy).toHaveBeenCalledWith("failing", now);
+
+      // Behavioral check: the key must no longer be returned as due immediately
+      // (next_refresh_at has been advanced into the future).
+      const stillDue = await store.findDueKeys(now, 10);
+      expect(stillDue.map((r) => r.key)).not.toContain("failing");
+    } finally {
+      await sched.stop();
+    }
+  });
+
+  it("calls assessor only once and does NOT skip when first attempt succeeds (SPEC §5.1 step 5)", async () => {
+    const store = createMemoryKeyStore();
+    await store.upsertKey({ key: "ok", refreshIntervalHours: 24 });
+    await store.recordPrompt("ok", "What is 1+1?", "hok");
+    await store.insertAssessment({
+      key: "ok",
+      value: "stale",
+      confidence: 0.5,
+      source: "llm",
+      assessedAt: new Date(Date.now() - 48 * 3_600_000),
+    });
+
+    const originalBump = store.bumpNextRefreshSkipped.bind(store);
+    const bumpSpy = vi.fn(originalBump);
+    store.bumpNextRefreshSkipped = bumpSpy;
+
+    let assessCallCount = 0;
+    const successAssessor: Assessor = {
+      async assess(input) {
+        assessCallCount += 1;
+        // Simulate a real insertion so next_refresh_at advances normally.
+        const a = await store.insertAssessment({
+          key: input.key,
+          value: "2",
+          confidence: 0.99,
+          source: "llm",
+          assessedAt: new Date(),
+        });
+        return { ok: true, assessment: a };
+      },
+    };
+
+    const sched = startScheduler({
+      store,
+      assessor: successAssessor,
+      intervalMs: 1_000_000,
+      batchSize: 10,
+      defaultModel: "claude-sonnet-4",
+    });
+
+    try {
+      await sched.tick();
+
+      // Stopped after the very first attempt because it succeeded.
+      expect(assessCallCount).toBe(1);
+
+      // bumpNextRefreshSkipped must NOT have been called — success path bumps
+      // next_refresh_at via insertAssessment, not via the skip mechanism.
+      expect(bumpSpy).not.toHaveBeenCalled();
+    } finally {
+      await sched.stop();
+    }
+  });
+
+  it("stops retrying and does NOT skip when an attempt succeeds after initial failures (SPEC §5.1 step 5)", async () => {
+    const store = createMemoryKeyStore();
+    await store.upsertKey({ key: "flaky", refreshIntervalHours: 24 });
+    await store.recordPrompt("flaky", "Flaky question?", "hflaky");
+    await store.insertAssessment({
+      key: "flaky",
+      value: "stale",
+      confidence: 0.5,
+      source: "llm",
+      assessedAt: new Date(Date.now() - 48 * 3_600_000),
+    });
+
+    const originalBump = store.bumpNextRefreshSkipped.bind(store);
+    const bumpSpy = vi.fn(originalBump);
+    store.bumpNextRefreshSkipped = bumpSpy;
+
+    let assessCallCount = 0;
+    // Fail once, succeed on the second attempt.
+    const flakyAssessor: Assessor = {
+      async assess(input) {
+        assessCallCount += 1;
+        if (assessCallCount === 1) {
+          return { ok: false, error: "first attempt failed" };
+        }
+        const a = await store.insertAssessment({
+          key: input.key,
+          value: "recovered",
+          confidence: 0.9,
+          source: "llm",
+          assessedAt: new Date(),
+        });
+        return { ok: true, assessment: a };
+      },
+    };
+
+    const sched = startScheduler({
+      store,
+      assessor: flakyAssessor,
+      intervalMs: 1_000_000,
+      batchSize: 10,
+      defaultModel: "claude-sonnet-4",
+    });
+
+    try {
+      await sched.tick();
+
+      // Broke out of the loop after 2 calls (fail, then succeed).
+      expect(assessCallCount).toBe(2);
+
+      // NOT skipped — success on attempt 2 means no bump-skipped.
+      expect(bumpSpy).not.toHaveBeenCalled();
     } finally {
       await sched.stop();
     }
