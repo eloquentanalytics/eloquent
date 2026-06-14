@@ -1240,11 +1240,18 @@ Every request log line carries: `correlation_id`, `method`, `path`,
 
 ## 12. Implementation status
 
-Nothing in this directory is built yet. This spec is the target. The
-expected first commits land the schema bootstrap, the `identities` and
-`enrollments` HTTP surface, and the directory read. Earnings ingestion
-arrives once `complete` exposes the corresponding hook. Cash-out
-arrives once the payments-processor adapter is in place.
+The pool *service* (this directory's HTTP surface) is still the target:
+the expected first commits land the schema bootstrap, the `identities`
+and `enrollments` HTTP surface, and the directory read. Earnings
+ingestion arrives once `complete` exposes the corresponding hook.
+Cash-out arrives once the payments-processor adapter is in place.
+
+The **v0 Mac CLI** (`src/mac-cli`, command `eloquent-pool`) is, by
+contrast, already built and working. Its surface — the command set, the
+`X-Eq-Attestation-Kind: cli-v0` downgrade tier, TCP adoption of the
+system Ollama, the `weightsHash` unverified fallback, and the
+`appBinaryHash` / `runtimeBinaryHash` TODO stubs — is specified in
+[`mac-cli.md`](mac-cli.md).
 
 Each item is filed as a Taskwarrior task under the `pools` epic with a
 §-reference and lands as a spec → test → src trinity per the
