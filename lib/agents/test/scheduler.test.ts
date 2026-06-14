@@ -906,3 +906,138 @@ describe("Scheduler tick — sandbox invocation", () => {
     expect(sandbox._executeCalls[0].definitionId).toBe(TEST_DEFINITION_ID);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Real schedulerTick — hold & settle identifier parity (SPEC §6.2 step 1 & 5)
+// ---------------------------------------------------------------------------
+//
+// These tests import the REAL schedulerTick from src to verify that the
+// identifier passed to createHold and the identifier passed to settleHold
+// for the same run are identical and equal to agent-run-<run_id> (SPEC §6.2).
+//
+// On origin/main this fails because:
+//   createHold receives  identifier: `agent-run-${def.id}-${now.getTime()}`
+//   settleHold receives  identifier: `agent-run-${run.id}`
+// These two values are different — the hold uses defId+timestamp while the
+// settle uses the DB-assigned run UUID. They never match.
+
+import {
+  schedulerTick as realSchedulerTick,
+  MutexSet as RealMutexSet,
+} from "../src/lib/scheduler.js";
+import type { AccountClient as RealAccountClient } from "eloquentsurfaces/auth";
+import type { SandboxExecutor as RealSandboxExecutor } from "../src/lib/sandbox.js";
+
+describe("Real schedulerTick — hold/settle identifier parity (SPEC §6.2)", () => {
+  it("createHold identifier === settleHold identifier === agent-run-<run_id>", async () => {
+    const now = new Date("2026-06-14T10:00:00Z");
+    const defId = "def-real-test-uuid";
+
+    // Recorded calls from the fake AccountClient
+    const createHoldCalls: Array<{ identifier: string }> = [];
+    const settleHoldCalls: Array<{ holdId: string; identifier: string }> = [];
+
+    // Capture the run id that the scheduler passed to INSERT RETURNING id.
+    // With the fix, the scheduler pre-generates runId via randomUUID() and
+    // passes it as the first VALUES argument — _values[0] = runId.
+    let capturedInsertedRunId: string | undefined;
+
+    // Fake AccountClient matching the REAL AccountClient interface.
+    // createHold: record identifier, return a placed hold.
+    // settleHold(holdId, input): record holdId + identifier.
+    const fakeAccountClient = {
+      createHold(input: { specialistId: string; costMills: number; identifier: string; ttlSeconds?: number }) {
+        createHoldCalls.push({ identifier: input.identifier });
+        return Promise.resolve({ placed: true, hold_id: "hold-real-test-uuid" });
+      },
+      settleHold(holdId: string, input: { identifier: string }) {
+        settleHoldCalls.push({ holdId, identifier: input.identifier });
+        return Promise.resolve({ settled: true, event_id: "evt-real-1", refunded_mills: 0 });
+      },
+    } as unknown as RealAccountClient;
+
+    // Fake postgres.Sql tagged-template function.
+    // Distinguishes queries by joining all template strings (interpolations split the string).
+    // For INSERT INTO agent_runs: echo back the id value passed in VALUES so
+    // that run.id === the pre-generated runId from the scheduler.
+    const fakeDb = function (strings: TemplateStringsArray, ...values: unknown[]): unknown {
+      const sql = strings.join("?");
+      if (sql.includes("agent_definitions")) {
+        // Return one due definition row
+        return Promise.resolve([
+          {
+            id: defId,
+            specialist_id: "spec-agent-real",
+            name: "Real Test Agent",
+            description: null,
+            script: "return { ok: true };",
+            cron_expression: "0 10 * * *",
+            timezone: "UTC",
+            timeout_ms: 30000,
+            hold_cost_mills: 100,
+            env: "{}",
+            enabled_at: new Date("2026-01-01T00:00:00Z"),
+            last_run_at: null,
+            next_run_at: new Date("2026-06-14T09:59:00Z"), // past due
+            deleted_at: null,
+            created_at: new Date("2026-01-01T00:00:00Z"),
+            updated_at: new Date("2026-01-01T00:00:00Z"),
+          },
+        ]);
+      }
+      if (sql.includes("INSERT INTO agent_runs") && sql.includes("RETURNING")) {
+        // The scheduler now passes (runId, defId, ...) as VALUES.
+        // Echo back the first value as the row id so run.id === runId.
+        capturedInsertedRunId = values[0] as string;
+        return Promise.resolve([{ id: capturedInsertedRunId }]);
+      }
+      // UPDATE queries and skipped-run INSERTs (no RETURNING)
+      return Promise.resolve([]);
+    } as unknown as import("postgres").Sql;
+
+    // Fake SandboxExecutor — returns a successful result
+    const fakeSandbox: RealSandboxExecutor = {
+      execute: () =>
+        Promise.resolve({
+          result: { ok: true },
+          error: null,
+          consoleLog: [],
+          durationMs: 10,
+        }),
+    };
+
+    const mutex = new RealMutexSet();
+
+    await realSchedulerTick(
+      {
+        db: fakeDb,
+        accountClient: fakeAccountClient,
+        sandbox: fakeSandbox,
+        nodeEnv: "test",
+      },
+      mutex,
+      now,
+    );
+
+    // (a) createHold and settleHold must have each been called once
+    expect(createHoldCalls).toHaveLength(1);
+    expect(settleHoldCalls).toHaveLength(1);
+
+    const holdIdentifier = createHoldCalls[0].identifier;
+    const settleIdentifier = settleHoldCalls[0].identifier;
+
+    // Confirm we captured the inserted run id
+    expect(capturedInsertedRunId).toBeDefined();
+
+    // (b) The two identifiers must be equal (event correlation / idempotency)
+    expect(holdIdentifier).toBe(settleIdentifier);
+
+    // (c) Both must equal agent-run-<run_id> where run_id is the inserted run's id
+    // On origin/main: holdIdentifier = `agent-run-${def.id}-${timestamp}` (wrong format)
+    //                 settleIdentifier = `agent-run-${run.id}` (different value — mismatch)
+    // After fix: both equal `agent-run-${runId}` where runId === capturedInsertedRunId
+    expect(holdIdentifier).toMatch(/^agent-run-[0-9a-f-]{36}$/i);
+    expect(holdIdentifier).toBe(`agent-run-${capturedInsertedRunId!}`);
+    expect(settleIdentifier).toBe(`agent-run-${capturedInsertedRunId!}`);
+  });
+});

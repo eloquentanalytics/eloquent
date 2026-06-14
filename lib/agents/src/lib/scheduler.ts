@@ -10,6 +10,7 @@
  * Also provides crash recovery (SPEC §6.3).
  */
 
+import { randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import {
   type AccountClient,
@@ -86,6 +87,9 @@ export async function schedulerTick(
       continue;
     }
 
+    // Pre-generate run id so hold and settle identifiers both equal agent-run-<runId> (SPEC §6.2 step 1 & step 5)
+    const runId = randomUUID();
+
     try {
       // Place hold via shared AccountClient (SPEC §6.2 step 1)
       let holdId: string;
@@ -93,7 +97,7 @@ export async function schedulerTick(
         const holdResult = await deps.accountClient.createHold({
           specialistId: def.specialist_id,
           costMills: Number(def.hold_cost_mills),
-          identifier: `agent-run-${def.id}-${now.getTime()}`,
+          identifier: `agent-run-${runId}`,
           ttlSeconds: Math.ceil((Number(def.timeout_ms) + 30_000) / 1000),
         });
 
@@ -123,10 +127,10 @@ export async function schedulerTick(
         throw err;
       }
 
-      // Insert running run (SPEC §6.2 step 2)
+      // Insert running run (SPEC §6.2 step 2) — explicit id so run.id === runId
       const [run] = await deps.db`
-        INSERT INTO agent_runs (definition_id, trigger, status, hold_id, started_at)
-        VALUES (${def.id}, 'cron', 'running', ${holdId}, ${now})
+        INSERT INTO agent_runs (id, definition_id, trigger, status, hold_id, started_at)
+        VALUES (${runId}, ${def.id}, 'cron', 'running', ${holdId}, ${now})
         RETURNING id
       `;
 
@@ -173,7 +177,7 @@ export async function schedulerTick(
       // Settle hold via shared AccountClient (SPEC §6.2 step 5)
       try {
         await deps.accountClient.settleHold(holdId, {
-          identifier: `agent-run-${run.id}`,
+          identifier: `agent-run-${runId}`,
         });
       } catch (err) {
         // Log but don't fail the run (SPEC §6.2 step 5 -- TTL causes natural expiry)
