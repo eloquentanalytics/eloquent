@@ -55,8 +55,19 @@ below the requested threshold.
 ### 1.3 The LLM cost principle
 
 Every lookup that triggers an assessment costs tokens. The service
-tracks cumulative cost per key. A caller can also just write a value
-directly (manual assessment) at zero LLM cost.
+records the `model`, `input_tokens`, and `output_tokens` per
+assessment so costs can be triangulated later against a token-price
+table. A caller can also write a value directly (manual assessment) at
+zero LLM cost.
+
+> **Status: deferred — cost_usd computation.** The `cost_usd` column
+> exists and is populated but is currently fixed at `0`. Converting
+> token counts to USD requires a per-model price table that does not
+> yet exist in the service. Once that table is available, cost can be
+> derived from `input_tokens × input_rate + output_tokens ×
+> output_rate` at insert time. `total_cost_usd` on the `keys` table
+> (§3.1) is therefore also `0` for all LLM assessments at present.
+> Manual and import assessments have always had `cost_usd = 0`.
 
 ### 1.4 Non-goals
 
@@ -100,13 +111,14 @@ The primary interface. Returns the resolved value for a key, or null.
   "confidence": 0.82,
   "assessed_at": "2026-06-01T12:00:00Z",
   "assessment_count": 5,
-  "cost_usd": 0.003
+  "cost_usd": 0
 }
 ```
 
 `assessed_at` is the timestamp of the assessment that was picked.
 `confidence` is its raw confidence decayed to read time. `cost_usd` is
-the cumulative cost across all assessments for this key.
+the cumulative cost across all assessments for this key (see §1.3;
+currently `0` for all keys while cost computation is deferred).
 
 Or, if no assessment clears the threshold (or no assessments exist and
 no prompt was provided):
@@ -197,8 +209,9 @@ Returns the raw assessment history for a key.
       "source": "llm",
       "model": "claude-sonnet-4",
       "reasoning": "Based on 2026 B2B SaaS benchmarks...",
-      "tokens": 1420,
-      "cost_usd": 0.004,
+      "input_tokens": 1100,
+      "output_tokens": 320,
+      "cost_usd": 0,
       "assessed_at": "2026-06-01T12:00:00Z"
     },
     {
@@ -208,13 +221,19 @@ Returns the raw assessment history for a key.
       "source": "llm",
       "model": "gpt-4o",
       "reasoning": "Industry average CPC for SaaS keywords...",
-      "tokens": 980,
-      "cost_usd": 0.002,
+      "input_tokens": 780,
+      "output_tokens": 200,
+      "cost_usd": 0,
       "assessed_at": "2026-05-15T08:00:00Z"
     }
   ]
 }
 ```
+
+`input_tokens` and `output_tokens` are the token counts reported by
+the LLM for this assessment. `cost_usd` is `0` while cost computation
+is deferred (§1.3); the token counts are recorded so cost can be
+triangulated later.
 
 ### 2.7 List: `GET /api/lookup`
 
