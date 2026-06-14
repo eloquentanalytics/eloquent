@@ -776,7 +776,8 @@ defined. Conformant implementations MUST distinguish the two.
 - `status='expired'`: return `504 gateway_timeout` with an OpenAI-shaped
   error envelope.
 - `status='cancelled'`: return `410 gone`. (Earlier drafts considered
-  `499`, which is non-standard and unsupported by our HTTP stack.)
+  `499` (nginx "client closed request"), but `499` is non-standard and cannot
+  be emitted by Hono; `410 Gone` is the canonical status for this scenario.)
 
 #### 5.2.4 Request body contract
 
