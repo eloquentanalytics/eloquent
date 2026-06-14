@@ -115,6 +115,39 @@ interface PollSession extends SessionBase {
 
 Every session consumer reads `specialistId`.
 
+### 1.3a Billing-route guard for null specialistId
+
+`requireAuth` is **generic**: it passes any authenticated principal,
+including sessions whose `specialistId` is `null` (the dev-login
+anonymous session sealed by `/dev-login` under `E2E_TEST_MODE`, §1.6).
+This is intentional — `requireAuth` does not know whether the caller
+intends to bill.
+
+Billing-bearing routes — those that call `accountClient.ensureCustomer`,
+`accountClient.getBalance`, or `accountClient.meterBilling` using the
+session principal's id — **MUST NOT** reach their billing path when
+`specialistId` is `null`. Such a session is authenticated but not
+authorized to initiate billable work (there is no account record to
+charge). The affected routes return **403 Forbidden** immediately:
+
+| Route | Guard |
+|-------|-------|
+| `POST /api/poll/:resultId/continue` | rejects null `specialistId` with 403 before calling `continuePoll` |
+| `POST /api/generate-options`        | rejects null `specialistId` with 403 before any billing call |
+
+403 is chosen over 401 because the request is authenticated (a valid
+sealed session was presented); the principal simply lacks authorization
+to bill. `requireAuth`'s generic 401 bodies (§1.2) are unchanged.
+
+The guard is implemented as a **small shared helper**
+`requireSpecialistId(c)` (not a middleware) that each billing-bearing
+route calls at its top, returning a 403 response when
+`getAuth(c)?.specialistId` is null.
+
+`POST /api/poll` is not affected: its `optionalAuth` + `!userId` guard
+(line 32 of `routes/poll.ts`) already routes null-specialistId sessions
+to `handleFreePoll` before any billing path is reached.
+
 ### 1.4 OIDC login and sealed sessions
 
 `createOidcAuth<PollSession>` (auth.md §4) mounted publicly. Configuration:
