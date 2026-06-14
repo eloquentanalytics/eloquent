@@ -314,6 +314,7 @@ export function createLookupRoutes(deps: LookupRouteDeps): Hono {
 
   // PATCH /api/lookup/:key/assessments/:id — flag/unflag outlier (§4.3)
   app.patch("/api/lookup/:key/assessments/:id", async (c) => {
+    const key = c.req.param("key");
     const id = c.req.param("id");
     let body: { is_outlier?: boolean };
     try {
@@ -324,7 +325,7 @@ export function createLookupRoutes(deps: LookupRouteDeps): Hono {
     if (typeof body.is_outlier !== "boolean") {
       return c.json({ error: "Body must include a boolean 'is_outlier'" }, 400);
     }
-    const updated = await store.flagAssessmentOutlier(id, body.is_outlier);
+    const updated = await store.flagAssessmentOutlier(key, id, body.is_outlier);
     if (!updated) return c.json({ error: "Assessment not found" }, 404);
     return c.json({ assessment: assessmentToJson(updated) });
   });

@@ -131,13 +131,12 @@ export function createMemoryKeyStore(now: () => Date = () => new Date()): KeySto
       return a;
     },
 
-    async flagAssessmentOutlier(id, isOutlier) {
-      for (const list of assessments.values()) {
-        const a = list.find((x) => x.id === id);
-        if (a) {
-          a.isOutlier = isOutlier;
-          return { ...a };
-        }
+    async flagAssessmentOutlier(key, id, isOutlier) {
+      const list = assessments.get(key) ?? [];
+      const a = list.find((x) => x.id === id);
+      if (a) {
+        a.isOutlier = isOutlier;
+        return { ...a };
       }
       return null;
     },

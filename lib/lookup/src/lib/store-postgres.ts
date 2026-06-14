@@ -267,11 +267,11 @@ export function createPostgresKeyStore(sql: postgres.Sql): KeyStore {
       return rowToAssessment(inserted);
     },
 
-    async flagAssessmentOutlier(id, isOutlier) {
+    async flagAssessmentOutlier(key, id, isOutlier) {
       const rows = await sql<AssessmentRow[]>`
         UPDATE assessments
            SET is_outlier = ${isOutlier}
-         WHERE id = ${id}
+         WHERE id = ${id} AND key = ${key}
         RETURNING *
       `;
       return rows[0] ? rowToAssessment(rows[0]) : null;
