@@ -52,15 +52,24 @@ export function createSandboxExecutor(): SandboxExecutor {
     async execute(params) {
       const startTime = Date.now();
       const consoleLog: ConsoleLogEntry[] = [];
+      let truncationWarningAdded = false;
 
       const pushLog = (level: string, args: unknown[]) => {
-        if (consoleLog.length < MAX_CONSOLE_LOG_ENTRIES) {
+        if (consoleLog.length < MAX_CONSOLE_LOG_ENTRIES - 1) {
           consoleLog.push({
             ts: new Date().toISOString(),
             level,
             args,
           });
+        } else if (consoleLog.length === MAX_CONSOLE_LOG_ENTRIES - 1 && !truncationWarningAdded) {
+          consoleLog.push({
+            ts: new Date().toISOString(),
+            level: "warn",
+            args: [`console output truncated at ${MAX_CONSOLE_LOG_ENTRIES} entries`],
+          });
+          truncationWarningAdded = true;
         }
+        // length >= MAX_CONSOLE_LOG_ENTRIES → drop (the single warning is already recorded)
       };
 
       try {
