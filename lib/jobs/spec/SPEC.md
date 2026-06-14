@@ -698,79 +698,6 @@ No total-count, no offset, no sort options — this is a cursor-only
 operator tool, not a customer-paginated list.
 
 
-### 5.11.2 `PATCH /v1/admin/jobs/{id}/clear-specialist` — operator specialist-binding reset
-
-Auth: master key only. Any non-master bearer (an issued `eqk-…` caller
-or worker key) returns `401`. Session cookies are not accepted; this is
-an operator-only endpoint.
-
-**Purpose.** An operator escape hatch to clear a stuck specialist binding
-on a non-terminal job. When a job is `pending` or `in_progress` and its
-bound specialist has died permanently — so the job cannot be re-claimed
-or heartbeated to completion — an operator can call this endpoint to
-reset the lease timestamps and return the job to a cleanly claimable
-`pending` state. The same `specialist_id` binding remains in place: if
-the specialist recovers, it can still claim the row via
-`POST /v1/jobs/next`. Operators who need to re-bind to a *different*
-specialist must cancel the job and re-submit with the new `specialist_id`.
-
-**Preconditions for the state transition:**
-
-- Job must exist → otherwise `404`.
-- Job must be non-terminal (`status IN ('pending', 'in_progress')`) →
-  a terminal job (`delivered`, `failed`, `expired`, `cancelled`) is
-  rejected with `409`. Terminal state is immutable per §2.2 invariants;
-  clearing a terminal job's lease columns is meaningless. The `409` body
-  uses the standard OpenAI error envelope with `type: "conflict"` and a
-  message that names the terminal status.
-
-**State transition performed on a matching row:**
-
-```
-status              = 'pending'
-claimed_at          = NULL
-claim_expires_at    = NULL
-claim_heartbeat_at  = NULL
-updated_at          = now()
-```
-
-`specialist_id` is left unchanged (sticky binding, §2.2).
-
-**Request:** no body required.
-
-**Response on `200`:**
-
-```json
-{
-  "id": "<uuid>",
-  "status": "pending"
-}
-```
-
-**Error responses:**
-
-- `401` on any non-master bearer (or no bearer).
-- `404` when the job ID is not found.
-- `409` when the job is already in a terminal state
-  (`delivered`, `failed`, `expired`, or `cancelled`).
-
-**Audit emit:** `job.specialist_cleared` inside the same transaction as
-the state change (§10.2).
-
-Payload: `{ prior_status, specialist_id }` — `prior_status` records
-whether the job was `pending` or `in_progress` before the reset;
-`specialist_id` records the bound specialist whose lease the operator
-cleared. The master principal is recorded in
-`audit_events.actor_specialist_id` as `null` (master has no specialist
-binding, consistent with the sweeper-driven audit pattern in §10.1).
-
-The audit event table (§10.1) gains one new entry:
-
-| `event_type`            | Trigger                                                   | Payload                            |
-|-------------------------|-----------------------------------------------------------|------------------------------------|
-| `job.specialist_cleared`| `PATCH /v1/admin/jobs/{id}/clear-specialist` (§5.11.2)    | `{ prior_status, specialist_id }`  |
-
-
 ### Mutate tools
 
 The routes in this group effect state. They are only legitimately
@@ -1222,10 +1149,21 @@ Under `/v1/admin`. Require the master key.
 The admin gate requires the master key (`getAuth(c)?.isMaster`). When
 `ELOQUENT_API_KEY` is unconfigured the routes return `503` (key
 management unavailable); when configured but the bearer is not the
-master key, `401`. (This split intentionally leaks the
-master-key-configured state to unauthenticated probes; this is
-acceptable in our threat model because the master key is operator-only
-and the service is internet-facing only via the cloudflared tunnel.)
+master key, `401`.
+
+**Design note — 503-vs-401 split is intentional (decision D19).** This
+status-code split appears to leak configured-ness (an observer can infer
+whether the gate is configured from the status code). This is a
+**deliberately accepted disclosure**: the split prioritizes operational
+clarity — a `503` response signals a configuration that needs fixing
+(the master key is unconfigured), whereas a `401` response signals a
+credential problem (the presented key is not the configured master).
+Operators investigating "why can't I access admin routes?" benefit from
+seeing the distinction: a `503` means "provision the master key," while
+a `401` means "use the correct key." The configured-ness signal is an
+acceptable tradeoff in our threat model because the master key is
+operator-only (not user-facing) and the service is internet-exposed only
+via the cloudflared tunnel (not directly on the public internet).
 
 
 ---
