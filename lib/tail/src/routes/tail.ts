@@ -95,7 +95,10 @@ export function createTailEndpoint(deps: TailEndpointDeps) {
             userAgent: c.req.header("user-agent") ?? null,
             send,
             close,
-          }).catch(() => {});
+          }).catch((err: unknown) => {
+            console.warn({ err, connId, transport: "websocket" }, "tail_audit_insert_failed_closing");
+            close();
+          });
         },
 
         onMessage(evt, ws) {
@@ -224,6 +227,7 @@ function streamSSE(
         }
 
         // Register connection
+        let keepalive: ReturnType<typeof setInterval>;
         connections.register({
           id: connId,
           whitelistId: auth.whitelistId,
@@ -233,10 +237,14 @@ function streamSSE(
           userAgent: c.req.header("user-agent") ?? null,
           send,
           close,
-        }).catch(() => {});
+        }).catch((err: unknown) => {
+          console.warn({ err, connId, transport: "sse" }, "tail_audit_insert_failed_closing");
+          clearInterval(keepalive);
+          close();
+        });
 
         // Keepalive comments
-        const keepalive = setInterval(() => {
+        keepalive = setInterval(() => {
           try {
             controller.enqueue(encoder.encode(":keepalive\n\n"));
           } catch {
@@ -287,6 +295,7 @@ function streamChunked(
         };
 
         // Register connection
+        let keepalive: ReturnType<typeof setInterval>;
         connections.register({
           id: connId,
           whitelistId: auth.whitelistId,
@@ -296,10 +305,14 @@ function streamChunked(
           userAgent: c.req.header("user-agent") ?? null,
           send,
           close,
-        }).catch(() => {});
+        }).catch((err: unknown) => {
+          console.warn({ err, connId, transport: "chunked" }, "tail_audit_insert_failed_closing");
+          clearInterval(keepalive);
+          close();
+        });
 
         // Keepalive newlines
-        const keepalive = setInterval(() => {
+        keepalive = setInterval(() => {
           try {
             controller.enqueue(encoder.encode("\n"));
           } catch {
