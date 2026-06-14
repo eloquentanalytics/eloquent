@@ -18,6 +18,7 @@ import {
   NoNewModelsError,
   RetryFailedModelError,
 } from "../lib/continue-poll-service.js";
+import { requireSpecialistId } from "../lib/billing-guard.js";
 
 const poll = new Hono();
 const routeLog = log.child({ route: "poll" });
@@ -284,6 +285,10 @@ poll.post("/api/poll", optionalAuth, async (c, next) => {
 // ── Continue poll: add new specialists to a completed poll ──
 
 poll.post("/api/poll/:resultId/continue", requireAuth, pollRateLimit, async (c) => {
+  // SPEC §1.3a — reject null-specialistId sessions before any billing call.
+  const guard = requireSpecialistId(c);
+  if (guard) return guard;
+
   const auth = getAuth(c);
   const userId = auth?.specialistId ?? "";
   const resultId = c.req.param("resultId");
