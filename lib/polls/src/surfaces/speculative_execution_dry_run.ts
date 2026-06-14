@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import type { HonoSurfaceRegistration } from "./registry.js";
-import { requireAuth } from "../middleware/auth.js";
+import { optionalAuth } from "../middleware/auth.js";
 import { getPreset, DEFAULT_PRESET } from "../lib/dial/presets.js";
 import { collectPollInputErrors } from "../lib/poll-validation.js";
 
@@ -47,7 +47,7 @@ export const speculativeExecutionDryRunSurface: HonoSurfaceRegistration = {
     },
   },
   mount(app: Hono) {
-    app.post("/api/poll/dry-run", requireAuth, async (c) => {
+    app.post("/api/poll/dry-run", optionalAuth, async (c) => {
       const body = await c.req.json<{
         question?: string;
         options?: string[];
