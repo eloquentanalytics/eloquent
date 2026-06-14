@@ -49,7 +49,7 @@ export function createPresetRoutes(deps: PresetRouteDeps): Hono {
     try {
       criteria = parsePresetToCriteria(name);
     } catch {
-      return c.json({ error: `Invalid preset: ${name}` }, 400);
+      return c.json({ error: `Invalid preset: ${name}` }, 422);
     }
 
     const models = await db`
