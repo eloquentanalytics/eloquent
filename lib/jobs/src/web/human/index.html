@@ -162,14 +162,14 @@
         <input name="jobId" placeholder="uuid" disabled>
       </label>
       <button type="button" class="danger" data-sensitive="clear-specialist" disabled aria-describedby="clear-specialist-help">
-        Clear binding (endpoint not yet implemented)
+        Clear binding
       </button>
     </form>
     <p id="clear-specialist-help" class="help">
-      Would call <code>PATCH /v1/admin/jobs/{id}/clear-specialist</code>. This
-      endpoint is not yet implemented (follow-up task). Button is disabled
-      until the route lands; rendering it visibly disabled keeps the
-      operator UI honest about what the API can do today.
+      Calls <code>PATCH /v1/admin/jobs/{id}/clear-specialist</code> to clear
+      the lease timestamps on a stuck job and return it to pending. Specialist
+      binding remains unchanged (per spec §2.2). Button is disabled until a
+      job context is available.
     </p>
 
     <h3>Revoke a key</h3>
