@@ -1,6 +1,6 @@
-import { registerSurface } from "./registry.js";
+import type { SurfaceRegistration } from "eloquentsurfaces";
 
-registerSurface({
+export const surface: SurfaceRegistration = {
   metadata: {
     pattern_id: "mcp_tool_surface",
     category: "standard",
@@ -12,4 +12,4 @@ registerSurface({
     detection_rule: "MCP JSON-RPC request to /api/mcp with tool invocation",
     standard_refs: ["Model Context Protocol"],
   },
-});
+};

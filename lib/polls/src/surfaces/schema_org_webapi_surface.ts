@@ -1,10 +1,10 @@
-import { registerSurface } from "./registry.js";
+import type { SurfaceRegistration } from "eloquentsurfaces";
 
 // This surface documents the Schema.org WebAPI structured data embedded in src/static/index.html.
 // The JSON-LD is added directly to the HTML <head> and includes WebAPI type, documentation,
 // termsOfService, provider, and potentialAction entries.
 
-registerSurface({
+export const surface: SurfaceRegistration = {
   metadata: {
     pattern_id: "schema_org_webapi_surface",
     category: "emerging",
@@ -16,4 +16,4 @@ registerSurface({
     detection_rule: "Page contains <script type=\"application/ld+json\"> with @type WebAPI",
     standard_refs: ["Schema.org WebAPI", "Schema.org Actions"],
   },
-});
+};
