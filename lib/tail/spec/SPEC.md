@@ -613,6 +613,35 @@ Audit log of streaming connections. Append-only.
 | `disconnected_at` | `timestamptz` | nullable — set when the connection closes |
 | `lines_sent` | `bigint` | NOT NULL, default `0` — total log lines delivered |
 
+#### Audit-write failure — fail closed (owner decision 2026-06-14)
+
+The audit INSERT is the source of truth. If the `INSERT INTO tail.connections`
+write fails (DB hiccup, constraint violation, connection loss), the transport
+MUST be closed immediately — not left open as a silent dead stream.
+
+**Why:** a connection that is not in the audit log is also not in the in-memory
+`ConnectionTracker` map (the `register()` implementation awaits the INSERT
+before calling `connections.set`, so a rejected INSERT leaves the map clean).
+That means `broadcast` never feeds the stream, and `GET /api/connections` never
+lists it. The client holds an open socket that receives no data and is invisible
+to the operator. Closing the transport on INSERT failure makes the failure
+explicit: the client gets a closed stream and can reconnect; the operator sees
+no phantom connection.
+
+**Behavior per transport:**
+
+- **WebSocket:** `ws.close()` is called from the `onOpen` handler. A 503 status
+  is not possible because the WebSocket upgrade handshake is already complete.
+- **SSE:** `controller.close()` is called. Response headers are already
+  committed inside `ReadableStream.start()`. Any keepalive interval started
+  after the register call must be cleared before closing.
+- **Chunked NDJSON:** same as SSE — `controller.close()`, keepalive interval
+  cleared.
+
+A structured warning must be logged at each site before closing so operators
+can correlate audit failures with stream drops. The warning must not be
+swallowed.
+
 ---
 
 ## 8. HTTP surface (non-streaming)
