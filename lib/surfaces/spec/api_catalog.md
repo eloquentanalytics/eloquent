@@ -49,7 +49,7 @@ GET request to /.well-known/api-catalog
 | --- | --- |
 | spec | `spec/api_catalog.md` (this file) |
 | impl | `src/surfaces/api_catalog.ts` |
-| test | `test/surfaces/api-catalog-surface.test.ts` |
+| test | `test/app.test.ts` (terminal-surfaces suite; no dedicated surface test yet) |
 
 ## Host notes
 

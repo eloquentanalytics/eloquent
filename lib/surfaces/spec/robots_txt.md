@@ -49,7 +49,7 @@ GET request to /robots.txt
 | --- | --- |
 | spec | `spec/robots_txt.md` (this file) |
 | impl | `src/surfaces/robots_txt.ts` |
-| test | `test/surfaces/robots-txt-surface.test.ts` |
+| test | `test/app.test.ts` (terminal-surfaces suite; no dedicated surface test yet) |
 
 ## Host notes
 

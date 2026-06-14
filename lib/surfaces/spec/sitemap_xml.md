@@ -48,7 +48,7 @@ GET request to /sitemap.xml
 | --- | --- |
 | spec | `spec/sitemap_xml.md` (this file) |
 | impl | `src/surfaces/sitemap_xml.ts` |
-| test | `test/surfaces/sitemap-xml-surface.test.ts` |
+| test | `test/app.test.ts` (terminal-surfaces suite; no dedicated surface test yet) |
 
 ## Host notes
 

@@ -51,7 +51,7 @@ GET request to /.well-known/oauth-protected-resource or /.well-known/openid-conf
 | --- | --- |
 | spec | `spec/oauth_discovery.md` (this file) |
 | impl | `src/surfaces/oauth_discovery.ts` |
-| test | `test/surfaces/oauth-discovery-surface.test.ts` |
+| test | no dedicated test yet — **coverage hole** |
 
 ## Host notes
 

@@ -44,7 +44,7 @@ GET request to / with query parameter view=human
 | --- | --- |
 | spec | `spec/human_homepage.md` (this file) |
 | impl | `src/surfaces/human_homepage.ts` |
-| test | `test/surfaces/metadata-only-surfaces.test.ts` |
+| test | no dedicated test yet — **coverage hole** |
 
 ## Host notes
 

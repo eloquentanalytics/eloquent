@@ -49,7 +49,7 @@ Link header present in response to GET /
 | --- | --- |
 | spec | `spec/link_headers.md` (this file) |
 | impl | `src/surfaces/link_headers.ts` |
-| test | `test/surfaces/link-headers-surface.test.ts` |
+| test | `test/app.test.ts` (link_headers telemetry suite; no dedicated surface test yet) |
 
 ## Host notes
 
