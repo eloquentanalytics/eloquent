@@ -604,8 +604,9 @@ export type SettleHoldResult =
  * SPEC §7.6. Looks up the hold, locks its billing root, verifies state,
  * inserts the resulting usage_events row, points the hold at it.
  *
- * NOTE on audit vocabulary: SPEC §2.2 does not name a hold-specific audit
- * event; if/when the spec adds `usage.hold_settled` wire it in here.
+ * SPEC §2.2 — emits a `usage.hold_settled` audit event in the same
+ * transaction with metadata shape:
+ *   { hold_id, event_id, identifier, event_identifier, final_cost_mills, refunded_mills }
  */
 export async function settleHold(
   sql: SqlOrTx,
@@ -621,7 +622,7 @@ export async function settleHold(
   return runInTx(sql, async (tx) => {
     const [hold] = await tx`
       SELECT id, specialist_id, cost_mills, expires_at,
-             settled_event_id, released_at
+             settled_event_id, released_at, identifier
       FROM usage_holds WHERE id = ${holdId} LIMIT 1
     `;
     if (!hold) return { settled: false, reason: "not_found" };
@@ -697,6 +698,7 @@ export async function settleHold(
       metadata: {
         hold_id: holdId,
         event_id: eventId,
+        identifier: hold.identifier as string,
         event_identifier: eventIdentifier,
         final_cost_mills: finalCostMills,
         refunded_mills: refundedMills,

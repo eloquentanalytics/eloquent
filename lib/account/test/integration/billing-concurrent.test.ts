@@ -417,15 +417,21 @@ describe("hold lifecycle emits audit rows (SPEC §2.2)", () => {
         AND target_specialist_id = ${ownerId}
     `;
     expect(rows).toHaveLength(1);
+    // SPEC §2.2 — full metadata shape: hold_id, event_id, identifier,
+    // event_identifier, final_cost_mills, refunded_mills.
     const meta = rows[0].metadata as {
       hold_id: string;
       event_id: string;
+      identifier: string;
       event_identifier: string;
       final_cost_mills: number;
       refunded_mills: number;
     };
     expect(meta.hold_id).toBe(placed.holdId);
     expect(meta.event_id).toBe(settled.eventId);
+    // identifier must equal the hold's original dedupe identifier (the
+    // usage_holds.identifier column set at placeHold time — SPEC §2.2).
+    expect(meta.identifier).toBe(identifier);
     expect(meta.event_identifier).toBe(eventIdentifier);
     expect(meta.final_cost_mills).toBe(1500);
     expect(meta.refunded_mills).toBe(500);
