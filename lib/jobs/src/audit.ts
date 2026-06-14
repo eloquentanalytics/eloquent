@@ -21,6 +21,7 @@ export type AuditEventType =
   | "job.abandoned"
   | "job.expired"
   | "job.cancelled"
+  | "job.specialist_cleared"
   | "model.dispatched";
 
 export interface AuditEvent {
