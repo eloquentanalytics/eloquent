@@ -478,7 +478,10 @@ loop forever:
             promptHash, outputHash, weightsHash, runtimeVersion, challenge_nonce
         )
         assertion = appAttest.assert(envelope)
-        POST /v1/jobs/{id}/result   { response: result, envelope, assertion }
+        # Attestation is carried in dedicated HTTP headers (§14.3):
+        #   X-Eq-Attestation-Envelope: base64(canonical envelope bytes)
+        #   X-Eq-Attestation-Signature: base64(App Attest assertion blob)
+        POST /v1/jobs/{id}/result   { result: result }
     except recoverable_error:
         POST /v1/jobs/{id}/release  { reason: error }
         sleep backoff; continue
@@ -878,8 +881,13 @@ For each completion:
 3. Calls `DCAppAttestService.generateAssertion(keyId,
    clientDataHash)`. The Secure Enclave produces a signature over
    the hash; the result is an opaque blob.
-4. POSTs the envelope and the assertion to `complete` (`POST
-   /v1/jobs/{id}/result`) in dedicated headers (or body fields).
+4. POSTs to `POST /v1/jobs/{id}/result` with:
+   - JSON body `{ "result": <OpenAI-shaped response> }` (field is `result`,
+     not `response`; matches the jobs service contract §5.6).
+   - `X-Eq-Attestation-Envelope` header: base64-encoded canonical
+     envelope bytes.
+   - `X-Eq-Attestation-Signature` header: base64-encoded App Attest
+     assertion blob.
 5. `complete` forwards the assertion + envelope to the pool
    service for verification before crediting the earning (§7.2 of
    `SPEC.md` is extended to depend on this).
