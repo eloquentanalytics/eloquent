@@ -23,7 +23,7 @@ export const lookupServiceProfile: ServiceProfile = {
     "You need to store operational data with a single authoritative value.",
     "You need a cache with TTL semantics.",
     "You need vector similarity search.",
-    "You need to run inference directly (use complete).",
+    "You need to run inference directly (use jobs).",
   ],
   inputs: [
     "A key (any string, often a hash).",
