@@ -836,12 +836,17 @@ A background loop (controlled by `LIST_SCHEDULER_ENABLED`) runs every
    `LIST_SCHEDULER_BATCH_SIZE`.
 2. For each, run the discovery → dedup → judge pipeline. Set
    `include_removal_sweep` if the list has a `removal_interval_hours`
-   set and the last removal sweep is older than that.
+   set. (v1 simplification: the scheduler does not yet track a per-list
+   "last removal sweep at", so it runs the sweep on every scheduled
+   refresh of a list with a removal cadence rather than gating on
+   sweep age. This is bounded because the removal sweep is itself
+   batch-capped — see §4.4.)
 3. On success, set
    `next_refresh_at = now() + refresh_interval_hours` and update
    counters.
-4. On failure (3 retries), record the error on the `runs` row and
-   skip until next cycle.
+4. On failure, record the error on the `runs` row and skip until the
+   next cycle. (v1 does not retry within a cycle — the next scheduled
+   cycle re-attempts the list naturally, and LLM retries are costly.)
 
 ### 6.3 Cost ceiling
 
