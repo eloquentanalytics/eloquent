@@ -350,15 +350,39 @@ export function applyCriteria<T extends FilterableModel>(
   return filtered.slice(0, criteria.targetSize);
 }
 
+/**
+ * Returns true if every space-separated token in the expression is in
+ * explicit `category.tag` dotted form (per SPEC §5.3).
+ *
+ * Pipe-separated OR alternatives within a token each must also be dotted.
+ * Examples:
+ *   "quality.frontier usecase.generalist" → true
+ *   "pricing.budget|pricing.free usecase.generalist" → true
+ *   "frontier" → false (bare word, no dot)
+ *   "quality.frontier openweight" → false (second token is bare)
+ */
+function isValidAdHocTagExpression(preset: string): boolean {
+  const tokens = preset.trim().split(/\s+/);
+  for (const token of tokens) {
+    const alternatives = token.split("|");
+    for (const alt of alternatives) {
+      if (!alt.includes(".")) return false;
+    }
+  }
+  return true;
+}
+
 export function parsePresetToCriteria(preset: string): PresetCriteria {
   const group = PRESET_GROUPS[preset];
   if (group) return group.criteria;
 
-  // Treat as raw tag query
-  const tagQuery = parsePresetToQuery(preset);
-  if (!tagQuery.required && !tagQuery.anyOf) {
-    throw new Error(`Unknown preset and empty tag query: ${preset}`);
+  // Ad-hoc tag queries require explicit category.tag dotted syntax (SPEC §9.6).
+  // A bare word that is neither a known preset nor a dotted token is invalid.
+  if (!isValidAdHocTagExpression(preset)) {
+    throw new Error(`Invalid preset: ${preset}`);
   }
+
+  const tagQuery = parsePresetToQuery(preset);
   return { tagQuery, targetSize: 20 };
 }
 
