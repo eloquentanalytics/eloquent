@@ -44,10 +44,6 @@ vi.mock("../../../src/lib/api-keys.js", () => ({
   createApiKey: vi.fn(),
 }));
 
-vi.mock("../../../src/lib/siwe.js", () => ({
-  cleanExpiredNonces: vi.fn().mockResolvedValue(0),
-}));
-
 // internal.ts now reaches account through the shared eloquentsurfaces/auth
 // AccountClient (SPEC §2) imported from auth-instances.js. Stub the singleton
 // so importing internal.ts does not construct the real client (needs full auth
