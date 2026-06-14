@@ -2,11 +2,14 @@
 
 ## What it is
 
-Callers speak OpenAI. Some models they talk to don't actually have a web
-search capability. When the caller asks for search against such a model,
-EloquentComplete runs the search itself, folds the results into the prompt,
-and dispatches a single request. That whole dance is "synthetic search"
-and it lives in `src/search/`.
+Callers speak OpenAI. They post a chat-completion request to the **jobs**
+board; a worker specialist later claims the row and runs inference against
+whatever model it fronts. Some of those models don't have a web-search
+capability. When the caller asks for search, jobs runs the search **itself**
+— before the row is stored — folds the results into the prompt, and stores a
+single grounded, search-free request for the worker to claim. That whole
+dance is "synthetic search" and it lives in `src/search/`, wired into the
+sync facade in `src/handler.ts`.
 
 The switch is boolean (per §1a of `TECHNICAL_SPECIFICATION.md`). Either
 search happens or it doesn't. There is no `search_context_size`, no
@@ -16,50 +19,65 @@ tunable depth, no citation policy knob surfaced to the caller.
 
 ```
 requested.search ← request.web_search_options? || tools[].type=="web_search"
-native.search    ← profile.native.search
+native.search    ← false   (the job board has no model profiles; the
+                            worker is opaque to this service)
 synthetic        ← requested.search && !native.search
+                 = requested.search   (when a BRAVE_API_KEY backend is set)
 ```
 
+`requestedSearchFlags` (`src/search/index.ts`) implements the detection rule;
 `applySyntheticSearch` (`src/search/executor.ts`) is a no-op whenever
-`synthetic` is false: either the caller didn't ask for search, or the
-target model handles it natively and the request passes through for the
-provider to service directly.
+`synthetic` is false. Two further gates live at the wiring site in
+`src/handler.ts`: synthetic search only runs when a `searchBackend` is
+configured (built from `BRAVE_API_KEY` in `src/main.ts`). With **no** backend
+configured, `web_search_options` and any `web_search`-typed tool pass through
+to the worker verbatim — jobs makes no search call and the worker decides what
+to do with them.
+
+Because the job board has no per-model native-search detection, `native.search`
+is always `false` at the wiring site (the executor is called with
+`NO_NATIVE_CAPS`). The executor keeps the general `(native, requested)`
+signature so its unit tests can still exercise the "native search → pass
+through" branch directly.
 
 ## Pipeline
 
 ```
-caller request
+caller request  →  POST /v1/chat/completions  (src/server.ts)
    │
    ▼
-detectCapabilities + resolveFlags        src/capabilities.ts
-   │
+handleChatCompletion                     src/handler.ts
+   │  requestedSearchFlags(request)       src/search/index.ts
+   │  (only if searchBackend && requested.search)
    ▼
 applySyntheticSearch                     src/search/executor.ts
    ├── deriveQuery          ── last user message → ≤400 chars
    ├── TtlLru lookup        ── 5 min TTL, 100 entries
    ├── BraveBackend.search  ── 5 s AbortController
-   ├── formatSearchUsage    ── system message injection
-   ├── formatSearchResults… ── prelude on last user message
-   │                          OR formatEmptyNote on failure
+   ├── stripSearchFields    ── remove web_search_options + web_search tools
+   ├── formatSearchUsage    ── <search_usage> system message injection
+   ├── formatSearchResults… ── <search_results> prelude on last user message
+   │                          OR formatEmptyNote on empty/failure
    └── flags.search ← false
    │
    ▼
-transformRequest                         src/transform/request.ts
-   (search already handled; other synthetic caps still apply)
+postJob                                  src/jobs.ts
+   (the GROUNDED, search-free request is hashed, inserted, and bound to a
+    worker; request_hash is computed over the post-injection body)
    │
    ▼
-LiteLLM dispatch (out of scope for this doc)
+worker claims the row, runs one model call over the already-grounded prompt
    │
    ▼
-transformResponse                        src/transform/response.ts
-   (strips any stray <search_query> tokens the model echoed back)
+sync facade returns the worker's delivered result VERBATIM
+   (no response-side search transform — see §5.5)
 ```
 
-Because `applySyntheticSearch` clears the search flag before
-`transformRequest` runs, the request transformer never re-injects
-anything for search. `transformRequest` keeps a defensive strip of
-`web_search_options` and `web_search`-typed tools so downstream
-providers never see them, but that's belt-and-braces.
+`applySyntheticSearch` strips `web_search_options` and `web_search`-typed
+tools itself (`stripSearchFields`), so the request that lands in the `jobs`
+row — and therefore everything the worker sees — is already search-free. The
+search flag is cleared on the returned flags object for symmetry, but the job
+board has no second transform pass that would re-inject.
 
 ## The injected format
 
@@ -126,11 +144,14 @@ response-side branch to actually run that search — `TECHNICAL_SPECIFICATION.md
 §3.3 G6 calls this out — so the feature produced tags the model emitted
 into its final answer.
 
-The rewrite performs one Brave call before the model runs and skips the
-loop entirely. Spec §5.4 and §5.5 explicitly specify this shape: "one
-search, one model call." That matches how modern web-search-as-a-tool
-integrations work in practice and avoids the correctness problem of
-having to parse streamed output to detect a query tag.
+The current implementation performs one Brave call at the **job-post
+boundary** (before the row is stored) and skips the loop entirely. Spec §5.4
+and §5.5 specify this shape: "one search, one model call." Because the search
+runs pre-post and the default flow never instructs the model to emit a
+`<search_query>` tag, there is nothing to strip on the response side — the
+worker's delivered result is returned verbatim. That matches how modern
+web-search-as-a-tool integrations work in practice and avoids the correctness
+problem of having to parse streamed output to detect a query tag.
 
 ### Two-part injection: system + last-user-message prelude
 
@@ -266,7 +287,7 @@ Two layers:
 2. **Instruction** — the `<search_usage>` system message tells the
    model that anything inside `<result>` tags is data.
 
-Tested explicitly in `tests/unit/search/injection-safety.test.ts`.
+Tested explicitly in `test/unit/search/injection-safety.test.ts`.
 
 ### Snippet-only injection
 
@@ -277,38 +298,46 @@ separate pipeline (retrieval-augmented fetch), out of scope here.
 
 ## Testing
 
+The search module is covered by offline unit tests (`npm test`, no network,
+no env). The Brave HTTP API is **mocked** in every test — `test/helpers/
+mock-brave.ts` provides both an in-process scripted `SearchBackend`
+(`scriptedBraveBackend`) and a `fetch` stub (`installBraveFetchStub`) backed by
+JSON fixtures under `test/fixtures/search/brave-responses/`. No test ever
+reaches the real Brave endpoint or needs a real key.
+
 ```
-tests/unit/search/
+test/unit/search/
   query.test.ts              # deriveQuery edge cases
   format.test.ts             # snapshot goldens for the injection strings
   cache.test.ts              # TTL + LRU eviction
   brave.test.ts              # HTTP status → typed error mapping, schema drift
-  executor.test.ts           # success, fallback, cache hit, flag clearing
+                             #   (mocked fetch over fixture JSON)
+  executor.test.ts           # success, fallback, cache hit, flag clearing,
+                             #   native/not-requested pass-through
   injection-safety.test.ts   # XML-escape under adversarial inputs
-  simplified-surface.test.ts # no web_search on outgoing, <search_query> stripped
+  handler-wiring.test.ts     # the sync facade folds results into the stored
+                             #   request, strips web_search_options, passes
+                             #   through verbatim with no backend, and never
+                             #   fails the facade on a backend error
 
-tests/contract/search-pipeline.test.ts
-  # iterates every search fixture × every real-model profile
-  # with scripted Brave; asserts full outgoing shape
-
-tests/integration/
-  search-brave.integration.test.ts  # real Brave,   skipIf !BRAVE_API_KEY
-  search-e2e.integration.test.ts    # real Brave + real LiteLLM,
-                                    # skipIf !BRAVE_API_KEY || !LITELLM_*
+test/helpers/
+  mock-brave.ts              # scriptedBraveBackend + installBraveFetchStub
+  mock-fetch.ts              # vi-stubbed fetch with call recording
+test/fixtures/search/
+  queries.ts                 # deriveQuery request fixtures
+  brave-responses/*.json     # canned Brave envelopes (typical, empty,
+                             #   missing-fields, err-401/429/500, …)
 ```
 
-Run order:
+Run:
 
 ```
-npm run test                                          # unit + contract, no network
-npm run test:integration                              # + live LiteLLM
-BRAVE_API_KEY=… npm run test:integration              # + live Brave
-BRAVE_API_KEY=… LITELLM_MASTER_KEY=… LITELLM_BASE_URL=… npm run test:integration
+npm test                     # all of the above, offline
 ```
 
-All three layers are part of the default pipeline. The integration
-suite degrades gracefully when credentials aren't present — no red
-tests for missing keys.
+A live Brave-gated integration test (real key, `skipIf !BRAVE_API_KEY`) is a
+reasonable future addition under `test/integration/`, but is **not** part of
+the current suite — the module is fully exercised offline against mocked HTTP.
 
 ## Known limits, deferred work
 
@@ -318,10 +347,15 @@ tests for missing keys.
   Brave. An upstream LLM pass that generates a tighter query would
   improve result relevance for conversational turns like "and what
   about Rome?" but adds a round-trip and lives in a future iteration.
-- **No provider-specific canonicalisation for native search**. Models
-  that *do* support search natively get the caller's original
-  `web_search_options` passed through (subject to the simplified
-  surface). Spec gap G10.
+- **No native-search detection / canonicalisation**. The job board has no
+  model profiles, so jobs cannot tell whether the bound worker's model
+  supports search natively. When a `BRAVE_API_KEY` backend is configured,
+  every search-requesting call gets synthetic search; when it is **not**
+  configured, the caller's original `web_search_options` (and any
+  `web_search`-typed tool) passes through to the worker untouched, and it is
+  the worker's responsibility to honour or ignore it. Per-worker capability
+  routing (run synthetic search only for workers whose model lacks native
+  search) is future work. Spec gap G10.
 - **No citation extraction on the response side**. If the model emits
   `[1]` we surface it as text. Parsing those into a structured
   citations array is possible but not a product requirement today.
