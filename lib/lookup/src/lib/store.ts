@@ -60,7 +60,7 @@ export interface KeyStore {
    * in the same transaction.
    */
   insertAssessment(input: InsertAssessmentInput): Promise<Assessment>;
-  flagAssessmentOutlier(id: string, isOutlier: boolean): Promise<Assessment | null>;
+  flagAssessmentOutlier(key: string, id: string, isOutlier: boolean): Promise<Assessment | null>;
 
   listPrompts(key: string): Promise<PromptRecord[]>;
   latestPrompt(key: string): Promise<PromptRecord | null>;
