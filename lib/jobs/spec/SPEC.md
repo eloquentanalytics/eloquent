@@ -1377,6 +1377,13 @@ WHERE status     IN ('pending','in_progress')
   AND deadline_at < now();
 ```
 
+The expire UPDATE sets `error_json` to the structured timeout envelope
+`{"type":"timeout","message":"job deadline exceeded"}` in the same
+statement that flips `status` to `'expired'`. This is a direct
+enforcement of the §2.17 invariant: `error_json IS NOT NULL ⇔ status
+IN ('failed','expired')`. The repost UPDATE does NOT touch
+`error_json` — only the lease timestamps are cleared there.
+
 The repost UPDATE deliberately does NOT clear `specialist_id` — the
 row stays bound to its worker so the same worker resumes on its next
 `POST /v1/jobs/next`. Both writes emit `job.abandoned` (for the
