@@ -6,13 +6,16 @@ A poll fans out a question with discrete options to a roster of AI models and re
 
 ## 1. Input
 
-- `question` (string). The question or context. Can be short or long; billing is usage-based.
-- `options` (array of 2-10 unique strings, each 1-200 characters). The choices.
+- `question` (string). The question or context. Can be short or long; billing is usage-based. Aliases: `prompt` (backward-compat) and `q` (shorthand) are also accepted and resolve to the same field in that precedence order (`question` → `prompt` → `q`).
+- `options` (array of 2-10 unique strings, each 1-200 characters). The choices. Alias: `o` (shorthand array).
+- `poll` (string, optional shorthand). Combined `"Question? [Option A, Option B, Option C]"` form. When present, `question`/`options` are not required. Format: everything before ` [` is the question; the bracketed comma-separated list is the options.
 - `poll_type` (`"fptp"`, default). Determines the tally method.
 - `preset` (string, default `"fast_and_cheap"`). Which slice of the model registry to draw from. See Section 4.
 - `model_selection_hint` (string, optional). A natural-language hint describing what kind of models the caller wants. When provided without a preset, an LLM picks the roster dynamically. When a preset is also provided, the preset wins.
 - `confidence_threshold` (number 0-1, default `0.95`). How certain the system must be before it stops. Lower values respond faster. Higher values invoke more models before committing.
 - `max_cost_usd` (number, default `1.00`). Budget cap. The system stops dispatching once cumulative cost hits this. If tied at the cap, one more model is allowed through to break the tie.
+- `visibility` (`"private"` | `"public"`, default `"private"`). Controls whether the result appears in the public recent-feed (`GET /api/results/recent`). Private results are not returned in the feed and are only accessible by result ID.
+- `async` (boolean, default `false`). When `true`, returns immediately with HTTP 202 and a `poll_id`; the poll runs in the background and the result can be fetched via `GET /api/results/:poll_id`.
 
 ```json
 {
@@ -22,6 +25,17 @@ A poll fans out a question with discrete options to a roster of AI models and re
   "confidence_threshold": 0.8,
   "max_cost_usd": 0.50
 }
+```
+
+Shorthand equivalents for the same poll:
+
+```json
+{ "q": "I have a flaky integration test. Should I fix it, delete it, or skip it for now?",
+  "o": ["Fix the test", "Delete the test", "Skip it for now"] }
+```
+
+```json
+{ "poll": "I have a flaky integration test. Should I fix it, delete it, or skip it for now? [Fix the test, Delete the test, Skip it for now]" }
 ```
 
 ---
@@ -51,7 +65,7 @@ Each model receives an OpenAI-compatible chat completion request with a single t
 
 The model must call exactly one tool. The `choice` value in the tool arguments is the vote. No free-form response parsing or fuzzy matching. If a model fails to call the tool, the vote is recorded as `null`.
 
-Inference is delegated to the `complete` service via its queue endpoint. Polls does not call LLM providers directly.
+Inference is delegated to the **jobs** service (formerly `complete`) via its queue endpoint (`JOBS_BASE_URL/v1/queue`). The jobs service routes completions through a LiteLLM proxy. Polls does not call LLM providers directly.
 
 ---
 
@@ -81,7 +95,7 @@ if (worst_case_leader_share > confidence_threshold) => terminate
 
 ## 4. Model Selection
 
-Models come from the registry served by the `complete` service. Two selection paths:
+Models come from the registry served by the **jobs** service (`JOBS_BASE_URL/v1/models`). Two selection paths:
 
 **Preset path.** A preset name maps to deterministic filter criteria (use case, quality tier, cost cap, latency, license) applied against the registry. Models are filtered, deduplicated (cheapest route to each canonical model), ranked, diversified by architecture group (max one per group), and capped at the preset's target size.
 

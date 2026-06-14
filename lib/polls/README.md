@@ -50,8 +50,9 @@ Interactive docs: https://polls.eloquentanalytics.com/api/docs
 | `/api/poll` | POST | Run a consensus poll |
 | `/api/poll/dry-run` | POST | Estimate cost without running |
 | `/api/results/:id` | GET | Retrieve a poll result |
-| `/api/balance` | GET | Check account balance |
 | `/api/health` | GET | Service health check |
+
+Balance, deposits, and payment operations are served by the **account service** (`GET https://account.eloquentanalytics.com/api/balance`), not by this service.
 
 ## Stack
 
@@ -59,7 +60,7 @@ Interactive docs: https://polls.eloquentanalytics.com/api/docs
 - **Database:** Neon (PostgreSQL) + Drizzle ORM
 - **Auth:** Auth0
 - **Payments:** Stripe (metered billing) + x402 (USDC)
-- **LLM routing:** OpenRouter (multi-model fan-out)
+- **LLM routing:** Jobs board (complete-queue) + LiteLLM proxy (multi-model fan-out; polls submits jobs via `JOBS_BASE_URL`, does not call LLM providers directly)
 - **Hosting:** DigitalOcean (Droplet + Docker Compose)
 
 ## Project structure
