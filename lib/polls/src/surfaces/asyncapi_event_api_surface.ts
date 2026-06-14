@@ -1,8 +1,7 @@
-import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import { registerDocumentSurface } from "./_document_surface.js";
 import { config } from "../config.js";
 
-registerSurface({
+registerDocumentSurface({
   metadata: {
     pattern_id: "asyncapi_event_api_surface",
     category: "emerging",
@@ -14,6 +13,9 @@ registerSurface({
     detection_rule: "GET request to /asyncapi.json returns valid AsyncAPI document",
     standard_refs: ["AsyncAPI 3.0 Specification"],
   },
+  path: "/asyncapi.json",
+  contentType: "application/json",
+  cacheControl: "public, max-age=86400",
   openapi: {
     "/asyncapi.json": {
       get: {
@@ -30,93 +32,86 @@ registerSurface({
       },
     },
   },
-  mount(app: Hono) {
-    app.get("/asyncapi.json", (c) => {
-      const spec = {
-        asyncapi: "3.0.0",
-        info: {
-          title: "Eloquent Poll Streaming API",
-          version: "1.0.0",
-          description: "Real-time poll progress events via Server-Sent Events. POST a poll request and receive streaming updates as models vote.",
+  body: (cfg) => ({
+    asyncapi: "3.0.0",
+    info: {
+      title: "Eloquent Poll Streaming API",
+      version: "1.0.0",
+      description: "Real-time poll progress events via Server-Sent Events. POST a poll request and receive streaming updates as models vote.",
+    },
+    servers: {
+      production: {
+        host: new URL(cfg.baseUrl).host,
+        protocol: "https",
+        description: "Production SSE endpoint",
+      },
+    },
+    channels: {
+      pollStream: {
+        address: "/api/poll/stream",
+        messages: {
+          started: { $ref: "#/components/messages/PollStarted" },
+          complete: { $ref: "#/components/messages/PollComplete" },
+          error: { $ref: "#/components/messages/PollError" },
         },
-        servers: {
-          production: {
-            host: new URL(config.APP_BASE_URL).host,
-            protocol: "https",
-            description: "Production SSE endpoint",
-          },
-        },
-        channels: {
-          pollStream: {
-            address: "/api/poll/stream",
-            messages: {
-              started: { $ref: "#/components/messages/PollStarted" },
-              complete: { $ref: "#/components/messages/PollComplete" },
-              error: { $ref: "#/components/messages/PollError" },
-            },
-            description: "SSE stream of poll progress events. POST with poll parameters to start.",
-          },
-        },
-        operations: {
-          streamPoll: {
-            action: "receive",
-            channel: { $ref: "#/channels/pollStream" },
-            summary: "Receive real-time poll events",
-            description: "Subscribe by POSTing poll parameters. Receive SSE events as models vote.",
-          },
-        },
-        components: {
-          messages: {
-            PollStarted: {
-              name: "started",
-              title: "Poll Started",
-              contentType: "application/json",
-              payload: {
-                type: "object",
-                properties: {
-                  event: { type: "string", const: "started" },
-                  poll_id: { type: "string" },
-                  models_requested: { type: "integer" },
-                },
-              },
-            },
-            PollComplete: {
-              name: "complete",
-              title: "Poll Complete",
-              contentType: "application/json",
-              payload: {
-                type: "object",
-                properties: {
-                  event: { type: "string", const: "complete" },
-                  poll_id: { type: "string" },
-                  winning_option: { type: "string" },
-                  is_tie: { type: "boolean" },
-                  tally: { type: "object", additionalProperties: { type: "integer" } },
-                  early_terminated: { type: "boolean" },
-                  termination_reason: { type: "string" },
-                  models_succeeded: { type: "integer" },
-                  models_skipped: { type: "integer" },
-                },
-              },
-            },
-            PollError: {
-              name: "error",
-              title: "Poll Error",
-              contentType: "application/json",
-              payload: {
-                type: "object",
-                properties: {
-                  event: { type: "string", const: "error" },
-                  error: { type: "string" },
-                },
-              },
+        description: "SSE stream of poll progress events. POST with poll parameters to start.",
+      },
+    },
+    operations: {
+      streamPoll: {
+        action: "receive",
+        channel: { $ref: "#/channels/pollStream" },
+        summary: "Receive real-time poll events",
+        description: "Subscribe by POSTing poll parameters. Receive SSE events as models vote.",
+      },
+    },
+    components: {
+      messages: {
+        PollStarted: {
+          name: "started",
+          title: "Poll Started",
+          contentType: "application/json",
+          payload: {
+            type: "object",
+            properties: {
+              event: { type: "string", const: "started" },
+              poll_id: { type: "string" },
+              models_requested: { type: "integer" },
             },
           },
         },
-      };
-
-      c.header("Cache-Control", "public, max-age=86400");
-      return c.json(spec);
-    });
-  },
+        PollComplete: {
+          name: "complete",
+          title: "Poll Complete",
+          contentType: "application/json",
+          payload: {
+            type: "object",
+            properties: {
+              event: { type: "string", const: "complete" },
+              poll_id: { type: "string" },
+              winning_option: { type: "string" },
+              is_tie: { type: "boolean" },
+              tally: { type: "object", additionalProperties: { type: "integer" } },
+              early_terminated: { type: "boolean" },
+              termination_reason: { type: "string" },
+              models_succeeded: { type: "integer" },
+              models_skipped: { type: "integer" },
+            },
+          },
+        },
+        PollError: {
+          name: "error",
+          title: "Poll Error",
+          contentType: "application/json",
+          payload: {
+            type: "object",
+            properties: {
+              event: { type: "string", const: "error" },
+              error: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+  }),
 });
