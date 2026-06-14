@@ -1,6 +1,6 @@
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 
-registerDocumentSurface({
+export const apiCatalogSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "api_catalog_surface",
     category: "emerging",

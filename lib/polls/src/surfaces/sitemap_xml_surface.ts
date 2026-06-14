@@ -1,6 +1,6 @@
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 
-registerDocumentSurface({
+export const sitemapXmlSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "sitemap_xml_surface",
     category: "standard",

@@ -1,7 +1,7 @@
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 import { config } from "../config.js";
 
-registerDocumentSurface({
+export const a2aAgentCardAliasSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "a2a_agent_card_alias_surface",
     category: "emerging",

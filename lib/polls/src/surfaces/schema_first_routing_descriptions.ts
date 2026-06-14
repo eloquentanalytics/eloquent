@@ -1,6 +1,6 @@
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 
-registerDocumentSurface({
+export const schemaFirstRoutingDescriptionsSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "schema_first_routing_descriptions",
     category: "emerging",

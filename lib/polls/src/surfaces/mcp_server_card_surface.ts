@@ -1,6 +1,6 @@
-import { registerDocumentSurface } from "./_document_surface.js";
+import { documentSurfaceRegistration } from "./_document_surface.js";
 
-registerDocumentSurface({
+export const mcpServerCardSurface = documentSurfaceRegistration({
   metadata: {
     pattern_id: "mcp_server_card_surface",
     category: "emerging",
