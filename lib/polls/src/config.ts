@@ -28,7 +28,6 @@ export const config = {
   // Auth (Auth0)
   AUTH0_SECRET: required("AUTH0_SECRET"),
   AUTH0_DOMAIN: optional("AUTH0_DOMAIN"),
-  AUTH0_ISSUER_BASE_URL: optional("AUTH0_ISSUER_BASE_URL"),
   AUTH0_CLIENT_ID: optional("AUTH0_CLIENT_ID"),
   AUTH0_CLIENT_SECRET: optional("AUTH0_CLIENT_SECRET"),
   APP_BASE_URL: optional("APP_BASE_URL", "http://localhost:3000"),
