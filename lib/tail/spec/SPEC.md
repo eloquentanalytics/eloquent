@@ -244,8 +244,11 @@ data: {"service":"complete","level":"info","msg":"request completed",...}
 
 The `id` field is the journald cursor. If the connection drops, the
 browser sends `Last-Event-ID` and the server replays from that cursor
-(using `journalctl --after-cursor`). Filters cannot be changed
-mid-stream; the client must reconnect with new query parameters.
+using the in-memory ring buffer. If the cursor has been evicted from
+the ring buffer (older than `TAIL_BUFFER_LINES` entries) or unknown,
+the server silently falls back to live-only streaming (no historical
+replay). Filters cannot be changed mid-stream; the client must
+reconnect with new query parameters.
 
 A periodic `:keepalive` comment is sent every 15 seconds to prevent
 proxies from closing idle connections.
@@ -292,7 +295,7 @@ sending lines to the client — only matching lines are transmitted.
 | `level` | `text` | `info` | Minimum severity. `warn` means warn + error + fatal. |
 | `pattern` | `text` | — | Case-insensitive substring match on the `msg` field. |
 | `regex` | `text` | — | Regex match on `msg`. Mutually exclusive with `pattern`. |
-| `field` | `text` | — | Structured field match. Format: `key=value`. Repeatable. Example: `field=request_id:abc123&field=status:500`. Matches against `fields.*`. |
+| `field` | `text` | — | Structured field match. Format: `key:value`. Repeatable. Example: `field=request_id:abc123&field=status:500`. Matches against `fields.*`. |
 | `since` | `text` | — | ISO 8601 timestamp or duration (`5m`, `1h`, `30s`). Replay journal history from this point before switching to live tail. Maps to `journalctl --since`. |
 
 ### 4.2 Filter semantics
@@ -501,7 +504,7 @@ field, merges it with journald metadata, and maps to this schema.
 | Field | Type | Source |
 |-------|------|--------|
 | `ts` | `string` | ISO 8601 timestamp. From pino's `time` field. Falls back to journald's `__REALTIME_TIMESTAMP` (converted from microseconds). Falls back to `<now>`. |
-| `service` | `string` | Eloquent service name, derived from `CONTAINER_NAME` (section 2.4). Cross-checked against pino's `service` field when present. |
+| `service` | `string` | Eloquent service name, derived from `CONTAINER_NAME` (section 2.4). |
 | `level` | `string` | Normalized severity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. See 6.1. |
 | `msg` | `string` | From pino's `msg` field. For non-pino containers, the full `MESSAGE` text. |
 | `container` | `string` | Journald `CONTAINER_NAME`. |
@@ -736,7 +739,7 @@ Auth: master key. Forcibly disconnect an active connection.
 | `APP_BASE_URL` | no | `http://localhost:3000` | Public origin (used in surfaces config and CORS). |
 | `PORT` | no | `3000` | HTTP listen port. |
 | `NODE_ENV` | no | `development` | Production mode gates logging format. |
-| `TAIL_BUFFER_LINES` | no | `1000` | Per-service in-memory ring buffer size for cursor-based replay. |
+| `TAIL_BUFFER_LINES` | no | `1000` | Single global in-memory ring buffer size (number of entries) for cursor-based replay. |
 | `TAIL_KEEPALIVE_MS` | no | `15000` | SSE/chunked keepalive interval. |
 | `TAIL_MAX_CONNECTIONS` | no | `20` | Maximum concurrent streaming connections. |
 | `JOURNAL_PATH` | no | — | Override journal directory. If set, `journalctl` is invoked with `--directory`. Useful when the host journal is volume-mounted to a non-default path. |
