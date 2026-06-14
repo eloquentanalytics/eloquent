@@ -160,14 +160,28 @@ export function enforceScopes(
     }
   }
 
-  // Check level scope — caller cannot request a lower level than allowed
+  // Check level scope — caller cannot request a lower level than allowed.
+  // When the caller omits level (filters.level is undefined), clamp up to the
+  // scope minimum rather than 403-ing: effective = max("info", scopes.level).
+  // Only an explicitly-supplied level that is below the scope minimum is an error.
   const scopeMinLevel = levelNum(scopes.level);
-  const requestedLevel = levelNum(filters.level ?? "info");
-  if (requestedLevel < scopeMinLevel) {
-    return {
-      allowed: false,
-      reason: `Requested level '${filters.level}' is below scope minimum '${scopes.level}'`,
-    };
+  if (filters.level === undefined) {
+    // Omitted: apply the clamp. "info" is the default floor; never lower than info.
+    const defaultLevel = levelNum("info");
+    if (scopeMinLevel > defaultLevel) {
+      filters.level = scopes.level;
+    } else {
+      filters.level = "info";
+    }
+  } else {
+    // Explicit: reject if below scope minimum.
+    const requestedLevel = levelNum(filters.level);
+    if (requestedLevel < scopeMinLevel) {
+      return {
+        allowed: false,
+        reason: `Requested level '${filters.level}' is below scope minimum '${scopes.level}'`,
+      };
+    }
   }
 
   return { allowed: true };
