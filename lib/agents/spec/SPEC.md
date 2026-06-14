@@ -459,8 +459,12 @@ controlled bridge that:
 3. Adds a `User-Agent: EloquentAgent/<definition-id>` header (not
    overridable by the script).
 4. Executes the request via the host's native `fetch`.
-5. Returns `{ status, statusText, headers (plain object), body (string) }`.
-   Binary responses are base64-encoded.
+5. Returns `{ status, statusText, headers (plain object), body (string), encoding ("utf-8" | "base64") }`.
+   Text responses (`text/*`, `application/json`, `application/xml`,
+   `application/javascript`, and `+json`/`+xml` suffixes) set
+   `encoding: "utf-8"` and `body` is the decoded string. All other
+   content-types (images, PDFs, octet-stream, audio, video, etc.) set
+   `encoding: "base64"` and `body` is the base64-encoded content.
 
 The fetch bridge does **not** forward cookies, inject platform credentials,
 or follow redirects beyond 20.

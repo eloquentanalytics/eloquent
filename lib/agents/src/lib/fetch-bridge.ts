@@ -9,7 +9,7 @@
  * 2. Per-request timeout — min(10_000, remaining_execution_time).
  * 3. User-Agent injection — EloquentAgent/<definition-id>.
  * 4. Cookie stripping — no cookie forwarding.
- * 5. Simplified response — { status, statusText, headers, body }.
+ * 5. Simplified response — { status, statusText, headers, body, encoding }.
  */
 
 import { lookup as dnsLookupCb } from "node:dns";
@@ -137,6 +137,36 @@ export function isPrivateIp(hostname: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// Content-type classification (SPEC §5.2 step 5)
+// ---------------------------------------------------------------------------
+
+/**
+ * Return true when the content-type header indicates a textual body that
+ * should be returned as a UTF-8 string.
+ *
+ * Text types: text/*, application/json, application/xml,
+ * application/javascript, and any type with a +json or +xml suffix.
+ * Everything else (images, audio, video, application/pdf,
+ * application/octet-stream, unknown/missing) is treated as binary.
+ */
+export function isTextContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  // Strip parameters (e.g. "; charset=utf-8") and normalise.
+  const type = contentType.split(";")[0].trim().toLowerCase();
+  if (type.startsWith("text/")) return true;
+  if (
+    type === "application/json" ||
+    type === "application/xml" ||
+    type === "application/javascript"
+  ) {
+    return true;
+  }
+  // +json / +xml structured-syntax suffixes (e.g. application/ld+json).
+  if (type.endsWith("+json") || type.endsWith("+xml")) return true;
+  return false;
+}
+
+// ---------------------------------------------------------------------------
 // Fetch bridge factory
 // ---------------------------------------------------------------------------
 
@@ -252,17 +282,31 @@ export function createFetchBridge(params: FetchBridgeParams): (
         }
 
         // Terminal response — simplified shape (SPEC §5.2 step 5).
-        const body = await response.text();
         const responseHeaders: Record<string, string> = {};
         response.headers.forEach((v, k) => {
           responseHeaders[k] = v;
         });
+
+        // Sniff content-type: text types → utf-8 string; everything else
+        // (images, PDFs, octet-stream, unknown/missing) → base64-encoded.
+        const contentType = response.headers.get("content-type");
+        let body: string;
+        let encoding: "utf-8" | "base64";
+        if (isTextContentType(contentType)) {
+          body = await response.text();
+          encoding = "utf-8";
+        } else {
+          const buf = Buffer.from(await response.arrayBuffer());
+          body = buf.toString("base64");
+          encoding = "base64";
+        }
 
         return {
           status: response.status,
           statusText: response.statusText,
           headers: responseHeaders,
           body,
+          encoding,
         };
       }
     } finally {
