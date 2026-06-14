@@ -13,6 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
+import { validateCron } from "../src/lib/cron.js";
 import {
   fetchApp,
   bearerHeaders,
@@ -90,10 +91,10 @@ function createTestApp(
       return c.json({ error: "cron_expression is required" }, 400);
     }
 
-    // Cron validation (SPEC §7.2 step 1)
-    const cronParts = cron_expression.trim().split(/\s+/);
-    if (cronParts.length !== 5) {
-      return c.json({ error: "Invalid cron expression: must be five fields" }, 422);
+    // Cron validation (SPEC §7.2 step 1) — full parse via croner
+    const cronError = validateCron(cron_expression);
+    if (cronError) {
+      return c.json({ error: cronError }, 422);
     }
 
     // Timezone validation (SPEC §7.2 step 2)
@@ -236,14 +237,11 @@ function createTestApp(
 
     const body = await c.req.json();
 
-    // Validate cron if provided (SPEC §7.5)
+    // Validate cron if provided (SPEC §7.5) — full parse via croner
     if (body.cron_expression !== undefined) {
-      const parts = body.cron_expression.trim().split(/\s+/);
-      if (parts.length !== 5) {
-        return c.json(
-          { error: "Invalid cron expression: must be five fields" },
-          422,
-        );
+      const cronError = validateCron(body.cron_expression);
+      if (cronError) {
+        return c.json({ error: cronError }, 422);
       }
       def.cron_expression = body.cron_expression;
     }
@@ -465,6 +463,32 @@ describe("POST /api/agents (SPEC §7.2)", () => {
       }),
     });
     expect(res.status).toBe(422);
+  });
+
+  it("422 on 5-field cron with out-of-range values (e.g. '99 99 99 99 99') (SPEC §7.5 step 1)", async () => {
+    const res = await fetchApp(app, "/api/agents", {
+      method: "POST",
+      headers: bearerHeaders(),
+      body: JSON.stringify({
+        ...validBody,
+        cron_expression: "99 99 99 99 99",
+      }),
+    });
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toMatch(/cron/i);
+  });
+
+  it("201 on valid 5-field cron that passes croner parse (e.g. '0 9 * * 1') (SPEC §7.5 step 1)", async () => {
+    const res = await fetchApp(app, "/api/agents", {
+      method: "POST",
+      headers: bearerHeaders(),
+      body: JSON.stringify({
+        ...validBody,
+        cron_expression: "0 9 * * 1",
+      }),
+    });
+    expect(res.status).toBe(201);
   });
 
   it("422 on invalid timezone (SPEC §7.2 step 2)", async () => {
@@ -866,6 +890,20 @@ describe("PATCH /api/agents/:id (SPEC §7.5)", () => {
       body: JSON.stringify({ cron_expression: "bad bad bad bad bad bad" }),
     });
     expect(res.status).toBe(422);
+  });
+
+  it("422 on 5-field cron with out-of-range values via PATCH (e.g. '* * * * 99') (SPEC §7.5 step 1)", async () => {
+    const def = makeDefinition();
+    db.onQuery("agent_definitions WHERE id", [def]);
+
+    const res = await fetchApp(app, `/api/agents/${TEST_DEFINITION_ID}`, {
+      method: "PATCH",
+      headers: bearerHeaders(),
+      body: JSON.stringify({ cron_expression: "* * * * 99" }),
+    });
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toMatch(/cron/i);
   });
 
   it("422 on invalid timezone", async () => {
