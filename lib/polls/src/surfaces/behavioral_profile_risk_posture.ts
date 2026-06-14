@@ -1,5 +1,4 @@
-import type { Hono } from "hono";
-import { registerSurface } from "./registry.js";
+import { registerDocumentSurface } from "./_document_surface.js";
 
 const PROFILES: Record<string, {
   name: string;
@@ -31,7 +30,7 @@ const PROFILES: Record<string, {
   },
 };
 
-registerSurface({
+registerDocumentSurface({
   metadata: {
     pattern_id: "behavioral_profile_risk_posture",
     category: "speculative",
@@ -42,6 +41,15 @@ registerSurface({
     artifacts: ["GET /api/profiles"],
     detection_rule: "GET request to /api/profiles or POST /api/poll with profile field",
   },
+  path: "/api/profiles",
+  // Previously served via c.json() with no explicit Cache-Control, so none is
+  // emitted (cacheControl: null). The factory stamps `application/json`
+  // (charset-less, matching Hono's c.json), and JSON.stringify of the same
+  // object is byte-identical to the prior c.json output.
+  contentType: "application/json",
+  cacheControl: null,
+  // Exact pre-migration paths map, passed verbatim (no factory synthesis) for
+  // byte-parity with the prior /api/openapi.json fragment.
   openapi: {
     "/api/profiles": {
       get: {
@@ -55,17 +63,13 @@ registerSurface({
       },
     },
   },
-  mount(app: Hono) {
-    app.get("/api/profiles", (c) => {
-      return c.json({
-        profiles: Object.entries(PROFILES).map(([id, profile]) => ({
-          id,
-          ...profile,
-        })),
-        usage: "Include \"profile\": \"<profile_id>\" in your POST /api/poll request body. Profile values override preset, confidence_threshold, and max_cost_usd.",
-      });
-    });
-  },
+  body: () => ({
+    profiles: Object.entries(PROFILES).map(([id, profile]) => ({
+      id,
+      ...profile,
+    })),
+    usage: "Include \"profile\": \"<profile_id>\" in your POST /api/poll request body. Profile values override preset, confidence_threshold, and max_cost_usd.",
+  }),
 });
 
 export { PROFILES };

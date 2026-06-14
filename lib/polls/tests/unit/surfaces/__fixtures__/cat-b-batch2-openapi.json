@@ -1,0 +1,24 @@
+{
+  "/api/profiles": {
+    "get": {
+      "operationId": "getProfiles",
+      "summary": "List behavioral profiles",
+      "description": "Returns named profiles (conservative, balanced, quick) that map to preset+threshold+cost combinations for simplified invocation.",
+      "tags": [
+        "Invocation"
+      ],
+      "responses": {
+        "200": {
+          "description": "Available profiles",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
