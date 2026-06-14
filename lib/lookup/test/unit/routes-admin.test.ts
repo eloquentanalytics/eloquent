@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { Hono } from "hono";
 import { createAdminRoutes } from "../../src/routes/admin.js";
-import type { KeyStore } from "../../src/lib/store.js";
+import type { KeyStore, InsertAssessmentInput } from "../../src/lib/store.js";
 import { createMemoryKeyStore } from "../_memory-store.js";
 import { EQ_AUTH_KEY } from "eloquentsurfaces/auth";
 
@@ -107,6 +107,88 @@ describe("POST /api/admin/import", () => {
     expect(body.keys_imported).toBe(2);
     expect(body.assessments_imported).toBe(1);
     expect(body.errors.length).toBeGreaterThan(0);
+  });
+});
+
+// §4.3: assessments are auto-flagged as outliers at insert time when a numeric
+// value is more than 3σ from the running mean of prior non-outlier assessments,
+// with no exemption for imports.
+describe("POST /api/admin/import — outlier auto-flagging (§4.3)", () => {
+  /**
+   * Build a spy store: wraps createMemoryKeyStore so we can record every
+   * isOutlier argument that arrives at insertAssessment.
+   */
+  function buildSpyStore(): { store: KeyStore; capturedIsOutlier: (boolean | undefined)[] } {
+    const inner = createMemoryKeyStore();
+    const capturedIsOutlier: (boolean | undefined)[] = [];
+    const store: KeyStore = {
+      ...inner,
+      async insertAssessment(input: InsertAssessmentInput) {
+        capturedIsOutlier.push(input.isOutlier);
+        return inner.insertAssessment(input);
+      },
+    };
+    return { store, capturedIsOutlier };
+  }
+
+  it("flags an outlier value as isOutlier=true on import", async () => {
+    const { store, capturedIsOutlier } = buildSpyStore();
+
+    // Seed a tight non-outlier baseline directly in the store so
+    // listAssessments returns them before the import POSTed values.
+    const baseline = ["10", "10", "11", "9"];
+    for (const v of baseline) {
+      await store.insertAssessment({ key: "metric:a", value: v, confidence: 1, source: "manual" });
+    }
+    // Reset the spy captures so only the import's calls are recorded.
+    capturedIsOutlier.length = 0;
+
+    const app = buildApp(store);
+    const { status, body } = await jsonRequest(app, "POST", "/api/admin/import", {
+      items: [
+        {
+          key: "metric:a",
+          assessments: [
+            // "100000" is wildly above the baseline mean of ~10; must be outlier.
+            { value: "100000" },
+          ],
+        },
+      ],
+    });
+
+    expect(status).toBe(200);
+    expect(body.assessments_imported).toBe(1);
+    // The route must have passed isOutlier=true to insertAssessment.
+    expect(capturedIsOutlier).toHaveLength(1);
+    expect(capturedIsOutlier[0]).toBe(true);
+  });
+
+  it("does not flag an in-range value as outlier on import", async () => {
+    const { store, capturedIsOutlier } = buildSpyStore();
+
+    const baseline = ["10", "10", "11", "9"];
+    for (const v of baseline) {
+      await store.insertAssessment({ key: "metric:b", value: v, confidence: 1, source: "manual" });
+    }
+    capturedIsOutlier.length = 0;
+
+    const app = buildApp(store);
+    const { status, body } = await jsonRequest(app, "POST", "/api/admin/import", {
+      items: [
+        {
+          key: "metric:b",
+          assessments: [
+            // "10" sits exactly at the baseline mean; must NOT be flagged.
+            { value: "10" },
+          ],
+        },
+      ],
+    });
+
+    expect(status).toBe(200);
+    expect(body.assessments_imported).toBe(1);
+    expect(capturedIsOutlier).toHaveLength(1);
+    expect(capturedIsOutlier[0]).toBe(false);
   });
 });
 
