@@ -159,7 +159,16 @@ export function createModelRoutes(deps: ModelRouteDeps): Hono {
       });
     });
 
-    return c.json({ workers: matching });
+    return c.json({
+      workers: matching.map((w) => ({
+        id: w.id,
+        specialist_id: w.specialist_id,
+        name: w.name,
+        provider: w.provider,
+        capacity: w.capacity,
+        status: w.status,
+      })),
+    });
   });
 
   return app;
