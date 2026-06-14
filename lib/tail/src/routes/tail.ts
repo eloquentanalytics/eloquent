@@ -9,6 +9,7 @@
 
 import { Hono, type MiddlewareHandler } from "hono";
 import { createNodeWebSocket } from "@hono/node-ws";
+import { createLogger } from "eloquentsurfaces";
 import type postgres from "postgres";
 import { randomUUID } from "node:crypto";
 import type { LogEntry, LogRingBuffer } from "../journal.js";
@@ -20,6 +21,10 @@ import {
   type TailFilters,
 } from "../lib/filters.js";
 import type { TailAuth } from "../middleware/auth.js";
+
+// Structured logger for audit-write failures (journald-bound JSON to stdout),
+// consistent with the pino logger used in app.ts / service.ts.
+const log = createLogger({ service: "tail" });
 
 interface TailEndpointDeps {
   db: postgres.Sql;
@@ -96,7 +101,7 @@ export function createTailEndpoint(deps: TailEndpointDeps) {
             send,
             close,
           }).catch((err: unknown) => {
-            console.warn({ err, connId, transport: "websocket" }, "tail_audit_insert_failed_closing");
+            log.warn({ err, connId, transport: "websocket" }, "tail_audit_insert_failed_closing");
             close();
           });
         },
@@ -238,7 +243,7 @@ function streamSSE(
           send,
           close,
         }).catch((err: unknown) => {
-          console.warn({ err, connId, transport: "sse" }, "tail_audit_insert_failed_closing");
+          log.warn({ err, connId, transport: "sse" }, "tail_audit_insert_failed_closing");
           clearInterval(keepalive);
           close();
         });
@@ -306,7 +311,7 @@ function streamChunked(
           send,
           close,
         }).catch((err: unknown) => {
-          console.warn({ err, connId, transport: "chunked" }, "tail_audit_insert_failed_closing");
+          log.warn({ err, connId, transport: "chunked" }, "tail_audit_insert_failed_closing");
           clearInterval(keepalive);
           close();
         });
