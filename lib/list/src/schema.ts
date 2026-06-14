@@ -108,6 +108,20 @@ export async function ensureSchema(sql: postgres.Sql): Promise<void> {
       ON items (discovery_run_id)
   `;
 
+  // §4.4: last_checked_at — denormalized column stamped by the removal
+  // sweep on every item it examines (removed OR retained). Enables
+  // rotation ordering (ASC NULLS FIRST) so no item is starved.
+  await sql`
+    ALTER TABLE items
+      ADD COLUMN IF NOT EXISTS last_checked_at timestamptz
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS items_sweep
+      ON items (slug, last_checked_at ASC NULLS FIRST)
+      WHERE status = 'confirmed'
+  `;
+
   await sql`
     CREATE TABLE IF NOT EXISTS candidates (
       id                      uuid PRIMARY KEY DEFAULT gen_random_uuid(),

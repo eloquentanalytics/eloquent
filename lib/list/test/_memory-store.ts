@@ -276,6 +276,7 @@ export function createMemoryListStore(now: () => Date = () => new Date()): ListS
         discoveredByModel: input.discoveredByModel ?? null,
         discoveryRunId: input.discoveryRunId ?? null,
         duplicateOf: input.duplicateOf ?? null,
+        lastCheckedAt: null,
         createdAt: now(),
       };
       items.set(row.id, row);
@@ -311,6 +312,7 @@ export function createMemoryListStore(now: () => Date = () => new Date()): ListS
         discoveredByModel: latest.discoveredByModel,
         discoveryRunId: latest.discoveryRunId,
         duplicateOf: opts?.duplicateOf ?? latest.duplicateOf,
+        lastCheckedAt: null,
         createdAt: now(),
       };
       items.set(inserted.id, inserted);
@@ -338,8 +340,25 @@ export function createMemoryListStore(now: () => Date = () => new Date()): ListS
 
     async listConfirmedForRemovalSweep(slug, limit) {
       const rows = newestPerCanonicalForSlug(slug).filter((r) => r.status === "confirmed");
-      rows.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      // §4.4: order by last_checked_at ASC NULLS FIRST — never-checked items first.
+      rows.sort((a, b) => {
+        const aTs = a.lastCheckedAt?.getTime() ?? null;
+        const bTs = b.lastCheckedAt?.getTime() ?? null;
+        if (aTs === null && bTs === null) return 0;
+        if (aTs === null) return -1; // a (NULL) before b
+        if (bTs === null) return 1;  // b (NULL) before a
+        return aTs - bTs;
+      });
       return rows.slice(0, limit).map((r) => ({ ...r }));
+    },
+
+    async stampRemovalSweepChecked(slug, itemIds, t) {
+      const idSet = new Set(itemIds);
+      for (const item of items.values()) {
+        if (item.slug === slug && idSet.has(item.id)) {
+          item.lastCheckedAt = t;
+        }
+      }
     },
 
     async listRecentRejectedCandidates(slug, limit) {

@@ -267,10 +267,21 @@ export interface ListStore {
 
   // Removal sweep helper
   /**
-   * Oldest confirmed items by created_at, deduped by canonical_id —
-   * the candidate set for the removal sweep. Capped by `limit`.
+   * Least-recently-checked confirmed items, deduped by canonical_id —
+   * the candidate set for the removal sweep. Orders by
+   * `last_checked_at ASC NULLS FIRST` (never-checked items first, then
+   * oldest-checked) so all confirmed items rotate through across
+   * successive sweeps. Capped by `limit` (§4.4).
    */
   listConfirmedForRemovalSweep(slug: string, limit: number): Promise<ItemRecord[]>;
+
+  /**
+   * Stamp `last_checked_at = now` on the given item row ids so they
+   * move to the back of the removal sweep rotation queue (§4.4). Called
+   * after each sweep finishes examining its batch — covers both items
+   * that were removed and items that were retained.
+   */
+  stampRemovalSweepChecked(slug: string, itemIds: string[], now: Date): Promise<void>;
 
   /**
    * Most-recent judge-rejected candidates for `slug`, de-duplicated by

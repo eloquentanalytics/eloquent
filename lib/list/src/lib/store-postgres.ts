@@ -64,6 +64,7 @@ type ItemRow = {
   discovered_by_model: string | null;
   discovery_run_id: string | null;
   duplicate_of: string | null;
+  last_checked_at: Date | null;
   created_at: Date;
 };
 
@@ -169,6 +170,7 @@ function rowToItem(r: ItemRow): ItemRecord {
     discoveredByModel: r.discovered_by_model,
     discoveryRunId: r.discovery_run_id,
     duplicateOf: r.duplicate_of,
+    lastCheckedAt: r.last_checked_at ?? null,
     createdAt: r.created_at,
   };
 }
@@ -755,9 +757,15 @@ export function createPostgresListStore(sql: postgres.Sql): ListStore {
     },
 
     async listConfirmedForRemovalSweep(slug, limit) {
-      // Same DISTINCT ON shape, but we want oldest-first by the time the
-      // canonical entered its current state — that's the latest row's
-      // created_at. Filter to status='confirmed' on the latest row only.
+      // DISTINCT ON reduces to newest row per canonical_id, then we
+      // filter to confirmed and order by last_checked_at ASC NULLS FIRST
+      // (§4.4): never-checked items (NULL) come first, then the
+      // least-recently-checked. This rotates through ALL confirmed items
+      // over successive sweeps so no item is starved.
+      //
+      // Pre-fix this was ORDER BY created_at ASC, which re-checked the
+      // same oldest-by-insertion rows every sweep once the list exceeded
+      // LIST_REMOVAL_BATCH_SIZE — a starvation bug (list D8).
       const rows = await sql<ItemRow[]>`
         SELECT * FROM (
           SELECT DISTINCT ON (canonical_id) *
@@ -766,10 +774,30 @@ export function createPostgresListStore(sql: postgres.Sql): ListStore {
            ORDER BY canonical_id, created_at DESC, id DESC
         ) latest
          WHERE status = 'confirmed'
-         ORDER BY created_at ASC
+         ORDER BY last_checked_at ASC NULLS FIRST
          LIMIT ${limit}
       `;
       return rows.map(rowToItem);
+    },
+
+    async stampRemovalSweepChecked(slug, itemIds, now) {
+      // Mark the latest confirmed row for each item id as having been
+      // examined by the sweep at `now`. This moves the items to the back
+      // of the rotation queue: subsequent sweeps order by
+      // last_checked_at ASC NULLS FIRST, so items stamped here are only
+      // re-visited after all un-checked (NULL) and less-recently-checked
+      // items have had a turn.
+      //
+      // We stamp the specific rows returned by listConfirmedForRemovalSweep
+      // — those are the latest rows per canonical_id for this slug — so
+      // a direct UPDATE by id is correct without a further subquery.
+      if (itemIds.length === 0) return;
+      await sql`
+        UPDATE items
+           SET last_checked_at = ${now}
+         WHERE slug = ${slug}
+           AND id = ANY(${sql.array(itemIds)}::uuid[])
+      `;
     },
 
     // ─── Candidates ─────────────────────────────────────────────────────
