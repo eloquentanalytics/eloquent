@@ -49,7 +49,7 @@ GET request to /.well-known/mcp/server-card.json
 | --- | --- |
 | spec | `spec/mcp_server_card.md` (this file) |
 | impl | `src/surfaces/mcp_server_card.ts` |
-| test | `test/surfaces/mcp-server-card-surface.test.ts` |
+| test | `test/app.test.ts` (terminal-surfaces suite; no dedicated surface test yet) |
 
 ## Host notes
 

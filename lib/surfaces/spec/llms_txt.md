@@ -48,7 +48,7 @@ GET request to /llms.txt
 | --- | --- |
 | spec | `spec/llms_txt.md` (this file) |
 | impl | `src/surfaces/llms_txt.ts` |
-| test | `test/surfaces/metadata-only-surfaces.test.ts` |
+| test | no dedicated test yet — **coverage hole** |
 
 ## Host notes
 
