@@ -505,6 +505,67 @@ export async function cancelJob(
 }
 
 /**
+ * §5.11.2 operator escape hatch. Clears the lease timestamps and
+ * returns a stuck non-terminal job to 'pending' so it can be
+ * re-claimed. specialist_id is NOT cleared — the binding is sticky
+ * per §2.2; if the original specialist recovers it will still see
+ * the row on POST /v1/jobs/next.
+ *
+ * Returns:
+ *   - null                 → job not found
+ *   - { row, terminal }    → terminal=true when the job was already
+ *                            terminal (caller returns 409); terminal=false
+ *                            on a successful state transition.
+ */
+export async function clearSpecialistBinding(
+  pool: Pool,
+  args: {
+    jobId: string;
+  } & AuditContext,
+): Promise<{ row: JobRow; terminal: boolean } | null> {
+  return runInTx(asPool(pool), async (tx) => {
+    const existing = await tx.query(
+      `SELECT * FROM jobs WHERE id = $1`,
+      [args.jobId],
+    );
+    const prior = (existing.rows as JobRow[])[0] ?? null;
+    if (!prior) return null;
+    if (prior.status !== "pending" && prior.status !== "in_progress") {
+      // Terminal — reject; let the route emit 409.
+      return { row: prior, terminal: true };
+    }
+    const res = await tx.query(
+      `UPDATE jobs SET
+         status              = 'pending',
+         claimed_at          = NULL,
+         claim_expires_at    = NULL,
+         claim_heartbeat_at  = NULL,
+         updated_at          = now()
+        WHERE id = $1
+          AND status IN ('pending','in_progress')
+        RETURNING *`,
+      [args.jobId],
+    );
+    const row = (res.rows as JobRow[])[0] ?? null;
+    if (row) {
+      await emitAudit(tx, {
+        event_type: "job.specialist_cleared",
+        job_id: row.id,
+        // Master has no specialist binding; NULL is correct here
+        // (consistent with sweeper-driven events in §10.1).
+        actor_specialist_id: null,
+        correlation_id: args.correlationId ?? null,
+        payload: {
+          prior_status: prior.status,
+          specialist_id: row.specialist_id,
+        },
+      });
+    }
+    return row ? { row, terminal: false } : null;
+  });
+}
+
+/**
  * §7.5 sweeper. Two passes:
  *   1. Lease-expiry: reposts 'in_progress' rows whose lease has lapsed
  *      back to 'pending'. specialist_id is NOT cleared — the binding

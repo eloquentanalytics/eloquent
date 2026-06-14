@@ -10,6 +10,7 @@ import {
   registerWorkerRoutes,
   registerClientJobRoutes,
   registerAdminInspectorRoute,
+  registerAdminClearSpecialistRoute,
 } from "./jobs-routes.js";
 import { mountWeb } from "./web/mount.js";
 import { mountCompleteSurfaces, COMPLETE_VERSION } from "./surfaces-mount.js";
@@ -167,6 +168,9 @@ registerKeyRoutes(app, {
 
 // §5.11.1 operator job inspector — master-key only.
 registerAdminInspectorRoute(app, { pool: pgPool });
+
+// §5.11.2 operator escape hatch to clear a stuck specialist binding.
+registerAdminClearSpecialistRoute(app, { pool: pgPool });
 
 // Mount the agent-facing discovery surfaces (llms.txt, robots.txt,
 // /.well-known/{agent,mcp,oauth-protected-resource}, /api/surfaces,

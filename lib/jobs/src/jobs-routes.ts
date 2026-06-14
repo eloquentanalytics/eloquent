@@ -8,6 +8,7 @@ import {
   postJob,
   getJob,
   cancelJob,
+  clearSpecialistBinding,
   IdempotencyConflictError,
   JOB_MAX_DEADLINE_MS,
   type JobRow,
@@ -910,5 +911,91 @@ export function registerAdminInspectorRoute(
       } as unknown as z.infer<typeof AdminJobsResponseSchema>,
       200,
     );
+  });
+}
+
+// ============================================================================
+// §5.11.2 — PATCH /v1/admin/jobs/{id}/clear-specialist — operator escape hatch.
+//
+// Master-key-only. Clears the lease timestamps on a stuck non-terminal job
+// and returns it to 'pending'. specialist_id is NOT cleared (binding is
+// sticky per §2.2). Terminal jobs are rejected with 409.
+// ============================================================================
+
+export interface AdminClearSpecialistRouteDeps {
+  pool: Pool;
+}
+
+const ClearSpecialistResponseSchema = z.object({
+  id: z.string(),
+  status: z.string(),
+});
+
+const clearSpecialistRoute = createRoute({
+  method: "patch",
+  path: "/v1/admin/jobs/{id}/clear-specialist",
+  request: {
+    params: z.object({ id: z.string().uuid() }),
+  },
+  responses: {
+    200: {
+      content: { "application/json": { schema: ClearSpecialistResponseSchema } },
+      description:
+        "Specialist binding cleared; job returned to 'pending' (§5.11.2). specialist_id is unchanged.",
+    },
+    401: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "Master key required",
+    },
+    404: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description: "Job not found",
+    },
+    409: {
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+      description:
+        "Job is in a terminal state (delivered/failed/expired/cancelled); lease cannot be cleared",
+    },
+  },
+});
+
+export function registerAdminClearSpecialistRoute(
+  app: OpenAPIHono,
+  deps: AdminClearSpecialistRouteDeps,
+): void {
+  app.openapi(clearSpecialistRoute, async (c) => {
+    // §5.11.2 master-only — consistent with §5.11.1.
+    const isMaster = getAuth(c)?.isMaster === true;
+    if (!isMaster) {
+      return c.json(
+        errorEnvelope("Master key required", "authentication_error"),
+        401,
+      );
+    }
+
+    const { id } = c.req.valid("param");
+    const correlationId =
+      (c.req.header("x-request-id") as string | undefined) ?? null;
+
+    const outcome = await clearSpecialistBinding(deps.pool, {
+      jobId: id,
+      correlationId,
+    });
+
+    if (!outcome) {
+      return c.json(errorEnvelope("Not found", "invalid_request_error"), 404);
+    }
+
+    if (outcome.terminal) {
+      return c.json(
+        errorEnvelope(
+          `Job is already in a terminal state: ${outcome.row.status}`,
+          "conflict",
+        ),
+        409,
+      );
+    }
+
+    return c.json({ id: outcome.row.id, status: outcome.row.status }, 200);
   });
 }
