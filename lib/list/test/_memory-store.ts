@@ -521,6 +521,17 @@ export function createMemoryListStore(now: () => Date = () => new Date()): ListS
       return out;
     },
 
+    async purgeFeedbackBefore(slug: string, before: Date) {
+      let count = 0;
+      for (const [id, fe] of feedbackEvents) {
+        if (fe.slug === slug && fe.createdAt < before) {
+          feedbackEvents.delete(id);
+          count++;
+        }
+      }
+      return count;
+    },
+
     // ─── Runs ─────────────────────────────────────────────────────────
 
     async insertRun(input: InsertRunInput) {

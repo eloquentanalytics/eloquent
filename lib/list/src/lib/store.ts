@@ -238,6 +238,8 @@ export interface ListStore {
     verdict: FeedbackVerdict,
     limit: number,
   ): Promise<FeedbackWithItem[]>;
+  /** Delete feedback events for a slug older than `before`. Returns the number deleted (SPEC §5.3). */
+  purgeFeedbackBefore(slug: string, before: Date): Promise<number>;
 
   // Runs
   insertRun(input: InsertRunInput): Promise<RunRecord>;
