@@ -88,6 +88,7 @@ export interface RunResult {
   judgedRejected: number;
   removed: number;
   costUsd: number;
+  startedAt: Date;
   completedAt: Date;
   error: string | null;
 }
@@ -112,6 +113,7 @@ export function createRunner(deps: RunDeps): Runner {
 
   return {
     async run(input: RunInput): Promise<RunResult> {
+      const startedAt = new Date();
       // 1. Open the runs row up-front so failures still have somewhere
       //    to land. The async-refresh route (SPEC §2.4) inserts the row
       //    itself so it can hand the caller a pollable run_id
@@ -144,6 +146,7 @@ export function createRunner(deps: RunDeps): Runner {
             judgedRejected: 0,
             removed: 0,
             costUsd: 0,
+            startedAt,
             completedAt: new Date(),
             error: msg,
           };
@@ -413,6 +416,7 @@ export function createRunner(deps: RunDeps): Runner {
         judgedRejected,
         removed,
         costUsd,
+        startedAt,
         completedAt,
         error: terminalError,
       };

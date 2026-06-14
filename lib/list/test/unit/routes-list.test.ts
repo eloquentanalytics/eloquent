@@ -71,6 +71,7 @@ function buildApp(opts: BuildOpts = {}) {
 function createFakeRunner(store: ListStore): Runner {
   return {
     async run(input: RunInput): Promise<RunResult> {
+      const startedAt = new Date();
       let runId = input.runId;
       if (!runId) {
         const row = await store.insertRun({
@@ -98,6 +99,7 @@ function createFakeRunner(store: ListStore): Runner {
         judgedRejected: 0,
         removed: 0,
         costUsd: 0,
+        startedAt,
         completedAt: new Date(),
         error: null,
       };
@@ -325,6 +327,49 @@ describe("list routes", () => {
       expect(positives).toHaveLength(1);
       expect(positives[0]!.event.reason).toBe("owner says yes");
       expect(positives[0]!.item.canonicalId).toBe(pending.canonicalId);
+    });
+  });
+
+  describe("POST /api/list/:slug/refresh (sync — SPEC §2.4)", () => {
+    it("sync=true returns a response with non-null started_at (ISO timestamp)", async () => {
+      const store = createMemoryListStore();
+      const { app } = buildApp({ store, runner: createFakeRunner(store) });
+      await store.createList({
+        slug: "topics",
+        title: "Topics",
+        definition: "d",
+        discovery: "d",
+        dedup: "d",
+        removal: "d",
+      });
+
+      const beforeCall = new Date();
+      const { status, body } = await jsonRequest(
+        app,
+        "POST",
+        "/api/list/topics/refresh",
+        { body: { sync: true, include_removal_sweep: false } },
+      );
+      const afterCall = new Date();
+
+      // §2.4 sync response contract: must have started_at, completed_at, run_id, and outcome fields.
+      expect(status).toBe(200);
+      expect(body.run_id).toBeTruthy();
+      expect(typeof body.run_id).toBe("string");
+      expect(body.completed_at).toBeTruthy();
+      expect(typeof body.completed_at).toBe("string");
+
+      // started_at must be a valid ISO timestamp string, NOT null.
+      expect(body.started_at).toBeTruthy();
+      expect(typeof body.started_at).toBe("string");
+
+      // Parse and validate: started_at must be a valid ISO timestamp
+      const startedAtDate = new Date(body.started_at);
+      expect(Number.isNaN(startedAtDate.getTime())).toBe(false);
+
+      // started_at should fall within the call window (before ≤ started_at ≤ after)
+      expect(startedAtDate.getTime()).toBeGreaterThanOrEqual(beforeCall.getTime() - 1000);
+      expect(startedAtDate.getTime()).toBeLessThanOrEqual(afterCall.getTime() + 1000);
     });
   });
 

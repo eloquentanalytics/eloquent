@@ -289,6 +289,10 @@ caps how many candidates the discovery step is permitted to surface
 }
 ```
 
+`started_at` is the ISO-8601 timestamp when the run began (captured at the top of the
+run's execution, before any work). This is a real, non-null value in the sync response;
+the pipeline records the actual moment execution started.
+
 **Response (async):**
 
 ```json

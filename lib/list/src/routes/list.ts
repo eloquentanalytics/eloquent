@@ -530,7 +530,7 @@ export function createListRoutes(deps: ListRouteDeps): Hono {
       const result = await runner.run(runInput);
       return c.json({
         run_id: result.runId,
-        started_at: null,
+        started_at: result.startedAt.toISOString(),
         completed_at: result.completedAt.toISOString(),
         discovered: result.discovered,
         deduped: result.deduped,
