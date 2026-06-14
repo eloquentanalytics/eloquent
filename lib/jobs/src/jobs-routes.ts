@@ -19,6 +19,7 @@ import {
   ChatCompletionRequestSchema,
   requestValidationHook,
 } from "./server.js";
+import { generateCorrelationId } from "./observability/context.js";
 
 /**
  * §5.4–§5.7 of lib/jobs/spec/SPEC.md — worker-pull HTTP surface
@@ -573,15 +574,19 @@ export function registerClientJobRoutes(
       specialist_id: string;
       deadline_ms?: number;
     };
-    const correlationId =
-      (c.req.header("x-request-id") as string | undefined) ?? null;
+    // §11.1 — correlation ID: extracted from x-request-id if present,
+    // generated otherwise. Always a non-null string so x-eq-correlation-id
+    // is stamped on every response (including 401).
+    const correlationId: string =
+      (c.req.header("x-request-id") as string | undefined) ??
+      generateCorrelationId();
     const idempotencyKey = c.req.header("idempotency-key") ?? null;
     const callerSpecialistId = getAuth(c)?.specialistId ?? undefined;
 
     // §5.2.1/§11.1 — stamp x-eq-correlation-id on every response on
     // the /v1/jobs path, regardless of status (including 401). The
     // job-scoped headers are stamped once the row is known.
-    if (correlationId) c.header("x-eq-correlation-id", correlationId);
+    c.header("x-eq-correlation-id", correlationId);
 
     if (!callerSpecialistId) {
       return c.json(
