@@ -602,10 +602,11 @@ example block (§5.1):
    `candidates` table (not `items`): rows where `judge_decision = 'reject'`,
    ordered newest-first by `created_at`, de-duplicated by `normalized_key`,
    top 10. For each, a representative reason is the `reasoning` text from
-   the highest-confidence `verdict='no'` vote in `votes` (fallback: any vote
-   with non-null reasoning; fallback to an empty string). No schema change is
-   needed — the reasoning is already persisted by the judge in `votes.reasoning`
-   (§4.3 step 2).
+   the highest-confidence `verdict='no'` vote in `votes` (empty string if no
+   such vote — a `'yes'` vote's reasoning argued *for* the item and must not
+   appear in a do-not-propose block). No schema change is needed — the
+   reasoning is already persisted by the judge in `votes.reasoning` (§4.3
+   step 2).
 2. Call `jobs` with `LIST_DISCOVERY_MODEL` (default
    `claude-sonnet-4`). Single inference; not a `polls` call. Discovery
    is generative and benefits from one strong model rather than a
