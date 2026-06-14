@@ -932,11 +932,15 @@ describe("Real schedulerTick — hold/settle identifier parity (SPEC §6.2)", ()
   it("createHold identifier === settleHold identifier === agent-run-<run_id>", async () => {
     const now = new Date("2026-06-14T10:00:00Z");
     const defId = "def-real-test-uuid";
-    const runId = "run-real-inserted-uuid";
 
     // Recorded calls from the fake AccountClient
     const createHoldCalls: Array<{ identifier: string }> = [];
     const settleHoldCalls: Array<{ holdId: string; identifier: string }> = [];
+
+    // Capture the run id that the scheduler passed to INSERT RETURNING id.
+    // With the fix, the scheduler pre-generates runId via randomUUID() and
+    // passes it as the first VALUES argument — _values[0] = runId.
+    let capturedInsertedRunId: string | undefined;
 
     // Fake AccountClient matching the REAL AccountClient interface.
     // createHold: record identifier, return a placed hold.
@@ -953,9 +957,11 @@ describe("Real schedulerTick — hold/settle identifier parity (SPEC §6.2)", ()
     } as unknown as RealAccountClient;
 
     // Fake postgres.Sql tagged-template function.
-    // Distinguishes queries by the first SQL keyword fragment in the template.
-    const fakeDb = function (strings: TemplateStringsArray, ..._values: unknown[]): unknown {
-      const sql = strings[0] ?? "";
+    // Distinguishes queries by joining all template strings (interpolations split the string).
+    // For INSERT INTO agent_runs: echo back the id value passed in VALUES so
+    // that run.id === the pre-generated runId from the scheduler.
+    const fakeDb = function (strings: TemplateStringsArray, ...values: unknown[]): unknown {
+      const sql = strings.join("?");
       if (sql.includes("agent_definitions")) {
         // Return one due definition row
         return Promise.resolve([
@@ -979,11 +985,13 @@ describe("Real schedulerTick — hold/settle identifier parity (SPEC §6.2)", ()
           },
         ]);
       }
-      if (sql.includes("INSERT INTO agent_runs")) {
-        // Return the run row with the pre-generated run id
-        return Promise.resolve([{ id: runId }]);
+      if (sql.includes("INSERT INTO agent_runs") && sql.includes("RETURNING")) {
+        // The scheduler now passes (runId, defId, ...) as VALUES.
+        // Echo back the first value as the row id so run.id === runId.
+        capturedInsertedRunId = values[0] as string;
+        return Promise.resolve([{ id: capturedInsertedRunId }]);
       }
-      // UPDATE queries
+      // UPDATE queries and skipped-run INSERTs (no RETURNING)
       return Promise.resolve([]);
     } as unknown as import("postgres").Sql;
 
@@ -1018,13 +1026,18 @@ describe("Real schedulerTick — hold/settle identifier parity (SPEC §6.2)", ()
     const holdIdentifier = createHoldCalls[0].identifier;
     const settleIdentifier = settleHoldCalls[0].identifier;
 
-    // (b) The two identifiers must be equal (event correlation)
+    // Confirm we captured the inserted run id
+    expect(capturedInsertedRunId).toBeDefined();
+
+    // (b) The two identifiers must be equal (event correlation / idempotency)
     expect(holdIdentifier).toBe(settleIdentifier);
 
-    // (c) Both must match agent-run-<uuid> where the uuid is the inserted run's id
-    expect(holdIdentifier).toMatch(/^agent-run-[0-9a-f-]+$/i);
-    // The identifier must incorporate the run's actual id (not defId+timestamp)
-    expect(holdIdentifier).toBe(`agent-run-${runId}`);
-    expect(settleIdentifier).toBe(`agent-run-${runId}`);
+    // (c) Both must equal agent-run-<run_id> where run_id is the inserted run's id
+    // On origin/main: holdIdentifier = `agent-run-${def.id}-${timestamp}` (wrong format)
+    //                 settleIdentifier = `agent-run-${run.id}` (different value — mismatch)
+    // After fix: both equal `agent-run-${runId}` where runId === capturedInsertedRunId
+    expect(holdIdentifier).toMatch(/^agent-run-[0-9a-f-]{36}$/i);
+    expect(holdIdentifier).toBe(`agent-run-${capturedInsertedRunId!}`);
+    expect(settleIdentifier).toBe(`agent-run-${capturedInsertedRunId!}`);
   });
 });
