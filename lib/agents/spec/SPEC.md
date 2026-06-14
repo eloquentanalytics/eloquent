@@ -34,7 +34,9 @@ It is delivered both as:
    is imported; it starts only when the service boots as
    `ELOQUENT_SERVICE=agents` (controlled by `AGENTS_SCHEDULER_ENABLED`, which
    defaults to `true` in service mode). An importer gets the stateless
-   CRUD and read surface without the execution loop.
+   CRUD and read surface without the execution loop. (Deferred — §12: the
+   in-process read-tool handlers are not yet exported; today the
+   `./read-tools` package export exposes only utilities.)
 
 ### 1.1 Scope
 
@@ -854,6 +856,14 @@ from §7 — it is not independently specified. Tools are auto-registered
 with `lib/surfaces` via the backend's handler map, grouped by access
 pattern:
 
+> **Status (deferred — §12):** the backend handler map is currently
+> registered empty (`EMPTY_BACKEND` in `web/mount.ts`), so the tools
+> below are NOT yet auto-registered as a `lib/surfaces` tool surface,
+> and the read backing functions are not yet exported for in-process
+> import — the `./read-tools` package export currently exposes only
+> cron/timezone/IP utilities and the health route. The catalog below
+> specifies the intended surface.
+
 ### 8.1 Read tools
 
 Read tools observe state and have no side effects; sibling services may
@@ -971,6 +981,11 @@ Not yet implemented (deferred):
 - Web surfaces (agent console, human dashboard) — `web/agent`, `web/human` distributions.
 - Docker/Caddy config (`ELOQUENT_SERVICE=agents`, `agents.eloquentanalytics.com`).
 - Admin routes (`/api/admin/*`) requiring master key.
+- Backend tool catalog (§8) and the in-process read-tool import surface
+  (§1, §8.1) — `web/mount.ts` registers `EMPTY_BACKEND`, so no §8 tools are
+  auto-registered with `lib/surfaces`, and the `./read-tools` export
+  exposes only utilities (cron, IP, health), not the `list_agents` /
+  `get_agent` / `list_runs` / `get_run` backing functions.
 
 ---
 
