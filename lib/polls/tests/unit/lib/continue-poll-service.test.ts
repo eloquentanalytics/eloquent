@@ -17,7 +17,7 @@ vi.mock("../../../src/lib/dial/evaluate.js", () => ({
   runPoll: vi.fn(),
 }));
 
-// accountClient mock — continue-poll-service now uses accountClient instead of stripe.js directly
+// accountClient mock — continue-poll-service uses accountClient (SPEC §2) rather than direct Stripe calls
 const mockEnsureCustomer = vi.fn();
 const mockGetBalance = vi.fn();
 const mockMeterBilling = vi.fn();

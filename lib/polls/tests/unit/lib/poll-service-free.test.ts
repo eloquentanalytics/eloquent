@@ -39,22 +39,33 @@ vi.mock("../../../src/lib/model-selector.js", () => ({
   selectWithCriteria: vi.fn().mockResolvedValue([]),
 }));
 
-vi.mock("../../../src/lib/stripe.js", () => ({
-  ensureStripeCustomer: vi.fn(),
-  getEffectiveBalance: vi.fn(),
-  sendMeterEvent: vi.fn(),
+// poll-service bills through the shared AccountClient (SPEC §2) via
+// auth-instances.js — stub the singleton so real OIDC/network is not needed.
+const mockEnsureCustomer = vi.fn();
+const mockGetBalance = vi.fn();
+const mockMeterBilling = vi.fn();
+vi.mock("../../../src/lib/auth-instances.js", () => ({
+  accountClient: {
+    ensureCustomer: (...args: unknown[]) => mockEnsureCustomer(...args),
+    getBalance: (...args: unknown[]) => mockGetBalance(...args),
+    meterBilling: (...args: unknown[]) => mockMeterBilling(...args),
+  },
+  requireAuth: vi.fn(),
+  optionalAuth: vi.fn(),
+  oidc: vi.fn(),
 }));
 
 import { executePoll } from "../../../src/lib/poll-service.js";
 import { runPoll } from "../../../src/lib/dial/evaluate.js";
-import { ensureStripeCustomer, getEffectiveBalance, sendMeterEvent } from "../../../src/lib/stripe.js";
 import { db, users, epResults } from "../../../src/db.js";
 import { eq, sql } from "drizzle-orm";
 
 const mockRunPoll = vi.mocked(runPoll);
-const mockEnsureStripeCustomer = vi.mocked(ensureStripeCustomer);
-const mockGetEffectiveBalance = vi.mocked(getEffectiveBalance);
-const mockSendMeterEvent = vi.mocked(sendMeterEvent);
+// Aliases to match original test intent (ensureCustomer ≈ ensureStripeCustomer,
+// getBalance ≈ getEffectiveBalance, meterBilling ≈ sendMeterEvent)
+const mockEnsureStripeCustomer = mockEnsureCustomer;
+const mockGetEffectiveBalance = mockGetBalance;
+const mockSendMeterEvent = mockMeterBilling;
 
 const TEST_AUTH0_ID = "test|poll-service-free";
 let testUserId: string;
