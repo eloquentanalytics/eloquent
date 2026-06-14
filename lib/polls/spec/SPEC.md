@@ -208,14 +208,10 @@ module methods:
 | `accountCreateApiKey`           | `createSpecialistKey(specialistId, body)` (bearer-only)  |
 | `accountRevokeApiKey`           | `deleteSpecialistKey(specialistId, keyId)` (bearer-only) |
 
-`getSpecialistById` (`lib/account-reads.ts`) is an account-schema SELECT
-used by polls' billing reconcile / topup / MCP flows to read a
-specialist's email and Stripe customer handle. It is **not an auth
-concern** and is **not** part of this adoption — it moves out of the
-deleted `account-reads.ts` into a billing-reads module untouched in
-behavior, to be specified during the 0002 migration. (Auth-only scope:
-only the `lookupApiKeyFromAccount` half of `account-reads.ts` is retired
-here.)
+`getSpecialistById` (`lib/account-billing-reads.ts`) is an account-schema
+SELECT used by polls' MCP flow to read a specialist's Stripe customer
+handle. It is **not an auth concern** — it lives in the billing-reads
+module, behavior unchanged.
 
 > **Wire-level fixes folded in** (auth.md §6.2 / §9 change 7): billing
 > `credit` and `meter` send `specialist_id`, not `stripe_customer_id`.
@@ -236,7 +232,7 @@ here.)
 | `ADDITIONAL_ORIGINS`      | no       | Extra allowed origins for `resolveOrigin`.                         |
 | `ACCOUNT_BASE_URL`        | yes      | Origin of the account service (AccountClient base).                |
 | `ACCOUNT_API_KEY`         | yes      | Bearer layer for account calls (auth.md §6).                       |
-| `ACCOUNT_INTERNAL_SECRET` | no       | HMAC layer for gated account writes (auth.md §6.1). Without it the welcome credit, provision, topup, and key touches are skipped/fail; bearer auth still works. |
+| `ACCOUNT_INTERNAL_SECRET` | no       | HMAC layer for gated account writes (auth.md §6.1). Without it the welcome credit and key touches are skipped/fail; bearer auth still works. |
 | `E2E_TEST_MODE`           | no       | Mounts the module's sealed `/dev-login` + `/api/auth/test-login`.  |
 | `JOBS_BASE_URL`           | yes²     | Origin of the jobs service (`lib/jobs`; formerly `lib/complete`). Feeds the model registry (`/v1/models`) and the queue client. Replaces the deprecated `COMPLETE_BASE_URL`. |
 | `COMPLETE_BASE_URL`       | —        | **Deprecated.** Accepted as a logged fallback while the compat window is open (compose passes both). Will be dropped once all deployments carry `JOBS_BASE_URL`. |
@@ -307,7 +303,36 @@ completes to read them from the stored row.
 
 ---
 
-## 7. Deferred (0002 migration)
+## 7. Billing (debulk — routing through AccountClient)
+
+polls meters poll cost inline via the shared `AccountClient` it already
+carries. All direct Stripe calls have been removed from polls:
+
+- `src/lib/stripe.ts` is **deleted**. polls never calls Stripe directly.
+- `continue-poll-service.ts` uses `accountClient.ensureCustomer`,
+  `accountClient.getBalance`, and `accountClient.meterBilling`, mirroring
+  `poll-service.ts` exactly.
+- `routes/internal.ts` **no longer exposes** any billing or provision
+  endpoints. The following endpoints have been **removed from polls**
+  — callers must hit the account service directly:
+
+  | Removed from polls                               | Account equivalent                              |
+  |--------------------------------------------------|-------------------------------------------------|
+  | `POST /api/internal/reconcile-meter-events`      | billing is reconciled inline at poll time       |
+  | `POST /api/internal/provision`                   | `POST /api/internal/provision` (account)        |
+  | `POST /api/internal/topup`                       | `POST /api/internal/topup` (account)            |
+  | `POST /api/internal/impersonate`                 | `POST /api/internal/impersonate` (account)      |
+  | `GET  /api/internal/impersonate`                 | `GET  /api/internal/impersonate` (account)      |
+
+- The 5-minute `reconcile-meter-events` cron is removed from `index.ts`.
+- `CRON_SECRET` and `ADMIN_SECRET` env vars are removed.
+
+`getSpecialistById` in `lib/account-billing-reads.ts` is retained — still
+used by the MCP route.
+
+---
+
+## 8. Deferred (0002 migration)
 
 > **Status: deferred.** Everything below is specified during the full
 > 0002 migration, not here:

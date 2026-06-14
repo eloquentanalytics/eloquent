@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { runPoll } from "./dial/evaluate.js";
 import { tallyVotes } from "./dial/tally.js";
 import { config } from "../config.js";
-import { ensureStripeCustomer, getEffectiveBalance, sendMeterEvent } from "./stripe.js";
+import { accountClient } from "./auth-instances.js";
 import { acquireUserLock, releaseUserLock, InsufficientBalanceError } from "./poll-service.js";
 import { log } from "./logger.js";
 import type { PresetProposer } from "./dial/presets.js";
@@ -47,6 +47,11 @@ export interface ContinuePollInput {
   modelSelectionHint?: string;
   maxCostUsd?: number;
   retryModelIds?: string[];
+  /**
+   * Hono request ID for log correlation. Pass `c.get('requestId')` from route
+   * handlers; background callers can omit.
+   */
+  requestId?: string;
 }
 
 export interface ContinuePollResult {
@@ -67,7 +72,7 @@ export interface ContinuePollResult {
 }
 
 export async function continuePoll(input: ContinuePollInput): Promise<ContinuePollResult> {
-  const { userId, email, resultId, modelIds, preset, modelSelectionHint, maxCostUsd, retryModelIds } = input;
+  const { userId, email, resultId, modelIds, preset, modelSelectionHint, maxCostUsd, retryModelIds, requestId } = input;
 
   // 1. Load existing poll result
   const [existingResult] = await db
@@ -160,16 +165,22 @@ export async function continuePoll(input: ContinuePollInput): Promise<ContinuePo
     // Previous request failed - continue anyway
   }
 
+  const reqCtx = requestId ? { requestId } : undefined;
+
   try {
-    // 8. Balance check (skip in E2E_TEST_MODE)
-    let stripeCustomerId: string | null = null;
+    // 8. Balance check (skip in E2E_TEST_MODE) — mirrors poll-service.ts exactly
+    let billable = false;
     if (!config.E2E_TEST_MODE) {
-      stripeCustomerId = await ensureStripeCustomer(userId, email);
-      const { balance_cents, usage_cents } = await getEffectiveBalance(stripeCustomerId);
-      const effectiveBalance = balance_cents - usage_cents;
+      await accountClient.ensureCustomer({ specialistId: userId, email }, reqCtx);
+      const balance = await accountClient.getBalance(userId, reqCtx) as {
+        balance_cents: number;
+        usage_cents: number;
+      };
+      const effectiveBalance = balance.balance_cents - balance.usage_cents;
       if (effectiveBalance <= 0) {
         throw new InsufficientBalanceError();
       }
+      billable = true;
     }
 
     // 9. Run poll with only the new models
@@ -228,12 +239,12 @@ export async function continuePoll(input: ContinuePollInput): Promise<ContinuePo
       })
       .where(eq(epResults.resultId, resultId));
 
-    // 11. Stripe meter event for incremental cost
-    if (stripeCustomerId && pollResult.costs.total_estimated_cost > 0) {
+    // 11. Meter billing for incremental cost (fire-and-forget; mirrors poll-service.ts)
+    if (billable && pollResult.costs.total_estimated_cost > 0) {
       const costMills = Math.ceil(pollResult.costs.total_estimated_cost * 10000);
       const meterIdentifier = `ep-${resultId}-cont-${Date.now()}`;
       try {
-        await sendMeterEvent(stripeCustomerId, costMills, meterIdentifier);
+        await accountClient.meterBilling({ specialistId: userId, costMills, identifier: meterIdentifier }, reqCtx);
       } catch (err) {
         log.error(
           { err, poll_id: resultId, meter_identifier: meterIdentifier },

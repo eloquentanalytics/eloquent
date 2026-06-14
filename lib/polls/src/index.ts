@@ -1,5 +1,4 @@
 import { serve } from "@hono/node-server";
-import cron from "node-cron";
 import { config } from "./config.js";
 import { app } from "./app.js";
 import { initDialai } from "./lib/dial/setup.js";
@@ -24,21 +23,6 @@ async function main() {
   log.info({ port }, "polls_starting");
   serve({ fetch: app.fetch, port }, (info) => {
     log.info({ port: info.port }, "polls_listening");
-
-    // Meter event reconciliation cron — every 5 minutes
-    if (config.CRON_SECRET) {
-      cron.schedule("*/5 * * * *", async () => {
-        try {
-          await fetch(`http://localhost:${info.port}/api/internal/reconcile-meter-events`, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${config.CRON_SECRET}` },
-          });
-        } catch (err) {
-          log.error({ err }, "reconcile_meter_events_cron_failed");
-        }
-      });
-      log.info({ schedule: "*/5 * * * *" }, "meter_event_reconciliation_cron_scheduled");
-    }
   });
 }
 
