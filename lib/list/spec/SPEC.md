@@ -597,6 +597,15 @@ example block (§5.1):
 
 1. Compose the discovery prompt:
    `<discovery_prompt>\n\nThings already on the list (do not propose these):\n<top 20 confirmed labels>\n\nThings the user has rejected (do not propose these):\n<top 10 rejected labels with reasons>\n\nReturn up to <max_candidates> candidates as JSON: [{label, body, source_url}].`
+
+   The **"do not propose" block for rejections** is sourced from the
+   `candidates` table (not `items`): rows where `judge_decision = 'reject'`,
+   ordered newest-first by `created_at`, de-duplicated by `normalized_key`,
+   top 10. For each, a representative reason is the `reasoning` text from
+   the highest-confidence `verdict='no'` vote in `votes` (fallback: any vote
+   with non-null reasoning; fallback to an empty string). No schema change is
+   needed — the reasoning is already persisted by the judge in `votes.reasoning`
+   (§4.3 step 2).
 2. Call `jobs` with `LIST_DISCOVERY_MODEL` (default
    `claude-sonnet-4`). Single inference; not a `polls` call. Discovery
    is generative and benefits from one strong model rather than a
@@ -681,9 +690,15 @@ Every candidate that survived dedup (`unique` or `ambiguous`) goes to a
 
 4. On `accept`, insert an `items` row with `status='confirmed'` and
    point `candidates.promoted_item_id` at it. On `escalate`, insert an
-   `items` row with `status='pending'`. On `reject`, insert an `items`
-   row with `status='rejected'` so the negative signal is recoverable
-   for the next discovery run's "do not propose" block.
+   `items` row with `status='pending'`. On `reject`, set
+   `candidates.judge_decision = 'reject'` so the negative signal is
+   recoverable for the next discovery run's "do not propose" block: the
+   rejected candidate row (with its `votes.reasoning` entries) is queried
+   directly from `candidates` — no `items` row is needed for the rejection
+   to appear in the do-not-propose block. (An `items` row with
+   `status='rejected'` is a separate code path used only by the user
+   feedback sweep; do NOT use `items.status='rejected'` as the source for
+   the do-not-propose block.)
 
 **Asymmetric thresholds, by design.** The research is consistent that
 high-stakes accept decisions should require unanimity while a single
