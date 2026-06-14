@@ -1096,16 +1096,18 @@ export function createPostgresListStore(sql: postgres.Sql): ListStore {
 
     async listRecentRejectedCandidates(slug, limit) {
       // Newest judge-rejected candidate per label, with the best 'no'-vote
-      // reasoning. DISTINCT ON (normalized_key) gives us one row per
-      // de-duped label, newest-first.  The LEFT JOIN picks the
-      // highest-confidence 'no' vote; if none exists with reasoning, we fall
-      // back to an empty string via COALESCE.
+      // reasoning. DISTINCT ON (normalized_key) collapses each label to its
+      // newest rejection. The outer ORDER BY created_at DESC then keeps the
+      // most-recently-rejected labels under LIMIT — candidates.id is a random
+      // uuid, so ordering by id would return an arbitrary subset, not the
+      // recent negatives §4.3 wants surfaced. The LATERAL join picks the
+      // highest-confidence 'no' vote; COALESCE falls back to '' if none.
       const rows = await sql<Array<{ label: string; reason: string }>>`
         SELECT c.label,
                COALESCE(best_vote.reasoning, '') AS reason
           FROM (
             SELECT DISTINCT ON (normalized_key)
-                   id, label, normalized_key
+                   id, label, normalized_key, created_at
               FROM candidates
              WHERE slug = ${slug}
                AND judge_decision = 'reject'
@@ -1120,7 +1122,7 @@ export function createPostgresListStore(sql: postgres.Sql): ListStore {
              ORDER BY confidence DESC
              LIMIT 1
           ) best_vote ON true
-         ORDER BY c.id DESC
+         ORDER BY c.created_at DESC, c.id DESC
          LIMIT ${limit}
       `;
       return rows.map((r) => ({ label: r.label, reason: r.reason }));
