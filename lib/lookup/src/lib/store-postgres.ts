@@ -93,6 +93,12 @@ function rowToPrompt(r: PromptRow): PromptRecord {
   };
 }
 
+// Escape LIKE metacharacters so a literal prefix matches literally.
+// Order matters: escape backslash first, then % and _.
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 export function createPostgresKeyStore(sql: postgres.Sql): KeyStore {
   return {
     async getKey(key) {
@@ -187,11 +193,11 @@ export function createPostgresKeyStore(sql: postgres.Sql): KeyStore {
     },
 
     async listKeys(input: ListKeysInput) {
-      const prefix = input.prefix ?? null;
+      const likePattern = input.prefix ? `${escapeLike(input.prefix)}%` : null;
       const stale = input.stale ?? false;
       const rows = await sql<KeyRow[]>`
         SELECT * FROM keys
-         WHERE (${prefix}::text IS NULL OR key LIKE ${prefix ? `${prefix}%` : ""})
+         WHERE (${likePattern}::text IS NULL OR key LIKE ${likePattern} ESCAPE '\\')
            AND (${stale}::boolean = false OR (next_refresh_at IS NOT NULL AND next_refresh_at <= now()))
          ORDER BY key
          LIMIT ${input.limit} OFFSET ${input.offset}

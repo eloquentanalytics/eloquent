@@ -220,7 +220,7 @@ Returns the raw assessment history for a key.
 
 List keys. Primarily for admin/debugging.
 
-**Query parameters:** `prefix` (filter keys by prefix), `stale`
+**Query parameters:** `prefix` (filter keys by prefix — literal characters, not LIKE wildcards; e.g. a prefix containing `_` matches keys with a literal underscore at that position, not any single character), `stale`
 (boolean, filter to keys needing refresh), `limit`, `offset`.
 
 ### Mutate tools
