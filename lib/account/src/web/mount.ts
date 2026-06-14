@@ -23,7 +23,8 @@
  * paths the account JSON API never claims, so the API contract (§6) is intact.
  */
 
-import { relative } from "node:path";
+import { relative, join } from "node:path";
+import { readFileSync } from "node:fs";
 import type { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import {
@@ -84,8 +85,19 @@ export function registerAccountWebSurfaces(
   // @hono/node-server's serveStatic resolves `root` relative to process.cwd()
   // and rejects absolute paths, so we relativize the (absolute) humanWebDir
   // against the current working directory before handing it off.
+  //
+  // SPA-shell fallback (SPEC §13.2): after serveStatic, if the request is an
+  // extensionless client-side route (e.g. /app/keys, /app/billing), serveStatic
+  // 404s because no matching file exists. We then serve index.html directly.
+  // The fallback runs AFTER serveStatic so real static files always win.
+  // The fallback is only registered when humanWebDir is configured — if the
+  // /app/* mount is skipped, so is the fallback (no phantom shell).
+  // The web gate in web-gate.ts already covers these extensionless paths, so
+  // the fallback response is only reached by authenticated requests.
   if (opts.humanWebDir) {
     const humanRoot = relative(process.cwd(), opts.humanWebDir) || ".";
+    const indexHtmlPath = join(opts.humanWebDir, "index.html");
+
     app.get("/app", (c) => c.redirect("/app/", 302));
     app.use(
       "/app/*",
@@ -94,6 +106,21 @@ export function registerAccountWebSurfaces(
         rewriteRequestPath: (p) => p.replace(/^\/app/, ""),
       }),
     );
+
+    // SPA fallback: serve index.html for extensionless /app/* client routes
+    // that serveStatic did not find. Paths with a file extension (static
+    // assets) intentionally fall through to a 404 — a missing asset should
+    // not silently return HTML.
+    app.get("/app/*", (c) => {
+      const segment = c.req.path.slice("/app/".length);
+      if (segment.includes(".")) {
+        // Has an extension — let Hono's default 404 apply.
+        return c.notFound();
+      }
+      // Extensionless client route: serve the SPA shell.
+      const html = readFileSync(indexHtmlPath, "utf-8");
+      return c.html(html);
+    });
   }
 
   // Serve the namespaced agent SPA assets (/_agent/*). The /_human/* prefix
