@@ -14,7 +14,7 @@ export const accountServiceProfile: ServiceProfile = {
   summary:
     "The account service is the single source of truth for who a specialist is, " +
     "which API keys are valid, and a specialist's credit balance and usage history. " +
-    "It serves a human dashboard for people and an agent console at /agents for automation.",
+    "It serves both people and automation from `/` — a human dashboard and a machine-readable agent surface at the same root.",
   useWhen: [
     "You need a workspace-scoped, prepaid API key for the Eloquent platform.",
     "You want to check a credit balance, recent usage, or held funds.",
