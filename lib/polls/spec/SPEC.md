@@ -345,9 +345,9 @@ carries. All direct Stripe calls have been removed from polls:
 - `continue-poll-service.ts` uses `accountClient.ensureCustomer`,
   `accountClient.getBalance`, and `accountClient.meterBilling`, mirroring
   `poll-service.ts` exactly.
-- `routes/internal.ts` **no longer exposes** any billing or provision
-  endpoints. The following endpoints have been **removed from polls**
-  — callers must hit the account service directly:
+- `routes/internal.ts` is **deleted**. The following endpoints were
+  **removed from polls** in the debulk migration — callers must hit the
+  account service directly:
 
   | Removed from polls                               | Account equivalent                              |
   |--------------------------------------------------|-------------------------------------------------|
