@@ -129,12 +129,11 @@ describe("human operator dashboard at GET /app/ (web-human.md)", () => {
     const app = buildApp();
     const res = await app.request("/app/");
     const html = await res.text();
-    // Each sensitive action is rendered with a data-sensitive attribute and
-    // honest TBD badges where the underlying endpoint does not exist yet.
+    // Each sensitive action is rendered with a data-sensitive attribute.
     expect(html).toMatch(/data-sensitive="cancel-job"/);
     expect(html).toMatch(/data-sensitive="clear-specialist"/);
     expect(html).toMatch(/data-sensitive="revoke-key"/);
-    // The clear-specialist button must be rendered disabled (endpoint TBD).
+    // The clear-specialist button is rendered disabled until a job context is available.
     expect(html).toMatch(
       /<button[^>]*data-sensitive="clear-specialist"[^>]*\bdisabled\b/,
     );
