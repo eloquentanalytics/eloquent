@@ -1108,10 +1108,14 @@ Build sequence (completed):
 6. Scheduler.
 7. Admin routes (import, stats, feedback purge).
 8. **Auth adoption** — `eloquentsurfaces/auth` (this task).
+9. **Web surfaces** — three-bucket dashboard (Confirmed / Pending review /
+   Rejected) with check-again and prompt editing, plus the agent console
+   (`src/web/human/`, `src/web/agent/`), mounted via `mountListWeb`
+   (`service.ts`); end-to-end `scripts/smoke.mjs` added in 30b0670. The web
+   mount and static surfaces are not yet covered by automated tests.
 
 Deferred:
 
-9. Web surfaces (three-bucket dashboard, prompt editor, run history).
 10. Docker/Caddy (`ELOQUENT_SERVICE=list`, `list.eloquentanalytics.com`).
 11. `ACCOUNT_BASE_URL` / `ACCOUNT_API_KEY` wired into docker-compose (compose follow-up).
 
