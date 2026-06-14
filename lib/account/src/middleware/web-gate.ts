@@ -4,14 +4,14 @@
  * Gates browser access to the two HTML shells served by the surfaces mount
  * and the human static handler:
  *
- *   GET /        — agent console (eloquentsurfaces serves the agent dist)
- *   GET /app     — redirect to /app/
- *   GET /app/    — human dashboard SPA index.html
+ *   GET /           — agent console (eloquentsurfaces serves the agent dist)
+ *   GET /app        — redirect to /app/
+ *   GET /app/       — human dashboard SPA index.html
+ *   GET /app/<seg>  — extensionless client-side routes (SPA fallback, §13.2)
  *
- * Static assets under `/app/*` and `/_agent/*`, the public discovery
- * endpoints, and the JSON API at `/api/*` are out of scope: the gate
- * early-returns `next()` for any path other than the three above. Bearer
- * auth for `/api/*` continues to be applied by `createAuthMiddleware`.
+ * Static assets under `/app/*` and `/_agent/*` (files with an extension like
+ * .css/.js/.png) are intentionally public — the gate skips them. Bearer auth
+ * for `/api/*` is handled by `createAuthMiddleware`.
  *
  * Behavior at the gated paths:
  *   - `Authorization: Bearer eqk-…` → run lookupApiKey (§5.2).
@@ -32,7 +32,34 @@ import type postgres from "postgres";
 import { lookupApiKey } from "../lib/api-keys.js";
 import { unsealSession, sessionCookieName, getCookie } from "../lib/session.js";
 
+/**
+ * Exact paths that are always gated (the agent shell at `/` and the
+ * human SPA root at `/app` / `/app/`).
+ */
 const GATED_PATHS = new Set(["/", "/app", "/app/"]);
+
+/**
+ * Returns true when `path` is a gated HTML route.
+ *
+ * In addition to the three exact paths above, any extensionless segment
+ * under `/app/` is a client-side SPA route that the fallback handler
+ * resolves to `index.html` (SPEC §13.2). These must be gated exactly like
+ * `/app/` so the fallback does not become an unauthenticated shell hole.
+ *
+ * Static assets (paths whose final segment contains a `.`, e.g.
+ * `/app/styles.css`, `/app/app.js`) are intentionally excluded — they are
+ * public per §13.5 and served directly by serveStatic without auth.
+ */
+function isGated(path: string): boolean {
+  if (GATED_PATHS.has(path)) return true;
+  // Match /app/<segment> where the segment has no file extension.
+  if (path.startsWith("/app/")) {
+    const segment = path.slice("/app/".length);
+    // Non-empty segment with no dot → extensionless client route.
+    return segment.length > 0 && !segment.includes(".");
+  }
+  return false;
+}
 
 export interface WebGateOptions {
   db: postgres.Sql;
@@ -48,9 +75,9 @@ export function createWebGateMiddleware(opts: WebGateOptions): MiddlewareHandler
   return async (c, next) => {
     const path = c.req.path;
 
-    // Static assets under /app/* and /_agent/*, the JSON API, discovery
-    // endpoints, and everything else: pass through untouched.
-    if (!GATED_PATHS.has(path)) {
+    // Static assets, the JSON API, discovery endpoints, and everything else
+    // that is not a gated HTML shell route: pass through untouched.
+    if (!isGated(path)) {
       return next();
     }
 
