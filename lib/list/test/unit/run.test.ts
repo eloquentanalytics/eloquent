@@ -7,7 +7,7 @@ import { createRunner } from "../../src/lib/run.js";
 import type { VoteOutcome } from "../../src/lib/polls-client.js";
 import type { ListStore } from "../../src/lib/store.js";
 import { createMemoryListStore } from "../_memory-store.js";
-import { createFakeJobsClient } from "../_fake-jobs.js";
+import { createFakeJobsClient, createFakeJobs } from "../_fake-jobs.js";
 import { createFakePollsClient } from "../_fake-polls.js";
 
 const SLUG = "topics";
@@ -259,5 +259,107 @@ describe("runner.run", () => {
     const rows = await store.listRuns(SLUG, { limit: 10, offset: 0 });
     expect(rows).toHaveLength(1);
     expect(rows[0]!.id).toBe(result.runId);
+  });
+
+  it("caps total dedup LLM pair calls at LIST_DEDUP_MAX_PAIRS per run, not candidates×maxPairsPerCandidate", async () => {
+    // Scenario: 10 candidates each share a long substring with 3 confirmed
+    // pool items, so the prefilter finds 3 survivors per candidate and
+    // would trigger up to 3 pair calls each (min(3, maxPairsPerCandidate=5)).
+    // Without a run-level budget: 6 candidates (the old slice) × 3 calls = 18.
+    // With dedupMaxPairs=6 the run-level budget must stop after 6 total pair
+    // calls across ALL candidates, not 6 candidates.
+    await seedRunnableList(store);
+
+    // Three confirmed items whose labels all share "widgetframe" (≥6 chars)
+    // with every candidate label. Each candidate therefore gets 3 prefilter
+    // survivors → up to 3 pair calls per candidate.
+    await store.insertItem({ slug: SLUG, label: "widgetframe alpha version", status: "confirmed" });
+    await store.insertItem({ slug: SLUG, label: "widgetframe beta version", status: "confirmed" });
+    await store.insertItem({ slug: SLUG, label: "widgetframe gamma version", status: "confirmed" });
+
+    // 10 discovered candidates, each containing "widgetframe" → overlaps
+    // with all three pool items.
+    const candidateLabels = Array.from({ length: 10 }, (_, i) => `widgetframe candidate ${i}`);
+    const discoveredItems = candidateLabels.map((label) => ({
+      label,
+      body: null,
+      source_url: null,
+    }));
+
+    // Separate complete clients for discovery vs dedup so we can count
+    // dedup pair calls independently.
+    const discoveryComplete = createFakeJobsClient();
+    discoveryComplete.enqueue({ content: JSON.stringify(discoveredItems) });
+
+    // Dedup client: always returns "not same" so there is no early
+    // short-circuit duplicate — the run-level budget is the only stop.
+    const dedupComplete = createFakeJobs({
+      responses: [
+        JSON.stringify({ same: false, confidence: 0.1, reasoning: "different" }),
+      ],
+    });
+
+    const polls = createFakePollsClient();
+
+    const discoverer = createDiscoverer({
+      store,
+      complete: discoveryComplete,
+      model: "fake-discovery",
+      positiveLimit: 8,
+      negativeLimit: 4,
+      charBudget: 2000,
+    });
+    // maxPairsPerCandidate=5: each candidate has 3 pool survivors, so each
+    // would trigger min(3,5)=3 pair calls. Without the run-level budget the
+    // old code (which slices by candidates, not pair calls) would process all
+    // 6 candidate slots × 3 calls = 18 pair calls — well above DEDUP_MAX_PAIRS.
+    const deduper = createDeduper({
+      store,
+      complete: dedupComplete,
+      model: "fake-dedup",
+      confidenceThreshold: 0.7,
+      maxPairsPerCandidate: 5,
+    });
+    const judger = createJudger({
+      store,
+      polls,
+      panelSize: 3,
+      acceptThreshold: 0.7,
+      positiveLimit: 8,
+      negativeLimit: 4,
+      charBudget: 2000,
+    });
+    const remover = createRemovalSweeper({
+      store,
+      polls,
+      panelSize: 3,
+      acceptThreshold: 0.7,
+    });
+
+    const DEDUP_MAX_PAIRS = 6;
+    const runner = createRunner({
+      store,
+      discoverer,
+      deduper,
+      judger,
+      remover,
+      maxRunCostUsd: 100,
+      dedupMaxPairs: DEDUP_MAX_PAIRS,
+      judgeMaxCandidates: 20,
+      removalBatchSize: 25,
+    });
+
+    await runner.run({
+      slug: SLUG,
+      trigger: "manual",
+      includeRemovalSweep: false,
+      maxCandidates: 20,
+    });
+
+    // With the fix: total dedup pair calls ≤ DEDUP_MAX_PAIRS (6).
+    // On origin/main: the code slices the first 6 candidates; each triggers
+    // 3 pair calls → 18 total. The assertion below would FAIL on origin/main.
+    const dedupPairCallsMade = dedupComplete.callCount();
+    expect(dedupPairCallsMade).toBeLessThanOrEqual(DEDUP_MAX_PAIRS);
   });
 });

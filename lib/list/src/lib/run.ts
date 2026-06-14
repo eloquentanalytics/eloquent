@@ -9,7 +9,7 @@
 // Shape:
 //   1. Insert a runs row (trigger=manual|scheduled). Capture runId.
 //   2. discover → N candidate rows.
-//   3. For each candidate (capped by dedupMaxPairs):
+//   3. For each candidate (pair-call budget tracked by dedupMaxPairs):
 //        dedupe. Duplicates short-circuit — they are NOT judged.
 //   4. For each non-duplicate (capped by judgeMaxCandidates):
 //        judge. Tally accepted / escalated / rejected.
@@ -70,7 +70,12 @@ export interface RunDeps {
   remover: ReturnType<typeof createRemovalSweeper>;
   /** LIST_MAX_RUN_COST_USD — SPEC §6.3, default `5.00`. */
   maxRunCostUsd: number;
-  /** LIST_DEDUP_MAX_PAIRS — also the per-run cap on candidates we send to dedup. */
+  /**
+   * LIST_DEDUP_MAX_PAIRS — per-run budget on total dedup LLM pair calls
+   * (SPEC §6.3). The orchestrator passes this as a decreasing `maxPairs`
+   * ceiling to each `deduper.dedupe()` call and stops dispatching new
+   * candidates once the budget is exhausted.
+   */
   dedupMaxPairs: number;
   /** LIST_JUDGE_MAX_CANDIDATES — per-run cap on candidates that proceed to judging. */
   judgeMaxCandidates: number;
@@ -186,18 +191,15 @@ export function createRunner(deps: RunDeps): Runner {
           );
         }
 
-        // 3. Dedup. Cap candidate set by dedupMaxPairs (SPEC §6.3 caps
-        //    *complete pair calls*; we conservatively cap *candidates*
-        //    sent in here too — each candidate may produce several pair
-        //    calls but the deduper enforces its own per-candidate cap,
-        //    so dedupMaxPairs as a candidate cap is a reasonable upper
-        //    bound).
-        const dedupSet = discoverOutcome.candidates.slice(
-          0,
-          Math.max(0, dedupMaxPairs),
-        );
+        // 3. Dedup. SPEC §6.3: LIST_DEDUP_MAX_PAIRS is a per-run budget on
+        //    the total number of LLM pair calls issued across ALL candidates.
+        //    We iterate every discovered candidate but pass the remaining
+        //    budget into each dedupe() call as `maxPairs`. When the budget
+        //    hits zero we stop dispatching and leave the remaining candidates
+        //    undeduped for this run (their rows persist for the next tick).
+        let remainingPairBudget = Math.max(0, dedupMaxPairs);
 
-        for (const cand of dedupSet) {
+        for (const cand of discoverOutcome.candidates) {
           if (costUsd >= maxRunCostUsd) {
             log?.warn?.(
               {
@@ -213,12 +215,28 @@ export function createRunner(deps: RunDeps): Runner {
             break;
           }
 
+          if (remainingPairBudget <= 0) {
+            log?.warn?.(
+              {
+                slug: input.slug,
+                runId,
+                dedupMaxPairs,
+                phase: "dedup",
+                requestId: input.requestId,
+              },
+              "list.run: dedup pair-call budget exhausted — skipping remaining candidates",
+            );
+            break;
+          }
+
           const outcome = await deduper.dedupe({
             slug: input.slug,
             candidateId: cand.candidateId,
+            maxPairs: remainingPairBudget,
             requestId: input.requestId,
           });
           costUsd += outcome.costUsd;
+          remainingPairBudget -= outcome.pairCallsMade;
 
           if (!outcome.ok) {
             log?.warn?.(
