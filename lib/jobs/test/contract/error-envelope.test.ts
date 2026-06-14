@@ -10,10 +10,11 @@
  * error response through `assertOpenAIErrorShape` (ported from the
  * predecessor validators.ts), covering 401 / 404 / 409 / 422 / 502 / 504.
  *
- * (403 is not emitted today: the `kind='worker'` authorization discriminator
- * is a deferred dependency on account, SPEC §4.2 / §12 — the worker routes
- * currently accept any authenticated specialist, so no path returns 403.
- * It is documented here, not asserted, to keep the matrix honest.)
+ * (403 is not emitted by these worker routes: there is no per-specialist
+ * role discriminator (SPEC §4.3) — every authenticated specialist may both
+ * submit and claim jobs, so the only way to fail auth on these routes is to
+ * be unauthenticated (401), never wrong-role (403). It is documented here,
+ * not asserted, to keep the matrix honest.)
  */
 
 import { describe, it, expect } from "vitest";

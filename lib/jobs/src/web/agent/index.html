@@ -115,7 +115,7 @@
   <section id="context" aria-labelledby="context-h" hidden>
     <h2 id="context-h">Current context</h2>
     <dl id="context-dl"></dl>
-    <p class="muted">Identity (specialist <code>kind</code>) is read from the connected key's row in <code>account.api_keys</code> and gates worker vs caller routes (per <code>SPEC.md</code> §4.3). Queue-depth fields are populated once a summary endpoint lands (follow-up task; see <code>SPEC.md</code> §5.11 / task 34).</p>
+    <p class="muted">Identity (specialist id) is read from the connected key's row in <code>account.api_keys</code>; every authenticated specialist can both submit and claim jobs (per <code>SPEC.md</code> §4.3). Queue-depth fields are populated once a summary endpoint lands (follow-up task; see <code>SPEC.md</code> §5.11 / task 34).</p>
   </section>
 
   <section id="submit" aria-labelledby="submit-h">
@@ -155,7 +155,7 @@
 
   <section id="worker" aria-labelledby="worker-h">
     <h2 id="worker-h">Worker controls</h2>
-    <p class="muted">These routes require <code>kind='worker'</code> (per <code>SPEC.md</code> §4.3). The API will return 401/403 if the connected specialist is not a worker. Master bypasses for tests.</p>
+    <p class="muted">These routes require any authenticated specialist (per <code>SPEC.md</code> §4.3); master bypasses for tests. Any connected specialist can both submit and claim jobs.</p>
 
     <h3>Fetch next pending job</h3>
     <form id="next-form">

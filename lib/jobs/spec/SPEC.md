@@ -342,23 +342,20 @@ single source of truth for what must be set; this table mirrors it.
 
 ## 4. Authentication
 
-> **Status (2026-06-11):** jobs does not yet enforce the `kind`
-> discriminator. Until `account.specialists.kind` ships, every authed
-> principal is treated as a caller and worker routes accept any authed
-> principal. The contract below is the target shape.
+`jobs` accepts exactly one type of principal: an **authenticated
+specialist** presenting an `eqk-…` bearer token issued by the account
+service (master bypasses — §4.1). There is no caller/worker
+discriminator: every authenticated specialist can act in both roles.
 
-`jobs` accepts two distinct kinds of principal:
+- As a **caller**, a specialist submits completion requests; its
+  specialist ID is the billing root for any job it posts.
+- As a **worker**, a specialist claims posted jobs, runs inference, and
+  posts results back. It is not billed for the jobs it runs; the caller
+  is.
 
-- **Callers** — clients submitting completion requests. They present an
-  `eqk-…` bearer token issued by the account service. Their specialist
-  ID is the billing root for any job they post.
-- **Workers** — claimer agents picking up posted jobs. They present an
-  `eqk-…` bearer token issued by the account service against a
-  specialist marked as a worker. They are not billed for the jobs they
-  run; the caller is.
-
-Both flows go through the same auth middleware. The discriminator is
-the `kind` of the specialist behind the key (§4.2).
+The same specialist may do both. All flows go through the same auth
+middleware; authorization is by ownership of the job row (§4.3), not by
+any per-specialist role.
 
 Auth is the shared `eloquentsurfaces/auth` module
 (`lib/surfaces/spec/auth.md`), not a private jobs implementation.
@@ -408,44 +405,40 @@ the single sanctioned context key `eqAuth`, read everywhere through
    the request gets `503` (§4.5). Verdicts already in the in-memory cache
    keep being served from within the TTL window even while account is
    down.
-6. The specialist's `kind` (§4.2) determines whether the principal is a
-   caller or a worker.
 
-### 4.2 Specialist `kind` discriminator
+### 4.2 Specialist roles — retired
 
-This spec requires `account.specialists` to expose a `kind` column with
-at least the values `'owner'`, `'agent'`, and `'worker'`. The first two
-are the existing distinction in `lib/account/spec/SPEC.md` §2.2; the
-third is the new principal type that this spec adds.
-
-**This is a dependency on a separate account-spec change**, not a
-schema jobs owns. Until account exposes `kind`, jobs falls back
-to treating every authed principal as a caller (i.e. workers do not
-exist). The worker-pull surface (§5.4–§5.6) is gated on `kind='worker'`
-once the column lands.
-
-A worker specialist has no `auth0_user_id`, no `stripe_customer_id`, no
-billing role. It is a logical identity for a long-running claimer process
-(or a fleet of them sharing the same key). Worker keys are revocable
-the same way caller keys are; revocation is enforced inside the TTL of
-the in-memory cache.
+An earlier draft of this spec planned a `kind` discriminator on
+`account.specialists` (`'owner'`/`'agent'`/`'worker'`) that would have
+gated the worker-pull surface on `kind='worker'` and the caller surface
+on `kind IN ('owner','agent')`. That concept is **dropped** (owner
+decision, 2026-06-14): there is no role discriminator. Every
+authenticated specialist may both submit and claim jobs; `isMaster` is
+the only special tier (§4.1). This section number is retained as a
+tombstone so the §4.4–§4.6 numbering — referenced throughout this
+document — stays stable.
 
 ### 4.3 Authorization
 
+Every `/v1/*` route requires an **authenticated specialist** (master
+bypasses — §4.1). There is no per-specialist role gate; the same
+specialist may both submit jobs and claim them. Authorization beyond
+"is authenticated" is enforced row by row:
+
 - **Submit a job** (`POST /v1/chat/completions`, `POST /v1/jobs`):
-  requires `kind IN ('owner','agent')` (caller). Master bypasses.
+  requires an authenticated specialist. Master bypasses.
 - **Read a job's status or result** (`GET /v1/jobs/{id}`,
   `GET /v1/jobs/{id}/result`): requires the requester's
   `caller_specialist_id` (or any ancestor in the owner chain) to match
-  the row's `caller_specialist_id`. Workers cannot read jobs they did
-  not claim.
+  the row's `caller_specialist_id`. A specialist cannot read a job it
+  neither posted nor owns the caller of.
 - **Fetch a job** (`POST /v1/jobs/next`), **heartbeat** (`POST
   /v1/jobs/{id}/heartbeat`), **deliver a result** (`POST
   /v1/jobs/{id}/result`), **release a claim** (`POST
-  /v1/jobs/{id}/release`): require `kind='worker'`. Master bypasses
-  (master can also act as a worker in tests). The authenticated
-  worker specialist must match the row's bound `specialist_id` (§2.2);
-  this is enforced by the SQL WHERE clause on every state-change route.
+  /v1/jobs/{id}/release`): require an authenticated specialist. Master
+  bypasses. The authenticated specialist must match the row's bound
+  `specialist_id` (§2.2); this is enforced by the SQL WHERE clause on
+  every state-change route.
 - **Admin routes** (`/v1/admin/*`): require the master key.
 
 ### 4.4 Rate limiting
@@ -592,7 +585,7 @@ applies uniformly across routes; deviations are called out per-route.
 | `202` | The job was accepted but is not yet terminal. Response includes a retry hint.  |
 | `400` | The request body or query failed schema validation.                            |
 | `401` | The bearer token is missing, malformed, revoked, expired, or disabled.         |
-| `403` | The principal is authenticated but not permitted (wrong `kind`, not owner).    |
+| `403` | The principal is authenticated but not permitted for this resource (not the owner of the job row).    |
 | `404` | The job ID does not exist OR exists but the principal is not permitted to see it. (The two are merged to avoid leaking job existence.) |
 | `409` | An idempotency key was reused with a different request body, OR a state-machine precondition failed (e.g. claiming a job that is no longer pending). |
 | `422` | The request was schematically valid but semantically rejected (e.g. zero `max_tokens`, model alias unknown). |
@@ -708,7 +701,7 @@ OpenAI-compatible. Accepts an OpenAI Chat Completions request body
 plus the Eloquent-specific `specialist_id` extension (§5.3.2). The
 service's role:
 
-1. Authenticate (§4). Require caller `kind`.
+1. Authenticate (§4). Require an authenticated specialist (master bypasses).
 2. Validate body against the OpenAI chat-completions schema (§5.2.4),
    with `specialist_id` as an additional required field. Reject unknown
    top-level keys conservatively (`422`); accept passthrough on nested
@@ -952,8 +945,9 @@ job rows.
 
 ### 5.4 `POST /v1/jobs/next` — worker pull
 
-Auth: `kind='worker'`. Body: none — the route fetches the oldest
-pending row bound to the authenticated worker specialist. The
+Auth: authenticated specialist (master bypasses). Body: none — the
+route fetches the oldest pending row bound to the authenticated
+specialist. The
 specialist is taken from the request context (resolved by the auth
 middleware at §4.1); there is no body-supplied specialist field. Future
 v2 may add a body for filters like `model_aliases`, `max_latency_ms`.
@@ -990,8 +984,8 @@ fencing-token contract (`claim_epoch` echo) is removed with it.
 
 ### 5.5 `POST /v1/jobs/{id}/heartbeat` — extend lease
 
-Auth: `kind='worker'`. Body: none — the operating specialist is taken
-from the request context (resolved by §4.1).
+Auth: authenticated specialist (master bypasses). Body: none — the
+operating specialist is taken from the request context (resolved by §4.1).
 
 Behavior:
 
@@ -1014,7 +1008,7 @@ often.
 
 ### 5.6 `POST /v1/jobs/{id}/result` — deliver
 
-Auth: `kind='worker'`. Body: `{ "result": <OpenAI-shaped
+Auth: authenticated specialist (master bypasses). Body: `{ "result": <OpenAI-shaped
 chat.completion> }` for success, or `{ "error": <OpenAI-shaped error
 envelope> }` for failure. The body MUST contain exactly one of `result`
 or `error` — a body that carries both is rejected with `400`. The
@@ -1098,7 +1092,7 @@ result schema gate applies only to the success (`result`) variant.
 
 ### 5.7 `POST /v1/jobs/{id}/release` — voluntarily abandon
 
-Auth: `kind='worker'`. Body: `{ "reason": <short string> }`. The
+Auth: authenticated specialist (master bypasses). Body: `{ "reason": <short string> }`. The
 operating specialist is taken from the request context.
 
 Behavior:
@@ -1618,10 +1612,10 @@ least:
 - `correlation_id`
 - `method`, `path`, `status_code`
 - `caller_specialist_id` (if authenticated)
-- `principal_kind` (`owner`, `agent`, `worker`, `master`)
+- `is_master` (whether the principal is the master bypass, §4.1)
 - `latency_ms`
 - For job-touching routes: `job_id`, `specialist_id` (the row's bound
-  worker, if the route resolves to a row)
+  operating specialist, if the route resolves to a row)
 
 The logger is Pino, configured by `src/observability/logger.ts` (a thin
 pass-through to the shared `eloquentsurfaces/logger` factory). In
@@ -1648,7 +1642,7 @@ journald driver.
 `jobs` does not expose a Prometheus endpoint in v1. Metrics-shaped
 data lives in:
 
-- The Pino log lines (latency, status, principal kind).
+- The Pino log lines (latency, status, principal identity).
 - The audit ledger (counts of every event type).
 - Operator queries against `jobs` (queue depth, claim-age histogram).
 
@@ -1680,10 +1674,7 @@ the top of this file) implements the following subset:
   with in-memory TTL cache; sync long-poll facade at
   `POST /v1/chat/completions`; rate limiter for unauthenticated traffic;
   in-memory trace buffer scaffolding.
-- **Missing:** the worker `kind` discriminator in account (dependency
-  on a separate account-spec change, §4.2) — until that lands, every
-  authed principal is treated as a caller and the worker routes accept
-  any authenticated specialist; the dedicated `POST /v1/jobs/{id}/dispatched`
+- **Missing:** the dedicated `POST /v1/jobs/{id}/dispatched`
   audit route that emits `model.dispatched` (§10.1) — workers currently
   cannot record provider attribution; the trace-buffer wiring into the
   handler error path (§11.2); the `/v1/admin/metrics` route (§11.3,

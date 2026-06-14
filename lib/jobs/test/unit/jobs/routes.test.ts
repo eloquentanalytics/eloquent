@@ -14,10 +14,12 @@ import { CapturingPool } from "./_pool.js";
  *   POST /v1/jobs/{id}/result           — { result } | { error }
  *   POST /v1/jobs/{id}/release          — { reason }
  *
- * The auth middleware sets eqAuth (getAuth(c)?.specialistId) to the worker
- * specialist. Routes read that — there is no specialist or claim_epoch
- * in any request body. The §4 gate (kind='worker') is exercised by the
- * server-level test suite.
+ * The auth middleware sets eqAuth (getAuth(c)?.specialistId) to the
+ * operating specialist. Routes read that — there is no specialist or
+ * claim_epoch in any request body. The §4 gate is simply "authenticated
+ * specialist" (master bypasses); there is no per-specialist role gate.
+ * That authenticated-vs-anonymous gate is exercised by the server-level
+ * test suite.
  */
 
 const JOB_ID = randomUUID();
