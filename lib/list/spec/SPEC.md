@@ -80,9 +80,13 @@ meaning; list owns the maintenance.
 
 Every refresh costs tokens — typically dozens to hundreds of `jobs`
 calls (discovery, dedup pairs) plus a `polls` fan-out per surviving
-candidate. The service tracks cumulative cost per list and per refresh
-run. A caller can also add or remove members directly at zero LLM cost
-through the manual write routes.
+candidate. The service records the per-model token counts (input/output)
+behind those calls — per candidate (`candidates.input_tokens` /
+`output_tokens` / `discovered_by_model`) and per judge vote — so cost can
+be triangulated later. The USD figure itself is deferred: `cost_usd`
+stays `0` until a token→USD price table exists (§6.3), so cumulative-cost
+tracking is currently tokens-only. A caller can also add or remove members
+directly at zero LLM cost through the manual write routes.
 
 ### 1.4 Non-goals
 
@@ -857,6 +861,17 @@ the judge step is capped at `LIST_JUDGE_MAX_CANDIDATES` (default `20`)
 `polls` runs. If the running cost crosses the ceiling mid-run, the
 remaining work is enqueued for the next run with the cost remainder
 logged on the current run's row.
+
+> **Status (deferred — token→USD conversion):** there is no token→USD
+> price table yet, so every phase reports `cost_usd = 0`, the
+> `LIST_MAX_RUN_COST_USD` ceiling never trips, and the active bounds are
+> the structural per-phase caps above. The mid-run cost-remainder enqueue
+> is likewise not yet implemented — were the ceiling to trip (only
+> possible once costs are priced), the run would stop dispatching for that
+> phase without enqueuing a remainder. The USD ceiling and the
+> remainder-enqueue activate together once conversion lands; the per-model
+> token counts that conversion needs are already recorded (candidates +
+> votes).
 
 ### 6.4 Demand-driven refresh
 
