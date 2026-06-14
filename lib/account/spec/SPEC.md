@@ -1622,7 +1622,7 @@ never by import.
 |----------------------------|---------------------------------------------------------------------------------------------------------|----------------------------------------------------------|
 | `upsert_specialist`        | `{auth0UserId, email}`                                                                                  | `{specialist, isNew}`                                    |
 | `create_wallet_specialist` | `{address}`                                                                                             | `{specialist, apiKey}`                                   |
-| `create_api_key`           | `{specialistId, label?}`                                                                                | `{plaintextKey, id, keyPrefix, label, createdAt}`        |
+| `create_api_key`           | `{specialistId, label?, expiresInSeconds?}`                                                             | `{plaintextKey, id, keyPrefix, label, createdAt}`        |
 | `revoke_api_key`           | `{keyId, specialistId?}`                                                                                | `boolean` (true iff a row was revoked)                   |
 | `ensure_stripe_customer`   | `{specialistId, email}`                                                                                 | `stripeCustomerId: string`                               |
 | `create_checkout_session`  | `{specialistId, amount_cents}` (specialistId filled by adapter from `ctx.principal.id` when dispatched by `stripe_checkout_surface`)            | `{url: string, session_id: string}`                      |
@@ -1631,7 +1631,7 @@ never by import.
 | `wallet_revoke_key`        | `{message: string, signature: string, key_id: string}`                                                  | `{revoked: true, key_id}` or 400/401/404 envelope                       |
 | `wallet_rotate_key`        | `{message: string, signature: string}`                                                                  | `{revoked_count, api_key, key_id, key_prefix, warning}` or 400/401/404 envelope |
 | `record_usage_event`       | `{specialistId, costMills, identifier, metadata?}`                                                      | `{recorded: boolean, eventId?, reason?, cap?}`           |
-| `create_credit_grant`      | `{specialistId, amountCents, idempotencyKey, category?, source?, expiresAt?}`                           | `{granted: boolean, grantId: string}`                    |
+| `create_credit_grant`      | `{specialistId, amountCents, idempotencyKey, category?, source?, expiresAt?, metadata?}`                | `{granted: boolean, grantId: string}`                    |
 | `process_x402_deposit`     | `{amount_usd: number, x_payment_header: string \| null}` (specialistId from `ctx.principal`)            | `{status, body, headers}` HTTP envelope (see §6.6)       |
 | `place_hold`               | `{actorSpecialistId, costMills, identifier, ttlSeconds?}`                                               | `{placed: boolean, holdId?, expiresAt?, reason?, cap?}`  |
 | `settle_hold`              | `{holdId, eventIdentifier, finalCostMills?, metadata?}`                                                 | `{settled: boolean, eventId?, refundedMills?, reason?}`  |
