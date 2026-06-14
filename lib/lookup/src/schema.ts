@@ -47,6 +47,17 @@ export async function ensureSchema(sql: postgres.Sql): Promise<void> {
     )
   `;
 
+  // Idempotent column additions — guards for DBs bootstrapped before these
+  // columns existed. The CREATE TABLE above already includes them; these are
+  // a no-op on any up-to-date schema. input_tokens + output_tokens record
+  // per-assessment token counts so cost_usd can be derived later once a
+  // per-model price table exists (cost_usd remains 0 until then — §1.3).
+  await sql`
+    ALTER TABLE assessments
+      ADD COLUMN IF NOT EXISTS input_tokens  integer NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS output_tokens integer NOT NULL DEFAULT 0
+  `;
+
   await sql`
     CREATE INDEX IF NOT EXISTS assessments_key_time
       ON assessments (key, assessed_at DESC)
