@@ -1753,61 +1753,72 @@ ServiceProfile content).
 
 Operational logging is separate from the **audit log** (§2.2 `audit_events`).
 The audit table is the durable, queryable, structured record of state
-changes; the logs below are best-effort diagnostics. Logs may be dropped or
+changes; the events below are best-effort diagnostics. Logs may be dropped or
 rotated; audit rows may not.
 
-- Boot: `account listening on :<port>` to stdout.
-- Boot warning if `ACCOUNT_INTERNAL_IP_ALLOWLIST` or `ACCOUNT_INTERNAL_SECRET`
-  is unset: `account: internal gate not configured — gated routes will
-  return 503`.
-- Global error handler emits a single-line JSON object to stderr-equivalent:
-  `{timestamp, level:"error", service:"account", error, stack}`.
-- Internal-gate failures emit single-line JSON:
-  `{timestamp, level:"warn", service:"account", event:"internal_gate_denied",
-  reason, source_ip, path}`. `reason` is one of `"ip_not_permitted"`,
-  `"missing_signature"`, `"stale_signature"`, `"bad_signature"`,
-  `"not_configured"`. Do not log the bearer token, the signature value, or
-  the request body.
-- Stripe webhook events emit single-line structured logs through the shared
-  pino logger (see `routes/webhooks.ts`). Each line carries `event_id` and
-  (where meaningful) `event_type`, `session_id`, `customer_id`,
-  `specialist_id`, `amount_minor_units`, and `currency`. The raw request body
-  and full `Stripe-Signature` header are never logged — signature failures
-  log only the first 8 characters as `sig_prefix`. Event names:
-  - `stripe_webhook_signature_invalid` (warn) — `constructEvent` threw; the
-    response is 400 `{error:"Invalid signature"}`.
-  - `stripe_webhook_received` (info) — fired immediately after the
-    `processed_events` dedupe insert succeeds, before dispatch.
-  - `stripe_webhook_duplicate` (info) — UNIQUE 23505 on
-    `processed_events.event_id`; Stripe retries are normal.
-  - `stripe_webhook_unpaid_skipped` (info) — `checkout.session.completed`
-    with `payment_status !== "paid"`.
-  - `stripe_webhook_customer_missing` (warn) — no Stripe customer id on the
-    session, or no specialist row matches `stripe_customer_id`.
-  - `stripe_credit_granted` (info) — the operator-facing "money moved" line;
-    fires after `createCreditGrant` returns granted (or duplicate).
-  - `stripe_webhook_dispatch_failed` (error) — any per-event failure inside
-    the post-dedupe try-block; the route also rolls back `processed_events`
-    and responds 500.
-  - `stripe_webhook_unhandled` (info) — event type not in the switch.
-- Hold / cap diagnostics (single-line JSON, level `info` for accepts, `warn`
-  for rejects):
-  - `{event:"hold_placed", specialist_id, hold_id, cost_mills, expires_at}`
-  - `{event:"hold_settled", hold_id, event_id, final_cost_mills, refunded_mills}`
-  - `{event:"hold_released", hold_id, expired}`
-  - `{event:"usage_rejected", specialist_id, reason, cap?, cost_mills}` —
-    fires when §7.3 or §7.5 refuses a record/placement (`reason` is one of
-    `insufficient_balance`, `cap_exceeded`, `duplicate`).
-- x402 diagnostics:
-  - Boot warning if `X402_FACILITATOR_URL` or `X402_RECEIVE_ADDRESS` is
-    unset: `account: x402 deposit not configured — POST /api/deposit will
-    return 503`.
-  - `` `x402 verify failed: ${reason}` `` (facilitator returned `isValid: false`)
-  - `` `x402 settled: tx=${txHash} paid=${paidUnits} credited=${creditedCents} specialist=${rootId}` ``
-  - `` `x402 SETTLED BUT CREDIT GRANT FAILED: tx=${txHash} — operator reconciliation required` `` (the loud one; use error level)
+All log lines are structured pino events emitted as `log.<level>({ ...fields }, "event_name")`.
+The event name is always the second argument (a string). Never log a bearer
+token, a signature value, a full `Stripe-Signature` header, or a raw request
+body.
 
-The shape of these strings is not load-bearing for correctness, but
-preserving them helps log-based monitoring continue to work after a rewrite.
+### Boot events (`src/index.ts`, `src/service.ts`)
+
+| Event | Level | Key fields | Fires when |
+|---|---|---|---|
+| `account_listening` | info | `port` | server bound and ready |
+| `internal_gate_not_configured` | warn | `reason` | `ACCOUNT_INTERNAL_IP_ALLOWLIST` or `ACCOUNT_INTERNAL_SECRET` is unset at startup (one warn per missing var) |
+| `x402_deposit_not_configured` | warn | `reason` | `X402_FACILITATOR_URL` or `X402_RECEIVE_ADDRESS` is unset at startup (one warn per missing var) |
+| `e2e_test_routes_exposed` | warn | `reason` | `E2E_TEST_MODE=true` is set — must never appear in production logs |
+
+### Global error handler (`src/app.ts`)
+
+| Event | Level | Key fields | Fires when |
+|---|---|---|---|
+| `request_error` | error | `err`, `request_id` | unhandled exception reaches the Hono error handler |
+
+### Internal-gate middleware (`src/middleware/internal-gate.ts`)
+
+| Event | Level | Key fields | Fires when |
+|---|---|---|---|
+| `internal_gate_denied` | warn | `reason`, `source_ip`, `path` | a request fails the internal gate; `reason` is one of `"ip_not_permitted"`, `"missing_signature"`, `"stale_signature"`, `"bad_signature"`, `"not_configured"` |
+
+### Billing (`src/lib/billing.ts`)
+
+Hold accepts (`hold_placed`, `hold_settled`, `hold_released`) are recorded as
+`usage.hold_*` audit events in `audit_events` (§2.2); they do **not** emit
+operational log lines.
+
+| Event | Level | Key fields | Fires when |
+|---|---|---|---|
+| `usage_rejected` | warn | `specialist_id`, `reason`, `cost_mills`, `cap` (optional) | §7.3/§7.5 refuses a usage record or hold placement; `reason` is one of `insufficient_balance`, `cap_exceeded`, `duplicate` |
+
+### x402 diagnostics (`src/lib/x402.ts`, `src/backend.ts`)
+
+| Event | Level | Key fields | Fires when |
+|---|---|---|---|
+| `x402_verify_network_error` | error | `err`, `facilitator_url` | facilitator HTTP call in the verify phase threw a network error |
+| `x402_settle_network_error` | error | `err`, `facilitator_url` | facilitator HTTP call in the settle phase threw a network error |
+| `x402_settle_no_specialist` | error | `tx_hash` | payment settled on-chain but no `specialistId` was resolved (operator reconciliation required) |
+| `x402_grant_failed_after_settle` | error | `tx_hash`, `network_id`, `specialist_id`, `idempotency_key`, `err` or `reason` | `createCreditGrant` threw or returned a non-duplicate failure after settlement (operator reconciliation required) |
+
+### Stripe webhook events (`src/routes/webhooks.ts`)
+
+The raw request body and full `Stripe-Signature` header are never logged —
+signature failures log only the first 8 characters as `sig_prefix`.
+
+| Event | Level | Key fields | Fires when |
+|---|---|---|---|
+| `stripe_webhook_signature_invalid` | warn | `err`, `sig_prefix` | `constructEvent` threw; response is 400 |
+| `stripe_webhook_received` | info | `event_id`, `event_type` | dedupe insert succeeded; emitted before per-event dispatch |
+| `stripe_webhook_duplicate` | info | `event_id`, `event_type` | UNIQUE 23505 on `processed_events.event_id`; Stripe retries are normal |
+| `stripe_webhook_unpaid_skipped` | info | `event_id`, `session_id`, `payment_status` | `checkout.session.completed` with `payment_status !== "paid"` |
+| `stripe_webhook_customer_missing` | warn | `event_id`, `session_id` or `customer_id` | no Stripe customer id on the session, or no specialist row matches `stripe_customer_id` |
+| `stripe_credit_granted` | info | `event_id`, `customer_id`, `specialist_id`, `amount_minor_units`, `currency` | `createCreditGrant` returned granted (or duplicate) — the operator-facing "money moved" line |
+| `stripe_webhook_dispatch_failed` | error | `err`, `event_id`, `event_type` | any per-event failure inside the post-dedupe try-block; route also rolls back `processed_events` and responds 500 |
+| `stripe_webhook_unhandled` | info | `event_id`, `event_type` | event type not handled by the switch |
+
+The shape of these event names and their key fields is a stable observable
+surface; renaming an event name is a breaking telemetry change.
 
 ### 11.1 Auth event log shape
 
