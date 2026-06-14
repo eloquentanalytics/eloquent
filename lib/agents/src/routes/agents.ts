@@ -266,12 +266,24 @@ export function createAgentRoutes(deps: AgentRouteDeps): Hono {
       status = "running";
     }
 
+    // Fetch the most recent run summary (SPEC §7.4).
+    // The existing index `agent_runs (definition_id, started_at DESC)` supports this.
+    const lastRunRows = await db`
+      SELECT id, status, started_at, finished_at, duration_ms
+        FROM agent_runs
+       WHERE definition_id = ${defId}
+       ORDER BY started_at DESC
+       LIMIT 1
+    `;
+    const last_run = lastRunRows.length > 0 ? lastRunRows[0] : null;
+
     // Drop the join-only column before returning the definition.
     const { owner_specialist_id: _ownerSpecialistId, ...defOut } = def;
 
     return c.json({
       definition: { ...defOut, env },
       status,
+      last_run,
     });
   });
 
