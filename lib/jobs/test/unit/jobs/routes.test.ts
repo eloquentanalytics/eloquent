@@ -295,6 +295,29 @@ describe("POST /v1/jobs/{id}/result", () => {
     expect(res.status).toBe(400);
   });
 
+  it("returns 400 when the body has BOTH result AND error (§5.6 XOR)", async () => {
+    const pool = new CapturingPool();
+    const app = createApp(pool);
+
+    const res = await app.request(`/v1/jobs/${JOB_ID}/result`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        result: {
+          choices: [
+            { index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" },
+          ],
+        },
+        error: { error: { type: "upstream_error", message: "boom" } },
+      }),
+    });
+
+    expect(res.status).toBe(400);
+    // The ambiguous body must NOT trigger an UPDATE — the row stays untouched.
+    const update = pool.findQueryRegex(/^UPDATE jobs/i);
+    expect(update, "no UPDATE must be issued when both result and error are present").toBeUndefined();
+  });
+
   it("passes the auth-resolved specialist into the SQL WHERE on success", async () => {
     const pool = new CapturingPool(({ text }) =>
       /^UPDATE jobs/i.test(text)
