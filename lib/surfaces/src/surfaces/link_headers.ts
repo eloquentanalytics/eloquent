@@ -25,12 +25,14 @@ export const linkHeadersSurface: SurfaceRegistration = {
       const contentType = ctx.res.headers.get("content-type") || "";
       if (!contentType.includes("text/html")) return;
 
+      const humanPath = config.humanAppPath ?? "/app";
       const links = [
         `<${base}/.well-known/api-catalog>; rel="api-catalog"`,
         `<${base}/.well-known/agent.json>; rel="agent-card"`,
         `<${base}/.well-known/mcp/server-card.json>; rel="mcp-server-card"`,
         `<${base}/llms.txt>; rel="alternate"; type="text/plain"; title="LLM Documentation"`,
         `<${base}/sitemap.xml>; rel="sitemap"; type="application/xml"`,
+        `<${base}${humanPath}>; rel="alternate"; type="text/html"; title="Human App"`,
       ];
       ctx.setHeader("Link", links.join(", "));
     });
