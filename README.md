@@ -141,6 +141,31 @@ Auth0 handles human login (session cookies). Optional SIWE (Sign-In with Ethereu
 | `BASE_URL` | Canonical origin for the catalog site |
 | `PORT` | Listen port (default `3000`) |
 
+### agents
+
+| Variable | Purpose |
+|----------|---------|
+| `DATABASE_URL` | Postgres connection (`agents` role) |
+| `ACCOUNT_BASE_URL`, `ACCOUNT_API_KEY` | Account service origin + bearer for delegated holds/specialist writes |
+| `ELOQUENT_API_KEY` | Master key for this service's auth middleware |
+| `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_SECRET` | Auth0 application for agents |
+| `APP_BASE_URL` | Canonical origin for callbacks (default `http://localhost:3000`) |
+| `AGENTS_SCHEDULER_ENABLED` | Enable the run scheduler (default `true`) |
+| `ACCOUNT_INTERNAL_SECRET` | HMAC secret for gated account writes (optional) |
+| `TAIL_API_KEY`, `TAIL_BASE_URL` | Tail auto-whitelist on owner login (optional; `TAIL_BASE_URL` defaults to `http://tail:3000`) |
+
+### tail
+
+| Variable | Purpose |
+|----------|---------|
+| `DATABASE_URL` | Postgres connection (`tail` role) |
+| `ELOQUENT_API_KEY` | Master key the tail service accepts |
+| `TAIL_OWNER_EMAIL` | Email that triggers the 24h IP auto-whitelist on login |
+| `AUTH0_DOMAIN`, `TAIL_AUTH0_CLIENT_ID`, `TAIL_AUTH0_CLIENT_SECRET`, `AUTH0_SECRET` | Auth0 application for tail |
+| `APP_BASE_URL` | Canonical origin for callbacks (default `http://localhost:3000`) |
+| `JOURNAL_PATH` | Host journal mount the in-container `journalctl` follows |
+| `TAIL_BUFFER_LINES`, `TAIL_KEEPALIVE_MS`, `TAIL_MAX_CONNECTIONS` | SSE buffer/keepalive/connection caps (defaults `1000` / `15000` / `20`) |
+
 ## Local development
 
 ### Scoping a work session
