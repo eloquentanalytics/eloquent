@@ -474,8 +474,12 @@ endpoint has been removed.
 - **No "any valid bearer" access.** A valid API key that is not the
   master key and not on the whitelist cannot tail logs. Logs are
   operator-only.
-- **No public access.** The health endpoint is the only unauthenticated
-  route.
+- **No public access to log data.** The health endpoint and the static
+  dashboard shell at `/app` (HTML/JS/CSS) are served unauthenticated — they
+  carry no log data. Every route that returns log data (`/api/*`, including
+  the `/api/tail` stream) requires whitelist auth; the dashboard
+  authenticates when its WebSocket/SSE connects, using the `#token=` in the
+  URL.
 
 ### 5.4 Scope enforcement
 
@@ -880,8 +884,10 @@ or IP-based access. Tail also self-hosts its own Auth0 OIDC client
 (§5.2) — the owner logs in at `tail.eloquentanalytics.com/api/auth/login`
 and, on a successful callback whose verified email matches
 `TAIL_OWNER_EMAIL`, the service upserts the caller's IP into the
-whitelist for 24 hours. The streaming endpoint and static assets at
-`/app` require whitelist auth (section 5); the Auth0 routes
+whitelist for 24 hours. The streaming endpoint (`/api/tail`) requires
+whitelist auth (section 5); the static dashboard shell at `/app` is served
+publicly (it carries no log data — the `#token=` gates the stream at
+connect time). The Auth0 routes
 (`/api/auth/{login,callback,logout,me}`) are public so the browser can
 complete the round trip.
 
