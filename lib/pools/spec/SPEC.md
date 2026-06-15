@@ -1240,22 +1240,32 @@ Every request log line carries: `correlation_id`, `method`, `path`,
 
 ## 12. Implementation status
 
-The pool *service* (this directory's HTTP surface) is still the target:
-the expected first commits land the schema bootstrap, the `identities`
-and `enrollments` HTTP surface, and the directory read. Earnings
-ingestion arrives once `complete` exposes the corresponding hook.
-Cash-out arrives once the payments-processor adapter is in place.
+Three surfaces were once in scope here. Their status now diverges.
 
-The **v0 Mac CLI** (`src/mac-cli`, command `eloquent-pool`) is, by
-contrast, already built and working. Its surface — the command set, the
+The **v0 Mac CLI** (`src/mac-cli`, command `eloquent-pool`) is built
+and working — it is the only pool participant that exists today. The Go
+sources under `src/mac-cli` compile and install via the `Makefile`
+(`make build` / `make install`). Its surface — the command set, the
 `X-Eq-Attestation-Kind: cli-v0` downgrade tier, TCP adoption of the
 system Ollama, the `weightsHash` unverified fallback, and the
 `appBinaryHash` / `runtimeBinaryHash` TODO stubs — is specified in
-[`mac-cli.md`](mac-cli.md).
+[`mac-cli.md`](mac-cli.md). That document is the live spec for the
+shipped surface.
 
-Each item is filed as a Taskwarrior task under the `pools` epic with a
-§-reference and lands as a spec → test → src trinity per the
-single-bucket-per-commit discipline.
+The **SwiftUI desktop app** has been removed. Its sources
+(`src/desktop`) no longer exist in the tree; the CLI replaced it as the
+v0 participant. [`desktop-app.md`](desktop-app.md) is retained only as
+historical design reference — it still describes a `src/desktop`
+subtree that is no longer present, so do not treat it as the spec for
+any built artifact.
+
+The pool **service** (this directory's HTTP surface — `identities`,
+`enrollments`, the directory read, earnings ingestion, cash-out) is not
+built. No Node sources exist under `src/` yet, and this SPEC predates
+the CLI-only reality above; it is pending a rewrite to match what the
+service should actually expose now that the CLI, not the desktop app,
+is the participant. Until that rewrite lands, treat sections describing
+service endpoints as intent, not contract.
 
 ---
 
