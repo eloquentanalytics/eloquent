@@ -14,6 +14,7 @@
 --     -v polls_pw="'...'" -v jobs_pw="'...'" -v account_pw="'...'" \
 --     -v agents_pw="'...'" -v models_pw="'...'" -v tail_pw="'...'" \
 --     -v lookup_pw="'...'" -v list_pw="'...'" -v surfaces_pw="'...'" \
+--     -v pools_pw="'...'" \
 --     -f db/bootstrap.sql
 --
 -- For environments provisioned before the `eloquentcomplete` → `complete`
@@ -59,6 +60,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'surfaces') THEN
     CREATE ROLE surfaces LOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pools') THEN
+    CREATE ROLE pools LOGIN;
+  END IF;
 END
 $$;
 
@@ -71,6 +75,7 @@ ALTER ROLE tail     PASSWORD :tail_pw;
 ALTER ROLE lookup   PASSWORD :lookup_pw;
 ALTER ROLE list     PASSWORD :list_pw;
 ALTER ROLE surfaces PASSWORD :surfaces_pw;
+ALTER ROLE pools    PASSWORD :pools_pw;
 
 -- 2. Each role owns its own schema (so it can create and alter its own tables).
 CREATE SCHEMA IF NOT EXISTS polls    AUTHORIZATION polls;
@@ -82,6 +87,7 @@ CREATE SCHEMA IF NOT EXISTS tail     AUTHORIZATION tail;
 CREATE SCHEMA IF NOT EXISTS lookup   AUTHORIZATION lookup;
 CREATE SCHEMA IF NOT EXISTS list     AUTHORIZATION list;
 CREATE SCHEMA IF NOT EXISTS surfaces AUTHORIZATION surfaces;
+CREATE SCHEMA IF NOT EXISTS pools    AUTHORIZATION pools;
 
 -- 3. Unqualified table names resolve to the role's own schema first.
 ALTER ROLE polls    SET search_path = polls, public;
@@ -93,6 +99,7 @@ ALTER ROLE tail     SET search_path = tail, public;
 ALTER ROLE lookup   SET search_path = lookup, public;
 ALTER ROLE list     SET search_path = list, public;
 ALTER ROLE surfaces SET search_path = surfaces, public;
+ALTER ROLE pools    SET search_path = pools, public;
 
 -- 4. Blanket cross-schema reads (full matrix).
 --
@@ -105,12 +112,12 @@ ALTER ROLE surfaces SET search_path = surfaces, public;
 --   SELECT ON ALL TABLES IN SCHEMA <owner> TO <reader>
 --   ALTER DEFAULT PRIVILEGES FOR ROLE <owner> IN SCHEMA <owner>
 --     GRANT SELECT ON TABLES TO <reader>
--- The DO block below generates all 9×8 = 72 such pairs idempotently.
+-- The DO block below generates all 10×9 = 90 such pairs idempotently.
 -- GRANT/ALTER DEFAULT PRIVILEGES are harmless on rerun (Postgres is
 -- idempotent for privilege grants that already exist).
 DO $$
 DECLARE
-  roles  text[] := ARRAY['polls','jobs','account','agents','models','tail','lookup','list','surfaces'];
+  roles  text[] := ARRAY['polls','jobs','account','agents','models','tail','lookup','list','surfaces','pools'];
   reader text;
   owner  text;
 BEGIN
