@@ -1,0 +1,27 @@
+---
+description: Trinity review — keep lib spec, model, tests, and sec in sync on PRs
+globs: lib/**/*
+alwaysApply: false
+---
+
+# Trinity review rule
+
+When reviewing or editing files under `lib/<name>/`, treat the four artifacts as one logical unit:
+
+- `lib/<name>/spec/SPEC.md`
+- `lib/<name>/model/`
+- `lib/<name>/test/`
+- `lib/<name>/sec/`
+
+Read the full procedure in [docs/trinity-review.md](../../docs/trinity-review.md).
+
+## Invariants
+
+- A lib spec defines only that lib; dependencies are listed, not copied from other libs.
+- Every spec change in a PR must have corresponding model, test, and sec updates (or documented N/A).
+- Tests and sec must not assert behavior absent from the spec.
+- Multi-lib PRs: scan each lib independently, then verify cross-lib contracts.
+
+## PR review output
+
+Use verdict labels **TRINITY PASS**, **TRINITY FAIL**, or **TRINITY N/A** with per-lib subsections.
